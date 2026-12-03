@@ -12,7 +12,8 @@ export interface CaptureWatermarkOptions {
   employeeName: string;
   position: string;
   actionType: AttendanceActionType;
-  distanceMeters: number;
+  locationText: string;
+  dmsCoords: string;
   timezone: string;
 }
 
@@ -44,7 +45,8 @@ export async function captureAndCompressFrame(
     employeeName,
     position,
     actionType,
-    distanceMeters,
+    locationText,
+    dmsCoords,
     timezone,
   } = options;
 
@@ -68,10 +70,9 @@ export async function captureAndCompressFrame(
 
   ctx.drawImage(videoElement, 0, 0, targetWidth, targetHeight);
 
-  // Strip watermark semi-transparan di bagian bawah foto
-  const stripHeight = Math.max(66, Math.round(targetHeight * 0.13));
+  const stripHeight = Math.max(82, Math.round(targetHeight * 0.16));
   const yStart = targetHeight - stripHeight;
-  ctx.fillStyle = 'rgba(15, 23, 42, 0.72)';
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.76)';
   ctx.fillRect(0, yStart, targetWidth, stripHeight);
 
   const now = new Date();
@@ -95,13 +96,13 @@ export async function captureAndCompressFrame(
     actionType === 'check_in' ? 'ABSEN MASUK' : 'ABSEN PULANG';
 
   const padX = Math.max(14, Math.round(targetWidth * 0.03));
-  const titleFontSize = Math.max(14, Math.round(targetWidth * 0.025));
-  const metaFontSize = Math.max(12, Math.round(targetWidth * 0.02));
+  const titleFontSize = Math.max(14, Math.round(targetWidth * 0.024));
+  const metaFontSize = Math.max(11, Math.round(targetWidth * 0.019));
 
   ctx.textBaseline = 'top';
-  ctx.fillStyle = actionType === 'check_in' ? '#a5b4fc' : '#fcd34d';
+  ctx.fillStyle = actionType === 'check_in' ? '#93c5fd' : '#6ee7b7';
   ctx.font = `700 ${metaFontSize}px sans-serif`;
-  ctx.fillText(actionLabel, padX, yStart + 8);
+  ctx.fillText(`${actionLabel} • ${dateText} ${timeText} ${tzLabel}`, padX, yStart + 8);
 
   ctx.fillStyle = '#ffffff';
   ctx.font = `600 ${titleFontSize}px sans-serif`;
@@ -111,15 +112,18 @@ export async function captureAndCompressFrame(
     yStart + 8 + metaFontSize + 4
   );
 
-  ctx.fillStyle = '#cbd5e1';
+  ctx.fillStyle = '#e2e8f0';
   ctx.font = `400 ${metaFontSize}px sans-serif`;
+  const locLine =
+    locationText && locationText !== dmsCoords
+      ? `${locationText} (${dmsCoords})`
+      : dmsCoords;
   ctx.fillText(
-    `${dateText} • ${timeText} ${tzLabel} • Jarak ${distanceMeters}m`,
+    locLine.slice(0, 58),
     padX,
     yStart + 8 + metaFontSize + titleFontSize + 9
   );
 
-  // Utamakan WebP, fallback ke JPEG jika browser (mis. Safari lama) menghasilkan PNG/null
   let blob = await canvasToBlob(canvas, 'image/webp', PHOTO_COMPRESSION_QUALITY);
   let mimeType: 'image/webp' | 'image/jpeg' = 'image/webp';
 

@@ -90,29 +90,27 @@ export function PhotoPreviewModal({
               </div>
             )}
 
-            <div className="space-y-1 rounded-lg bg-slate-50 p-3 text-xs text-slate-600">
-              <p className="flex items-center gap-1.5">
-                <MapPin className="h-3.5 w-3.5 text-slate-400" />
-                Jarak:{' '}
-                {log.check_in_distance_meters !== null
-                  ? `${Math.round(log.check_in_distance_meters)}m`
-                  : '-'}
-                {log.check_in_gps_accuracy !== null
-                  ? ` (akurasi ±${Math.round(log.check_in_gps_accuracy)}m)`
-                  : ''}
-              </p>
+            <div className="space-y-1.5 rounded-lg bg-slate-50 p-3 text-xs text-slate-600">
+              {log.check_in_location_name && (
+                <p className="flex items-start gap-1.5 font-medium text-slate-900">
+                  <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                  <span>{log.check_in_location_name}</span>
+                </p>
+              )}
               {log.check_in_latitude !== null &&
                 log.check_in_longitude !== null && (
                   <p className="flex flex-wrap items-center gap-2 pl-5">
-                    <span className="font-mono text-[11px] text-slate-500">
-                      {log.check_in_latitude.toFixed(6)},{' '}
-                      {log.check_in_longitude.toFixed(6)}
+                    <span className="font-mono text-[11px] text-slate-700">
+                      {log.check_in_dms ?? `${log.check_in_latitude.toFixed(6)}, ${log.check_in_longitude.toFixed(6)}`}
+                      {log.check_in_gps_accuracy !== null
+                        ? ` (±${Math.round(log.check_in_gps_accuracy)}m)`
+                        : ''}
                     </span>
                     <a
                       href={`https://www.google.com/maps?q=${log.check_in_latitude},${log.check_in_longitude}`}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 font-medium text-indigo-600 hover:underline"
+                      className="inline-flex items-center gap-1 font-medium text-blue-700 hover:underline"
                     >
                       Buka di Google Maps
                       <ExternalLink className="h-3 w-3" />
@@ -162,29 +160,27 @@ export function PhotoPreviewModal({
             )}
 
             {log.check_out_at && (
-              <div className="space-y-1 rounded-lg bg-slate-50 p-3 text-xs text-slate-600">
-                <p className="flex items-center gap-1.5">
-                  <MapPin className="h-3.5 w-3.5 text-slate-400" />
-                  Jarak:{' '}
-                  {log.check_out_distance_meters !== null
-                    ? `${Math.round(log.check_out_distance_meters)}m`
-                    : '-'}
-                  {log.check_out_gps_accuracy !== null
-                    ? ` (akurasi ±${Math.round(log.check_out_gps_accuracy)}m)`
-                    : ''}
-                </p>
+              <div className="space-y-1.5 rounded-lg bg-slate-50 p-3 text-xs text-slate-600">
+                {log.check_out_location_name && (
+                  <p className="flex items-start gap-1.5 font-medium text-slate-900">
+                    <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                    <span>{log.check_out_location_name}</span>
+                  </p>
+                )}
                 {log.check_out_latitude !== null &&
                   log.check_out_longitude !== null && (
                     <p className="flex flex-wrap items-center gap-2 pl-5">
-                      <span className="font-mono text-[11px] text-slate-500">
-                        {log.check_out_latitude.toFixed(6)},{' '}
-                        {log.check_out_longitude.toFixed(6)}
+                      <span className="font-mono text-[11px] text-slate-700">
+                        {log.check_out_dms ?? `${log.check_out_latitude.toFixed(6)}, ${log.check_out_longitude.toFixed(6)}`}
+                        {log.check_out_gps_accuracy !== null
+                          ? ` (±${Math.round(log.check_out_gps_accuracy)}m)`
+                          : ''}
                       </span>
                       <a
                         href={`https://www.google.com/maps?q=${log.check_out_latitude},${log.check_out_longitude}`}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 font-medium text-indigo-600 hover:underline"
+                        className="inline-flex items-center gap-1 font-medium text-blue-700 hover:underline"
                       >
                         Buka di Google Maps
                         <ExternalLink className="h-3 w-3" />

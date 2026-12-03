@@ -82,6 +82,10 @@ export interface AttendanceLogWithEmployee extends AttendanceLog {
   employee: EmployeePublic;
   check_in_photo_url: string | null;
   check_out_photo_url: string | null;
+  check_in_location_name: string | null;
+  check_out_location_name: string | null;
+  check_in_dms: string | null;
+  check_out_dms: string | null;
   work_duration_minutes: number | null;
 }
 
@@ -102,6 +106,8 @@ export interface AttendanceSubmitResult {
   actionType: AttendanceActionType;
   employee: EmployeePublic;
   log: AttendanceLog;
+  locationName: string;
+  dmsCoords: string;
   workDurationMinutes: number | null;
   timezone: string;
 }

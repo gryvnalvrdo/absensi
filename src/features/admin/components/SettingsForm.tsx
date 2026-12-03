@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { Loader2, LocateFixed, Save } from 'lucide-react';
+import { Loader2, Save } from 'lucide-react';
 import { LoadingSpinner } from '@/components/shared/LoadingSpinner';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -22,7 +22,6 @@ import type { ApiResponse, AppSettings } from '@/types/attendance';
 export function SettingsForm() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [locating, setLocating] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
@@ -85,32 +84,6 @@ export function SettingsForm() {
     };
   }, []);
 
-  const handleUseMyLocation = () => {
-    if (!('geolocation' in navigator)) {
-      setError('Browser Anda tidak mendukung deteksi lokasi GPS.');
-      return;
-    }
-    setLocating(true);
-    setError(null);
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        setOfficeLat(pos.coords.latitude.toFixed(6));
-        setOfficeLng(pos.coords.longitude.toFixed(6));
-        setLocating(false);
-        setSuccessMsg(
-          `Koordinat lokasi saat ini berhasil diisi (akurasi ±${Math.round(pos.coords.accuracy)}m). Jangan lupa klik Simpan Pengaturan.`
-        );
-      },
-      () => {
-        setLocating(false);
-        setError(
-          'Gagal mengambil lokasi GPS Anda. Pastikan izin lokasi browser diizinkan.'
-        );
-      },
-      { enableHighAccuracy: true, timeout: 15_000, maximumAge: 0 }
-    );
-  };
-
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
@@ -167,11 +140,11 @@ export function SettingsForm() {
     <div className="space-y-5">
       <div>
         <h1 className="text-xl font-bold text-slate-900">
-          Pengaturan Lokasi &amp; Jam Absen
+          Pengaturan Instansi &amp; Jam Laporan
         </h1>
         <p className="text-sm text-slate-500">
-          Atur titik GPS geofencing, radius, jadwal absen masuk, dan jadwal
-          absen pulang.
+          Atur nama instansi, zona waktu, dan standar jam laporan absensi. Lokasi
+          karyawan dideteksi otomatis dari GPS perangkat masing-masing.
         </p>
       </div>
 
@@ -190,74 +163,19 @@ export function SettingsForm() {
       <form onSubmit={(e) => void handleSubmit(e)} className="space-y-5">
         <Card className="border-slate-200 shadow-xs">
           <CardHeader>
-            <CardTitle className="text-base">Titik Lokasi &amp; Geofencing</CardTitle>
+            <CardTitle className="text-base">Identitas Instansi</CardTitle>
           </CardHeader>
           <CardContent className="space-y-4">
             <div className="space-y-1.5">
-              <Label htmlFor="office-name">Nama Lokasi / Instansi</Label>
+              <Label htmlFor="office-name">Nama Instansi / Perusahaan</Label>
               <Input
                 id="office-name"
                 value={officeName}
                 onChange={(e) => setOfficeName(e.target.value)}
+                placeholder="Contoh: PT Maju Bersama"
                 required
               />
             </div>
-
-            <div className="grid gap-3 sm:grid-cols-3">
-              <div className="space-y-1.5">
-                <Label htmlFor="office-lat">Latitude</Label>
-                <Input
-                  id="office-lat"
-                  type="number"
-                  step="any"
-                  value={officeLat}
-                  onChange={(e) => setOfficeLat(e.target.value)}
-                  required
-                />
-              </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="office-lng">Longitude</Label>
-                <Input
-                  id="office-lng"
-                  type="number"
-                  step="any"
-                  value={officeLng}
-                  onChange={(e) => setOfficeLng(e.target.value)}
-                  required
-                />
-              </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="radius-meters">Radius Maksimal (meter)</Label>
-                <Input
-                  id="radius-meters"
-                  type="number"
-                  min={10}
-                  max={5000}
-                  value={radiusMeters}
-                  onChange={(e) => setRadiusMeters(e.target.value)}
-                  required
-                />
-              </div>
-            </div>
-
-            <Button
-              type="button"
-              variant="outline"
-              disabled={locating}
-              onClick={handleUseMyLocation}
-            >
-              {locating ? (
-                <>
-                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                  Mengambil Koordinat GPS...
-                </>
-              ) : (
-                <>
-                  <LocateFixed className="mr-2 h-4 w-4" />
-                  Gunakan Lokasi Saya Saat Ini
-                </>
-              )}
-            </Button>
           </CardContent>
         </Card>
 

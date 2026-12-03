@@ -8,6 +8,7 @@ import {
   formatWorkDurationId,
   getLocalDateTimeParts,
 } from '../src/lib/date/timeHelper';
+import { formatDecimalToDms } from '../src/lib/geo/formatCoords';
 import { haversineDistanceMeters, isValidCoordinate } from '../src/lib/geo/haversine';
 import { validateUploadedImage } from '../src/lib/security/imageValidator';
 import { hashPin, verifyPin } from '../src/lib/security/pinHash';
@@ -185,6 +186,8 @@ test('generateAttendanceCsv adds BOM and neutralizes formula injection', () => {
       {
         log,
         employee: { id: 'emp-1', full_name: 'Budi, S.T.', position: 'Staf' },
+        checkInLocationName: 'Jl. Pettarani, Makassar',
+        checkOutLocationName: 'Jl. Pettarani, Makassar',
       },
     ],
     'Asia/Makassar'
@@ -193,7 +196,20 @@ test('generateAttendanceCsv adds BOM and neutralizes formula injection', () => {
   assert.ok(csv.startsWith('\uFEFF'));
   assert.ok(csv.includes('"\'=CMD()"'));
   assert.ok(csv.includes('"Budi, S.T."'));
+  assert.ok(csv.includes('"Jl. Pettarani, Makassar"'));
+  assert.ok(csv.includes('5°08\'24.0""S, 119°25\'48.0""E'));
   assert.ok(csv.includes('"9 jam"'));
+});
+
+test('formatDecimalToDms converts coordinates to degrees-minutes-seconds', () => {
+  assert.equal(
+    formatDecimalToDms(-5.144638, 119.439016),
+    '5°08\'40.7"S, 119°26\'20.5"E'
+  );
+  assert.equal(
+    formatDecimalToDms(3.595196, -73.681),
+    '3°35\'42.7"N, 73°40\'51.6"W'
+  );
 });
 
 test('isSameOriginRequest allows same-origin and blocks cross-origin requests', () => {

@@ -1,6 +1,6 @@
 'use client';
 
-import { CheckCircle2, Clock, MapPin, RefreshCw, Sparkles } from 'lucide-react';
+import { CheckCircle2, Clock, MapPin, RefreshCw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
   CheckInStatusBadge,
@@ -11,6 +11,7 @@ import {
   formatTimeId,
   formatWorkDurationId,
 } from '@/lib/date/timeHelper';
+import { formatDecimalToDms } from '@/lib/geo/formatCoords';
 import type { AttendanceLog, EmployeePublic } from '@/types/attendance';
 
 interface AttendanceSuccessCardProps {
@@ -18,6 +19,8 @@ interface AttendanceSuccessCardProps {
   log: AttendanceLog;
   timezone: string;
   workDurationMinutes: number | null;
+  locationName?: string | null;
+  dmsCoords?: string | null;
   previewDataUrl?: string | null;
   justSubmittedAction?: 'check_in' | 'check_out' | null;
   onRefreshStatus: () => void;
@@ -28,6 +31,8 @@ export function AttendanceSuccessCard({
   log,
   timezone,
   workDurationMinutes,
+  locationName,
+  dmsCoords,
   previewDataUrl,
   justSubmittedAction,
   onRefreshStatus,
@@ -37,24 +42,29 @@ export function AttendanceSuccessCard({
 
   const headingTitle =
     justSubmittedAction === 'check_in'
-      ? 'Absen Masuk Berhasil Dicatat!'
+      ? 'Absen Masuk Berhasil'
       : justSubmittedAction === 'check_out'
-        ? 'Absen Pulang Berhasil Dicatat!'
+        ? 'Absen Pulang Berhasil'
         : isExcusedOrSick
           ? 'Status Kehadiran Hari Ini'
           : isCompleted
-            ? 'Absensi Hari Ini Sudah Lengkap'
-            : 'Anda Sudah Absen Masuk Hari Ini';
+            ? 'Absensi Hari Ini Lengkap'
+            : 'Sudah Absen Masuk Hari Ini';
+
+  const fallbackDms =
+    log.check_out_latitude !== null && log.check_out_longitude !== null
+      ? formatDecimalToDms(log.check_out_latitude, log.check_out_longitude)
+      : log.check_in_latitude !== null && log.check_in_longitude !== null
+        ? formatDecimalToDms(log.check_in_latitude, log.check_in_longitude)
+        : null;
+
+  const displayDms = dmsCoords ?? fallbackDms;
 
   return (
-    <div className="space-y-4 rounded-xl border border-emerald-200 bg-white p-5 shadow-xs">
+    <div className="space-y-4 rounded-xl border border-emerald-200 bg-white p-4 shadow-xs">
       <div className="flex items-start gap-3">
-        <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-emerald-700">
-          {justSubmittedAction ? (
-            <Sparkles className="h-5 w-5" />
-          ) : (
-            <CheckCircle2 className="h-6 w-6" />
-          )}
+        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-emerald-700">
+          <CheckCircle2 className="h-5 w-5" />
         </div>
         <div>
           <h2 className="text-base font-bold text-slate-900">{headingTitle}</h2>
@@ -70,7 +80,7 @@ export function AttendanceSuccessCard({
           <img
             src={previewDataUrl}
             alt={`Bukti foto ${employee.full_name}`}
-            className="mx-auto aspect-[3/4] w-full max-w-[260px] object-cover"
+            className="mx-auto aspect-[3/4] w-full max-w-[240px] object-cover"
           />
         </div>
       )}
@@ -88,7 +98,7 @@ export function AttendanceSuccessCard({
         </div>
 
         <div className="flex items-center justify-between gap-2 px-3.5 py-2.5">
-          <span className="text-slate-500">Absen Masuk</span>
+          <span className="text-slate-500">Masuk</span>
           <div className="flex items-center gap-2">
             <span className="font-semibold tabular-nums text-slate-900">
               {isExcusedOrSick ? '-' : formatTimeId(log.check_in_at, timezone)}
@@ -99,7 +109,7 @@ export function AttendanceSuccessCard({
 
         {!isExcusedOrSick && (
           <div className="flex items-center justify-between gap-2 px-3.5 py-2.5">
-            <span className="text-slate-500">Absen Pulang</span>
+            <span className="text-slate-500">Pulang</span>
             <div className="flex items-center gap-2">
               {log.check_out_at ? (
                 <span className="font-semibold tabular-nums text-slate-900">
@@ -115,34 +125,38 @@ export function AttendanceSuccessCard({
           <div className="flex items-center justify-between px-3.5 py-2.5">
             <span className="flex items-center gap-1.5 text-slate-500">
               <Clock className="h-3.5 w-3.5" />
-              Total Durasi Kerja
+              Durasi Kerja
             </span>
-            <span className="font-semibold text-indigo-900">
+            <span className="font-semibold text-blue-800">
               {formatWorkDurationId(workDurationMinutes)}
             </span>
           </div>
         )}
 
-        {log.check_in_distance_meters !== null && (
-          <div className="flex items-center justify-between px-3.5 py-2.5">
-            <span className="flex items-center gap-1.5 text-slate-500">
+        {(locationName || displayDms) && (
+          <div className="space-y-0.5 px-3.5 py-2.5">
+            <span className="flex items-center gap-1.5 text-xs text-slate-500">
               <MapPin className="h-3.5 w-3.5" />
-              Jarak GPS
+              Lokasi Tercatat
             </span>
-            <span className="font-medium text-slate-800">
-              Masuk: {Math.round(log.check_in_distance_meters)}m
-              {log.check_out_distance_meters !== null
-                ? ` • Pulang: ${Math.round(log.check_out_distance_meters)}m`
-                : ''}
-            </span>
+            {locationName && (
+              <p className="text-xs font-medium text-slate-900">
+                {locationName}
+              </p>
+            )}
+            {displayDms && (
+              <p className="font-mono text-[11px] text-slate-600">
+                {displayDms}
+              </p>
+            )}
           </div>
         )}
       </div>
 
       {!isCompleted && !isExcusedOrSick && (
-        <p className="rounded-lg bg-indigo-50 px-3 py-2.5 text-xs leading-relaxed text-indigo-900">
-          Saat jam pulang tiba, buka kembali halaman ini dan pilih nama Anda
-          untuk melakukan <span className="font-semibold">Absen Pulang</span>.
+        <p className="rounded-lg bg-blue-50 px-3 py-2.5 text-xs leading-relaxed text-blue-900">
+          Saat jam pulang tiba, buka kembali halaman ini dan masukkan nama Anda
+          untuk melakukan <strong>Absen Pulang</strong>.
         </p>
       )}
 
@@ -153,7 +167,7 @@ export function AttendanceSuccessCard({
         className="min-h-11 w-full"
       >
         <RefreshCw className="mr-2 h-4 w-4" />
-        Perbarui Status Hari Ini
+        Perbarui Status
       </Button>
     </div>
   );

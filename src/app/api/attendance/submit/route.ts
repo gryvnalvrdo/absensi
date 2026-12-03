@@ -14,7 +14,9 @@ import {
   evaluateCheckOutWindow,
   getLocalDateTimeParts,
 } from '@/lib/date/timeHelper';
-import { haversineDistanceMeters, isValidCoordinate } from '@/lib/geo/haversine';
+import { formatDecimalToDms } from '@/lib/geo/formatCoords';
+import { isValidCoordinate } from '@/lib/geo/haversine';
+import { reverseGeocodeLocation } from '@/lib/geo/reverseGeocode';
 import { validateUploadedImage } from '@/lib/security/imageValidator';
 import { isSameOriginRequest } from '@/lib/security/originCheck';
 import { verifyPin } from '@/lib/security/pinHash';
@@ -242,24 +244,9 @@ export async function POST(request: Request) {
       }
     }
 
-    // 3. Validasi ulang jarak GPS (Server-Side Geofencing)
-    const distanceMeters = haversineDistanceMeters(
-      latitude,
-      longitude,
-      settings.office_lat,
-      settings.office_lng
-    );
-
-    if (distanceMeters > settings.radius_meters) {
-      metric('attendance.submitted', 1, {
-        action: actionType,
-        outcome: 'out_of_radius',
-      });
-      return apiError(
-        `Anda berada di luar area absensi (jarak ${distanceMeters}m dari batas ${settings.radius_meters}m). Mohon mendekat ke lokasi terlebih dahulu.`,
-        403
-      );
-    }
+    // 3. Resolusi nama lokasi & format derajat DMS dari koordinat GPS terdeteksi
+    const dmsCoords = formatDecimalToDms(latitude, longitude);
+    const locationName = await reverseGeocodeLocation(latitude, longitude);
 
     // 4. Hitung tanggal absensi berdasar timezone server/app_settings & cek anomali
     const { dateStr } = getLocalDateTimeParts(now, settings.timezone);
@@ -347,7 +334,7 @@ export async function POST(request: Request) {
           check_in_latitude: latitude,
           check_in_longitude: longitude,
           check_in_gps_accuracy: gpsAccuracy ?? null,
-          check_in_distance_meters: distanceMeters,
+          check_in_distance_meters: null,
           check_in_device_hash: deviceHash ?? null,
           check_in_camera_label: cameraLabel ?? null,
           check_in_user_agent: userAgent,
@@ -383,6 +370,8 @@ export async function POST(request: Request) {
           position: employeeResult.data.position as string,
         } satisfies EmployeePublic,
         log,
+        locationName,
+        dmsCoords,
         workDurationMinutes: null,
         timezone: settings.timezone,
       };
@@ -466,7 +455,7 @@ export async function POST(request: Request) {
         check_out_latitude: latitude,
         check_out_longitude: longitude,
         check_out_gps_accuracy: gpsAccuracy ?? null,
-        check_out_distance_meters: distanceMeters,
+        check_out_distance_meters: null,
         check_out_device_hash: deviceHash ?? null,
         check_out_camera_label: cameraLabel ?? null,
         check_out_user_agent: userAgent,
@@ -508,6 +497,8 @@ export async function POST(request: Request) {
         position: employeeResult.data.position as string,
       } satisfies EmployeePublic,
       log: updatedLog,
+      locationName,
+      dmsCoords,
       workDurationMinutes: calculateWorkDurationMinutes(
         updatedLog.check_in_at,
         updatedLog.check_out_at

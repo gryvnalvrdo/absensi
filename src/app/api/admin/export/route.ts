@@ -2,6 +2,7 @@ import { metric } from '@vercel/functions';
 import { NextResponse } from 'next/server';
 import { apiError } from '@/lib/apiResponse';
 import { getLocalDateTimeParts } from '@/lib/date/timeHelper';
+import { reverseGeocodeLocation } from '@/lib/geo/reverseGeocode';
 import { requireAdmin } from '@/lib/security/authGuard';
 import { createAdminSupabaseClient } from '@/lib/supabase/admin';
 import { fetchAppSettings } from '@/lib/supabase/settingsHelper';
@@ -54,14 +55,35 @@ export async function GET(request: Request) {
       empMap.set(emp.id, emp);
     }
 
-    const rows = ((logsResult.data ?? []) as AttendanceLog[]).map((log) => ({
-      log,
-      employee: empMap.get(log.employee_id) ?? {
-        id: log.employee_id,
-        full_name: 'Anggota Terhapus',
-        position: '-',
-      },
-    }));
+    const rows = await Promise.all(
+      ((logsResult.data ?? []) as AttendanceLog[]).map(async (log) => {
+        const [checkInLocationName, checkOutLocationName] = await Promise.all([
+          log.check_in_latitude !== null && log.check_in_longitude !== null
+            ? reverseGeocodeLocation(
+                log.check_in_latitude,
+                log.check_in_longitude
+              )
+            : Promise.resolve(null),
+          log.check_out_latitude !== null && log.check_out_longitude !== null
+            ? reverseGeocodeLocation(
+                log.check_out_latitude,
+                log.check_out_longitude
+              )
+            : Promise.resolve(null),
+        ]);
+
+        return {
+          log,
+          employee: empMap.get(log.employee_id) ?? {
+            id: log.employee_id,
+            full_name: 'Anggota Terhapus',
+            position: '-',
+          },
+          checkInLocationName,
+          checkOutLocationName,
+        };
+      })
+    );
 
     const csvContent = generateAttendanceCsv(rows, settings.timezone);
     metric('admin.export_csv', 1);

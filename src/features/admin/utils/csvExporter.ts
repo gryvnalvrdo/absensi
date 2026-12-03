@@ -3,6 +3,7 @@ import {
   formatTimeId,
   formatWorkDurationId,
 } from '@/lib/date/timeHelper';
+import { formatDecimalToDms } from '@/lib/geo/formatCoords';
 import type {
   AttendanceLog,
   AttendanceStatus,
@@ -13,6 +14,8 @@ import type {
 export interface CsvExportRow {
   log: AttendanceLog;
   employee: EmployeePublic;
+  checkInLocationName?: string | null;
+  checkOutLocationName?: string | null;
 }
 
 const FORMULA_PREFIXES = ['=', '+', '-', '@', '\t', '\r'];
@@ -66,10 +69,12 @@ export function generateAttendanceCsv(
     'Jabatan',
     'Jam Masuk',
     'Status Masuk',
-    'Jarak Masuk (m)',
+    'Lokasi Masuk',
+    'Koordinat Masuk (Derajat)',
     'Jam Pulang',
     'Status Pulang',
-    'Jarak Pulang (m)',
+    'Lokasi Pulang',
+    'Koordinat Pulang (Derajat)',
     'Durasi Kerja',
     'Catatan Anomali',
     'Catatan Admin',
@@ -77,7 +82,7 @@ export function generateAttendanceCsv(
 
   const lines: string[] = [headers.map(sanitizeCsvCell).join(',')];
 
-  for (const { log, employee } of rows) {
+  for (const { log, employee, checkInLocationName, checkOutLocationName } of rows) {
     const isExcusedOrSick = log.status === 'excused' || log.status === 'sick';
     const checkInTime = isExcusedOrSick
       ? '-'
@@ -90,20 +95,27 @@ export function generateAttendanceCsv(
       log.check_out_at
     );
 
+    const checkInDms =
+      log.check_in_latitude !== null && log.check_in_longitude !== null
+        ? formatDecimalToDms(log.check_in_latitude, log.check_in_longitude)
+        : '-';
+    const checkOutDms =
+      log.check_out_latitude !== null && log.check_out_longitude !== null
+        ? formatDecimalToDms(log.check_out_latitude, log.check_out_longitude)
+        : '-';
+
     const cells = [
       log.attendance_date,
       employee.full_name,
       employee.position,
       checkInTime,
       translateStatus(log.status),
-      log.check_in_distance_meters !== null
-        ? String(Math.round(log.check_in_distance_meters))
-        : '-',
+      checkInLocationName ?? (checkInDms !== '-' ? checkInDms : '-'),
+      checkInDms,
       checkOutTime,
       isExcusedOrSick ? '-' : translateCheckOutStatus(log.check_out_status),
-      log.check_out_distance_meters !== null
-        ? String(Math.round(log.check_out_distance_meters))
-        : '-',
+      checkOutLocationName ?? (checkOutDms !== '-' ? checkOutDms : '-'),
+      checkOutDms,
       isExcusedOrSick ? '-' : formatWorkDurationId(durationMin),
       log.anomaly_note ?? '',
       log.admin_note ?? '',

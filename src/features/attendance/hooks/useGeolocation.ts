@@ -1,11 +1,9 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import {
-  GPS_LOW_ACCURACY_THRESHOLD_METERS,
-  GPS_TIMEOUT_MS,
-} from '@/lib/constants';
-import { haversineDistanceMeters } from '@/lib/geo/haversine';
+import { GPS_LOW_ACCURACY_THRESHOLD_METERS, GPS_TIMEOUT_MS } from '@/lib/constants';
+import { formatDecimalToDms } from '@/lib/geo/formatCoords';
+import type { ApiResponse } from '@/types/attendance';
 
 export type GeolocationState =
   | 'idle'
@@ -21,27 +19,27 @@ export interface GeolocationResult {
   latitude: number | null;
   longitude: number | null;
   accuracy: number | null;
-  distanceMeters: number | null;
-  isWithinRadius: boolean;
+  dmsText: string | null;
+  address: string | null;
+  addressLoading: boolean;
   isLowAccuracy: boolean;
   errorMessage: string | null;
   refreshLocation: () => void;
 }
 
-export function useGeolocation(
-  officeLat: number | null,
-  officeLng: number | null,
-  radiusMeters: number | null,
-  enabled: boolean
-): GeolocationResult {
+export function useGeolocation(enabled: boolean): GeolocationResult {
   const [state, setState] = useState<GeolocationState>('idle');
   const [coords, setCoords] = useState<{
     latitude: number;
     longitude: number;
     accuracy: number;
   } | null>(null);
+  const [address, setAddress] = useState<string | null>(null);
+  const [addressLoading, setAddressLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
   const watchIdRef = useRef<number | null>(null);
+  const lastGeocodedKeyRef = useRef<string>('');
 
   const stopWatch = useCallback(() => {
     if (
@@ -51,6 +49,32 @@ export function useGeolocation(
     ) {
       navigator.geolocation.clearWatch(watchIdRef.current);
       watchIdRef.current = null;
+    }
+  }, []);
+
+  const resolveAddress = useCallback(async (lat: number, lng: number) => {
+    const key = `${lat.toFixed(4)},${lng.toFixed(4)}`;
+    if (lastGeocodedKeyRef.current === key) return;
+    lastGeocodedKeyRef.current = key;
+
+    setAddressLoading(true);
+    try {
+      const res = await fetch(
+        `/api/geo/reverse?lat=${encodeURIComponent(lat)}&lng=${encodeURIComponent(lng)}`,
+        { cache: 'no-store' }
+      );
+      if (!res.ok) return;
+      const json = (await res.json()) as ApiResponse<{
+        address: string;
+        dms: string;
+      }>;
+      if (json.success && json.data?.address) {
+        setAddress(json.data.address);
+      }
+    } catch {
+      // Tetap tampilkan koordinat DMS jika reverse geocode sedang tidak tersedia
+    } finally {
+      setAddressLoading(false);
     }
   }, []);
 
@@ -68,13 +92,11 @@ export function useGeolocation(
     setErrorMessage(null);
 
     const handleSuccess = (position: GeolocationPosition) => {
-      setCoords({
-        latitude: position.coords.latitude,
-        longitude: position.coords.longitude,
-        accuracy: position.coords.accuracy,
-      });
+      const { latitude, longitude, accuracy } = position.coords;
+      setCoords({ latitude, longitude, accuracy });
       setState('ready');
       setErrorMessage(null);
+      void resolveAddress(latitude, longitude);
     };
 
     const handleError = (err: GeolocationPositionError) => {
@@ -82,19 +104,19 @@ export function useGeolocation(
         case err.PERMISSION_DENIED:
           setState('permission_denied');
           setErrorMessage(
-            'Akses lokasi ditolak. Absensi wajib menyalakan lokasi GPS.'
+            'Akses lokasi ditolak. Aktifkan izin lokasi agar absensi dapat dikirim.'
           );
           break;
         case err.TIMEOUT:
           setState('timeout');
           setErrorMessage(
-            'Waktu pencarian lokasi habis. Pastikan GPS HP menyala dan coba di area yang lebih terbuka.'
+            'Waktu pencarian GPS habis. Pastikan GPS HP menyala dan coba lagi.'
           );
           break;
         default:
           setState('unavailable');
           setErrorMessage(
-            'Lokasi tidak dapat ditemukan. Pastikan GPS di HP Anda menyala dan coba pindah ke area yang lebih terbuka.'
+            'Lokasi tidak dapat ditemukan. Pastikan GPS di HP Anda menyala.'
           );
           break;
       }
@@ -112,7 +134,7 @@ export function useGeolocation(
       handleError,
       options
     );
-  }, [stopWatch]);
+  }, [resolveAddress, stopWatch]);
 
   useEffect(() => {
     if (!enabled) {
@@ -128,20 +150,9 @@ export function useGeolocation(
     };
   }, [enabled, requestLocation, stopWatch]);
 
-  const distanceMeters =
-    coords && officeLat !== null && officeLng !== null
-      ? haversineDistanceMeters(
-          coords.latitude,
-          coords.longitude,
-          officeLat,
-          officeLng
-        )
-      : null;
-
-  const isWithinRadius =
-    distanceMeters !== null && radiusMeters !== null
-      ? distanceMeters <= radiusMeters
-      : false;
+  const dmsText = coords
+    ? formatDecimalToDms(coords.latitude, coords.longitude)
+    : null;
 
   const isLowAccuracy =
     coords !== null && coords.accuracy > GPS_LOW_ACCURACY_THRESHOLD_METERS;
@@ -151,8 +162,9 @@ export function useGeolocation(
     latitude: coords?.latitude ?? null,
     longitude: coords?.longitude ?? null,
     accuracy: coords?.accuracy ?? null,
-    distanceMeters,
-    isWithinRadius,
+    dmsText,
+    address,
+    addressLoading,
     isLowAccuracy,
     errorMessage,
     refreshLocation: requestLocation,

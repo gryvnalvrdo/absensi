@@ -1,13 +1,22 @@
 import { Suspense, type ReactNode } from 'react';
-import { redirect } from 'next/navigation';
+import type { Metadata } from 'next';
+import { notFound } from 'next/navigation';
 import { LoadingSpinner } from '@/components/shared/LoadingSpinner';
 import { AdminNav } from '@/features/admin/components/AdminNav';
 import { getAdminSessionOrNull } from '@/lib/security/authGuard';
 
+export const metadata: Metadata = {
+  title: 'Panel Admin Absensi',
+  robots: {
+    index: false,
+    follow: false,
+  },
+};
+
 async function AdminAuthGate({ children }: { children: ReactNode }) {
   const session = await getAdminSessionOrNull();
   if (!session) {
-    redirect('/admin/login');
+    notFound();
   }
 
   return (
@@ -27,7 +36,7 @@ export default function AdminProtectedLayout({
     <Suspense
       fallback={
         <div className="flex min-h-screen items-center justify-center bg-slate-50">
-          <LoadingSpinner label="Memverifikasi sesi Admin..." />
+          <LoadingSpinner label="Memeriksa sesi..." />
         </div>
       }
     >

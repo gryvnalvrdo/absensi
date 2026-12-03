@@ -1,6 +1,6 @@
 'use client';
 
-import { AlertTriangle, Eye, LogOut } from 'lucide-react';
+import { AlertTriangle, ExternalLink, Eye, LogOut, MapPin } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -28,6 +28,47 @@ interface AttendanceTableProps {
   onPreviewPhoto: (log: AttendanceLogWithEmployee) => void;
   onManualCheckOut: (employeeId: string) => void;
   onManualCheckIn: (employeeId: string) => void;
+}
+
+function LocationCell({
+  label,
+  locationName,
+  dms,
+  lat,
+  lng,
+}: {
+  label?: string;
+  locationName: string | null;
+  dms: string | null;
+  lat: number | null;
+  lng: number | null;
+}) {
+  if (lat === null || lng === null) {
+    return <span className="text-xs text-slate-400">-</span>;
+  }
+
+  return (
+    <div className="max-w-[220px] space-y-0.5 text-xs">
+      {label && (
+        <span className="font-semibold text-slate-500">{label}: </span>
+      )}
+      <p className="truncate font-medium text-slate-800" title={locationName ?? dms ?? ''}>
+        {locationName ?? dms}
+      </p>
+      {dms && (
+        <p className="font-mono text-[10px] text-slate-500">{dms}</p>
+      )}
+      <a
+        href={`https://www.google.com/maps?q=${lat},${lng}`}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="inline-flex items-center gap-1 text-[11px] font-medium text-blue-700 hover:underline"
+      >
+        Buka Peta
+        <ExternalLink className="h-3 w-3" />
+      </a>
+    </div>
+  );
 }
 
 export function AttendanceTable({
@@ -101,6 +142,30 @@ export function AttendanceTable({
                   </div>
                 </div>
 
+                {log.check_in_latitude !== null &&
+                  log.check_in_longitude !== null && (
+                    <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-2.5 text-xs">
+                      <p className="flex items-center gap-1 font-medium text-slate-700">
+                        <MapPin className="h-3.5 w-3.5 text-emerald-600" />
+                        {log.check_in_location_name ?? log.check_in_dms}
+                      </p>
+                      {log.check_in_dms && (
+                        <p className="mt-0.5 font-mono text-[10px] text-slate-500">
+                          {log.check_in_dms}
+                        </p>
+                      )}
+                      <a
+                        href={`https://www.google.com/maps?q=${log.check_in_latitude},${log.check_in_longitude}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="mt-1 inline-flex items-center gap-1 text-[11px] font-medium text-blue-700 hover:underline"
+                      >
+                        Lihat di Google Maps
+                        <ExternalLink className="h-3 w-3" />
+                      </a>
+                    </div>
+                  )}
+
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
                   <span>
                     Durasi:{' '}
@@ -129,7 +194,7 @@ export function AttendanceTable({
                       onClick={() => onPreviewPhoto(log)}
                     >
                       <Eye className="mr-1 h-3.5 w-3.5" />
-                      Lihat Foto
+                      Lihat Detail
                     </Button>
                   </div>
                 </div>
@@ -148,8 +213,8 @@ export function AttendanceTable({
               <TableHead>Absen Masuk</TableHead>
               <TableHead>Absen Pulang</TableHead>
               <TableHead>Durasi Kerja</TableHead>
-              <TableHead>Jarak GPS</TableHead>
-              <TableHead>Anomali</TableHead>
+              <TableHead>Lokasi Terdeteksi (Derajat)</TableHead>
+              <TableHead>Status Perangkat</TableHead>
               <TableHead className="text-right">Aksi</TableHead>
             </TableRow>
           </TableHeader>
@@ -206,21 +271,27 @@ export function AttendanceTable({
                         ? '-'
                         : formatWorkDurationId(log.work_duration_minutes)}
                     </TableCell>
-                    <TableCell className="text-xs text-slate-600">
-                      <div>
-                        Masuk:{' '}
-                        {log.check_in_distance_meters !== null
-                          ? `${Math.round(log.check_in_distance_meters)}m`
-                          : '-'}
+                    <TableCell>
+                      <div className="space-y-2">
+                        <LocationCell
+                          label={log.check_out_at ? 'Masuk' : undefined}
+                          locationName={log.check_in_location_name}
+                          dms={log.check_in_dms}
+                          lat={log.check_in_latitude}
+                          lng={log.check_in_longitude}
+                        />
+                        {log.check_out_at &&
+                          log.check_out_latitude !== null &&
+                          log.check_out_longitude !== null && (
+                            <LocationCell
+                              label="Pulang"
+                              locationName={log.check_out_location_name}
+                              dms={log.check_out_dms}
+                              lat={log.check_out_latitude}
+                              lng={log.check_out_longitude}
+                            />
+                          )}
                       </div>
-                      {log.check_out_at && (
-                        <div>
-                          Pulang:{' '}
-                          {log.check_out_distance_meters !== null
-                            ? `${Math.round(log.check_out_distance_meters)}m`
-                            : '-'}
-                        </div>
-                      )}
                     </TableCell>
                     <TableCell>
                       {log.anomaly_note ? (

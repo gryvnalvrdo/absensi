@@ -4,12 +4,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Camera,
   CameraOff,
-  CheckCircle2,
-  CircleAlert,
   KeyRound,
   Loader2,
   RefreshCw,
-  Send,
   WifiOff,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -175,27 +172,24 @@ export function CameraAutoCapture({
   const isPositionValid = normalizedPosition.length >= 2;
   const isGpsValid =
     geo.state === 'ready' &&
-    geo.isWithinRadius &&
     geo.latitude !== null &&
     geo.longitude !== null;
   const isCameraReady = isCameraRequested && cameraState === 'live';
   const pinValid = !requirePin || /^\d{4}$/.test(pin.trim());
 
   const missingRequirementMessage = !isNameValid
-    ? 'Lengkapi Nama Lengkap Anda terlebih dahulu.'
+    ? 'Isi Nama Lengkap terlebih dahulu.'
     : !isPositionValid
-      ? 'Lengkapi Jabatan Anda terlebih dahulu.'
-      : geo.state !== 'ready'
-        ? 'Lokasi belum tercatat — wajib deteksi GPS agar bisa dikumpulkan.'
-        : !geo.isWithinRadius
-          ? `Lokasi Anda berada di luar radius (${geo.distanceMeters ?? 0}m) — tidak bisa dikumpulkan.`
-          : !isCameraRequested
-            ? 'Tekan "Buka Kamera Langsung" untuk mengambil foto verifikasi.'
-            : cameraState !== 'live'
-              ? 'Kamera live belum siap — izinkan atau aktifkan kamera.'
-              : !pinValid
-                ? 'Masukkan PIN 4 digit keamanan.'
-                : null;
+      ? 'Isi Jabatan terlebih dahulu.'
+      : !isGpsValid
+        ? 'Lokasi belum tercatat — wajib deteksi GPS agar bisa dikirim.'
+        : !isCameraRequested
+          ? 'Ketuk "Buka Kamera" untuk mengambil foto langsung.'
+          : cameraState !== 'live'
+            ? 'Menunggu kamera siap...'
+            : !pinValid
+              ? 'Masukkan 4 digit PIN keamanan.'
+              : null;
 
   const canPressSubmit =
     phase === 'ready' &&
@@ -208,7 +202,7 @@ export function CameraAutoCapture({
   const handleStartCapture = async () => {
     if (!canPressSubmit || !videoRef.current) {
       setErrorMessage(
-        missingRequirementMessage ?? 'Lengkapi seluruh syarat wajib terlebih dahulu.'
+        missingRequirementMessage ?? 'Lengkapi seluruh data wajib terlebih dahulu.'
       );
       return;
     }
@@ -286,12 +280,14 @@ export function CameraAutoCapture({
 
         void (async () => {
           try {
+            const dms = geo.dmsText ?? `${geo.latitude!.toFixed(5)}, ${geo.longitude!.toFixed(5)}`;
             const captured = await captureAndCompressFrame({
               videoElement: videoEl,
               employeeName: employee.full_name,
               position: employee.position,
               actionType,
-              distanceMeters: geo.distanceMeters ?? 0,
+              locationText: geo.address ?? dms,
+              dmsCoords: dms,
               timezone,
             });
             const capturedCameraLabel = cameraLabel;
@@ -325,29 +321,23 @@ export function CameraAutoCapture({
   };
 
   const isCheckIn = actionType === 'check_in';
-  const checklist = [
-    { label: 'Nama', ok: isNameValid },
-    { label: 'Jabatan', ok: isPositionValid },
-    { label: 'Lokasi GPS', ok: isGpsValid },
-    { label: 'Kamera Live', ok: isCameraReady },
-  ];
 
   return (
     <>
-      <section className="space-y-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
+      <section className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
         <div className="flex items-center justify-between gap-2">
           <div>
-            <h2 className="text-sm font-bold text-slate-900">
-              Foto Kamera Langsung
-            </h2>
+            <Label className="text-sm font-semibold text-slate-900">
+              Foto Kamera Langsung <span className="text-red-500">*</span>
+            </Label>
             <p className="text-xs text-slate-500">
-              Wajib menggunakan kamera depan langsung (tanpa upload galeri).
+              Diambil langsung dari kamera depan (tidak bisa upload galeri).
             </p>
           </div>
           {isCameraRequested && (
             <Button
               type="button"
-              variant="ghost"
+              variant="outline"
               size="sm"
               disabled={phase !== 'ready'}
               onClick={() => {
@@ -369,11 +359,11 @@ export function CameraAutoCapture({
                 <WifiOff className="mt-0.5 h-5 w-5 shrink-0 text-amber-600" />
                 <div className="text-xs leading-relaxed">
                   <p className="font-semibold">
-                    Foto sudah diambil, menunggu pengiriman
+                    Foto siap, menunggu koneksi internet
                   </p>
                   <p className="mt-0.5">
                     {errorMessage ??
-                      'Koneksi internet terganggu. Tekan Kirim Ulang atau ambil foto baru.'}
+                      'Tekan Kirim Ulang untuk menyelesaikan absensi.'}
                   </p>
                 </div>
               </div>
@@ -388,7 +378,7 @@ export function CameraAutoCapture({
                   type="button"
                   onClick={() => void submitPayload(pendingRetry)}
                   disabled={phase === 'submitting'}
-                  className="min-h-12 flex-1 bg-indigo-600 text-white hover:bg-indigo-700"
+                  className="min-h-12 flex-1 bg-blue-700 text-white hover:bg-blue-800"
                 >
                   {phase === 'submitting' ? (
                     <>
@@ -398,7 +388,7 @@ export function CameraAutoCapture({
                   ) : (
                     <>
                       <RefreshCw className="mr-2 h-4 w-4" />
-                      Kirim Ulang Absensi
+                      Kirim Ulang
                     </>
                   )}
                 </Button>
@@ -413,34 +403,32 @@ export function CameraAutoCapture({
                   }}
                   className="min-h-12"
                 >
-                  Ambil Foto Baru
+                  Ambil Ulang
                 </Button>
               </div>
             </div>
           ) : !isCameraRequested ? (
-            <div className="flex flex-col items-center justify-center gap-3 rounded-2xl border-2 border-dashed border-slate-300 bg-slate-50 px-5 py-9 text-center">
-              <div className="flex h-14 w-14 items-center justify-center rounded-full bg-indigo-100 text-indigo-700">
-                <Camera className="h-7 w-7" />
-              </div>
-              <div className="space-y-1">
-                <p className="text-sm font-semibold text-slate-900">
-                  Kamera Belum Dibuka
-                </p>
-                <p className="max-w-xs text-xs leading-relaxed text-slate-500">
-                  Ketuk tombol di bawah untuk membuka kamera depan secara
-                  langsung sebelum mengumpulkan absensi.
-                </p>
-              </div>
+            <div className="relative flex aspect-[4/3] w-full flex-col items-center justify-center gap-3 rounded-xl bg-slate-900 px-4 text-center text-white">
+              {/* Garis sudut viewfinder */}
+              <span className="pointer-events-none absolute top-3 left-3 h-5 w-5 rounded-tl-md border-t-2 border-l-2 border-white/40" />
+              <span className="pointer-events-none absolute top-3 right-3 h-5 w-5 rounded-tr-md border-t-2 border-r-2 border-white/40" />
+              <span className="pointer-events-none absolute bottom-3 left-3 h-5 w-5 rounded-bl-md border-b-2 border-l-2 border-white/40" />
+              <span className="pointer-events-none absolute right-3 bottom-3 h-5 w-5 rounded-br-md border-r-2 border-b-2 border-white/40" />
+
+              <Camera className="h-9 w-9 text-slate-300" />
+              <p className="max-w-xs text-xs text-slate-300">
+                Ketuk tombol di bawah untuk menyalakan kamera depan Anda.
+              </p>
               <Button
                 type="button"
                 onClick={() => {
                   setErrorMessage(null);
                   setIsCameraRequested(true);
                 }}
-                className="min-h-12 w-full max-w-xs bg-indigo-600 text-sm font-semibold text-white hover:bg-indigo-700"
+                className="min-h-11 bg-white px-5 text-sm font-semibold text-slate-900 hover:bg-slate-100"
               >
                 <Camera className="mr-2 h-4 w-4" />
-                Buka Kamera Langsung
+                Buka Kamera
               </Button>
             </div>
           ) : cameraState === 'permission_denied' ? (
@@ -458,7 +446,7 @@ export function CameraAutoCapture({
               onRetry={() => void startCamera()}
             />
           ) : (
-            <div className="relative mx-auto aspect-[3/4] w-full max-w-[330px] overflow-hidden rounded-2xl bg-slate-900 shadow-inner">
+            <div className="relative mx-auto aspect-[3/4] max-h-[340px] w-full max-w-[290px] overflow-hidden rounded-xl bg-slate-900">
               <video
                 ref={videoRef}
                 playsInline
@@ -468,15 +456,13 @@ export function CameraAutoCapture({
               />
 
               <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-                <div className="h-[62%] w-[58%] rounded-[999px] border-2 border-dashed border-white/65 shadow-[0_0_0_9999px_rgba(15,23,42,0.22)]" />
+                <div className="h-[64%] w-[60%] rounded-[999px] border-2 border-dashed border-white/60 shadow-[0_0_0_9999px_rgba(15,23,42,0.2)]" />
               </div>
 
               {cameraState === 'starting' && (
                 <div className="absolute inset-0 flex flex-col items-center justify-center bg-slate-900/75 text-white">
-                  <Loader2 className="h-8 w-8 animate-spin text-indigo-300" />
-                  <p className="mt-2 text-xs font-medium">
-                    Menyalakan kamera depan...
-                  </p>
+                  <Loader2 className="h-7 w-7 animate-spin text-blue-300" />
+                  <p className="mt-2 text-xs">Menyalakan kamera...</p>
                 </div>
               )}
 
@@ -486,35 +472,35 @@ export function CameraAutoCapture({
                     {countdown}
                   </span>
                   <p className="mt-2 rounded-full bg-black/55 px-3 py-1 text-xs font-medium">
-                    Tahan posisi wajah Anda...
+                    Tahan posisi wajah...
                   </p>
                 </div>
               )}
 
               {phase === 'submitting' && (
                 <div className="absolute inset-0 flex flex-col items-center justify-center bg-slate-950/75 text-white">
-                  <Loader2 className="h-9 w-9 animate-spin text-emerald-400" />
+                  <Loader2 className="h-8 w-8 animate-spin text-emerald-400" />
                   <p className="mt-2 text-sm font-semibold">
-                    Menyimpan absensi ke server...
+                    Menyimpan absensi...
                   </p>
                 </div>
               )}
 
-              <div className="pointer-events-none absolute top-3 left-3 inline-flex items-center gap-1.5 rounded-full bg-black/60 px-2.5 py-1 text-[11px] font-medium text-white">
+              <div className="pointer-events-none absolute top-2.5 left-2.5 inline-flex items-center gap-1.5 rounded-full bg-black/60 px-2.5 py-1 text-[11px] font-medium text-white">
                 <span className="h-2 w-2 rounded-full bg-emerald-400" />
-                Kamera Live Aktif
+                Live
               </div>
             </div>
           )}
         </div>
 
         {requirePin && (
-          <div className="space-y-1.5">
+          <div className="space-y-1.5 pt-1">
             <Label
               htmlFor="employee-pin"
               className="flex items-center gap-1.5 text-xs font-semibold text-slate-700"
             >
-              <KeyRound className="h-3.5 w-3.5 text-indigo-600" />
+              <KeyRound className="h-3.5 w-3.5 text-blue-700" />
               PIN 4 Digit Keamanan
             </Label>
             <Input
@@ -527,32 +513,11 @@ export function CameraAutoCapture({
               onChange={(e) =>
                 setPin(e.target.value.replace(/\D/g, '').slice(0, 4))
               }
-              placeholder="Masukkan 4 digit PIN Anda"
-              className="h-12 text-center text-lg tracking-[0.4em]"
+              placeholder="••••"
+              className="h-11 text-center text-lg tracking-[0.4em]"
             />
           </div>
         )}
-
-        {/* Ringkasan Syarat Wajib */}
-        <div className="grid grid-cols-2 gap-2 pt-1 sm:grid-cols-4">
-          {checklist.map((item) => (
-            <div
-              key={item.label}
-              className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-2 text-xs font-medium ${
-                item.ok
-                  ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
-                  : 'border-slate-200 bg-slate-50 text-slate-500'
-              }`}
-            >
-              {item.ok ? (
-                <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
-              ) : (
-                <CircleAlert className="h-3.5 w-3.5 shrink-0 text-slate-400" />
-              )}
-              <span className="truncate">{item.label}</span>
-            </div>
-          ))}
-        </div>
 
         {errorMessage && !pendingRetry && (
           <div
@@ -569,9 +534,9 @@ export function CameraAutoCapture({
       </section>
 
       {!pendingRetry && (
-        <div className="sticky bottom-0 z-20 -mx-4 border-t border-slate-200 bg-white/95 px-4 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] backdrop-blur-md sm:static sm:mx-0 sm:rounded-2xl sm:border sm:p-4 sm:shadow-xs">
+        <div className="sticky bottom-0 z-20 -mx-4 border-t border-slate-200 bg-white/95 px-4 pt-2.5 pb-[calc(0.75rem+env(safe-area-inset-bottom))] backdrop-blur-md sm:static sm:mx-0 sm:rounded-xl sm:border sm:p-4 sm:shadow-xs">
           {missingRequirementMessage && (
-            <p className="mb-2 text-center text-xs font-medium text-amber-800">
+            <p className="mb-2 text-center text-xs text-slate-600">
               {missingRequirementMessage}
             </p>
           )}
@@ -579,16 +544,16 @@ export function CameraAutoCapture({
             type="button"
             disabled={!canPressSubmit}
             onClick={() => void handleStartCapture()}
-            className={`min-h-12 w-full text-base font-semibold text-white shadow-sm ${
+            className={`min-h-12 w-full text-base font-semibold text-white shadow-xs ${
               isCheckIn
-                ? 'bg-indigo-600 hover:bg-indigo-700'
-                : 'bg-amber-600 hover:bg-amber-700'
+                ? 'bg-blue-700 hover:bg-blue-800'
+                : 'bg-emerald-700 hover:bg-emerald-800'
             }`}
           >
             {phase === 'requesting_session' ? (
               <>
                 <Loader2 className="mr-2 h-5 w-5 animate-spin" />
-                Menyiapkan Sesi...
+                Menyiapkan...
               </>
             ) : phase === 'counting' ? (
               <>
@@ -598,13 +563,12 @@ export function CameraAutoCapture({
             ) : phase === 'submitting' ? (
               <>
                 <Loader2 className="mr-2 h-5 w-5 animate-spin" />
-                Menyimpan Absensi...
+                Menyimpan...
               </>
+            ) : isCheckIn ? (
+              'Kirim Absen Masuk'
             ) : (
-              <>
-                <Send className="mr-2 h-4 w-4" />
-                {isCheckIn ? 'Kumpulkan Absen Masuk' : 'Kumpulkan Absen Pulang'}
-              </>
+              'Kirim Absen Pulang'
             )}
           </Button>
         </div>

@@ -1,17 +1,15 @@
 'use client';
 
 import { useState } from 'react';
-import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Loader2, LockKeyhole, ShieldCheck } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { ADMIN_USERNAME_DOMAIN } from '@/lib/constants';
-import { createBrowserSupabaseClient } from '@/lib/supabase/client';
+import type { ApiResponse } from '@/types/attendance';
 
-export default function AdminLoginPage() {
+export default function PrivateAdminLoginPage() {
   const router = useRouter();
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
@@ -23,74 +21,58 @@ export default function AdminLoginPage() {
     setLoading(true);
     setError(null);
 
-    const trimmed = identifier.trim().toLowerCase();
-    const loginEmail = trimmed.includes('@')
-      ? trimmed
-      : `${trimmed}@${ADMIN_USERNAME_DOMAIN}`;
-
     try {
-      const supabase = createBrowserSupabaseClient();
-      const { error: signInError } = await supabase.auth.signInWithPassword({
-        email: loginEmail,
-        password,
+      const res = await fetch('/api/admin/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          identifier: identifier.trim(),
+          password,
+        }),
       });
 
-      if (signInError) {
-        setError('Username / email atau kata sandi Admin salah.');
-        return;
-      }
-
-      // Verifikasi apakah akun ini terdaftar sebagai admin melalui API terproteksi
-      const verifyRes = await fetch('/api/admin/settings', {
-        cache: 'no-store',
-      });
-      if (!verifyRes.ok) {
-        await supabase.auth.signOut();
-        setError(
-          'Akun ini belum terdaftar di tabel admin_users. Hubungi pengelola sistem.'
-        );
+      const json = (await res.json()) as ApiResponse<{ adminName: string }>;
+      if (!res.ok || !json.success) {
+        setError(json.error ?? 'Gagal masuk ke dashboard.');
         return;
       }
 
       router.push('/admin');
       router.refresh();
-    } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : 'Gagal masuk. Periksa konfigurasi Supabase dan koneksi Anda.'
-      );
+    } catch {
+      setError('Gagal terhubung ke server. Periksa koneksi internet Anda.');
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <div className="flex min-h-screen flex-col items-center justify-center bg-slate-50 px-4 py-8">
-      <Card className="w-full max-w-sm border-slate-200 shadow-sm">
+    <div className="flex min-h-screen flex-col items-center justify-center bg-slate-100 px-4 py-8">
+      <Card className="w-full max-w-sm border-slate-200 bg-white shadow-sm">
         <CardHeader className="space-y-2 text-center">
-          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-indigo-600 text-white">
-            <ShieldCheck className="h-6 w-6" />
+          <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-xl bg-blue-700 text-white">
+            <ShieldCheck className="h-5 w-5" />
           </div>
           <CardTitle className="text-lg font-bold text-slate-900">
-            Login Dashboard Admin
+            Login Administrator
           </CardTitle>
           <p className="text-xs text-slate-500">
-            Masuk untuk memantau log absensi, anggota, dan pengaturan GPS.
+            Masuk untuk mengelola rekap absensi dan lokasi tercatat.
           </p>
         </CardHeader>
 
         <CardContent>
           <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
             <div className="space-y-1.5">
-              <Label htmlFor="admin-identifier">Username / Email Admin</Label>
+              <Label htmlFor="admin-identifier">Username / Email</Label>
               <Input
                 id="admin-identifier"
                 type="text"
                 autoComplete="username"
                 value={identifier}
                 onChange={(e) => setIdentifier(e.target.value)}
-                placeholder="hrgaho"
+                placeholder="Username"
+                className="h-11"
                 required
               />
             </div>
@@ -104,6 +86,7 @@ export default function AdminLoginPage() {
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="••••••••"
+                className="h-11"
                 required
               />
             </div>
@@ -120,30 +103,21 @@ export default function AdminLoginPage() {
             <Button
               type="submit"
               disabled={loading}
-              className="min-h-11 w-full bg-indigo-600 text-white hover:bg-indigo-700"
+              className="min-h-11 w-full bg-blue-700 text-white hover:bg-blue-800"
             >
               {loading ? (
                 <>
                   <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                  Memeriksa Sesi...
+                  Memeriksa Akses...
                 </>
               ) : (
                 <>
                   <LockKeyhole className="mr-2 h-4 w-4" />
-                  Masuk ke Dashboard
+                  Masuk
                 </>
               )}
             </Button>
           </form>
-
-          <div className="mt-5 text-center">
-            <Link
-              href="/"
-              className="text-xs font-medium text-indigo-700 hover:underline"
-            >
-              ← Kembali ke Halaman Absensi
-            </Link>
-          </div>
         </CardContent>
       </Card>
     </div>

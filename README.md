@@ -5,9 +5,9 @@ Aplikasi web absensi harian berbasis **Mobile-First** (100% Bahasa Indonesia) de
 ## Fitur Utama
 
 - **Input Langsung Nama & Jabatan + Absen Masuk & Pulang:** Anggota mengetik **Nama Lengkap** dan **Jabatan** langsung di HP, memilih tombol **Buka Kamera Langsung**, dan sistem otomatis mendeteksi status hari ini (`Absen Masuk` → `Absen Pulang` + durasi kerja) tanpa batasan jam kaku.
-- **Wajib GPS Otomatis (Tidak Bisa Diketik Manual):** Koordinat lokasi hanya bisa diambil otomatis dari GPS perangkat (`navigator.geolocation`) dan divalidasi ulang di server via rumus Haversine; tombol kumpul terkunci jika lokasi belum tercatat atau berada di luar radius.
+- **Wajib GPS Otomatis + Format Derajat (DMS):** Koordinat lokasi hanya bisa diambil otomatis dari GPS perangkat (`navigator.geolocation`), dikonversi ke nama alamat & derajat DMS (`5°08'40.7"S, 119°26'20.5"E`), serta langsung tercatat di Dashboard Admin lengkap dengan tautan Google Maps. Tombol kirim terkunci jika lokasi belum tercatat.
 - **Deteksi Anomali:** Menandai otomatis jika 1 perangkat dipakai lebih dari 1 nama di hari yang sama, perangkat saat pulang berbeda dari saat masuk, akurasi GPS buruk (`>100m`), atau terdeteksi kamera virtual.
-- **Dashboard Admin (`/admin`):** Ringkasan KPI harian, filter tanggal/nama/status, modal bukti Foto Masuk & Foto Pulang (Signed URL privat 5 menit), input manual/izin/sakit, manajemen anggota (+ PIN 4 digit opsional), pengaturan lokasi GPS & jadwal kerja, serta ekspor rekap CSV siap Excel.
+- **Dashboard Admin Tersembunyi (HTTP 404):** Rute `/admin` dan `/admin/login` mengembalikan `404` untuk pengunjung tanpa sesi Admin. Login Admin diakses khusus lewat portal privat (`/hrgaho-panel-84k2`) yang dilindungi rate limiter. Ringkasan KPI harian, filter tanggal/nama/status, modal bukti Foto Masuk & Foto Pulang (Signed URL privat 5 menit), lokasi + derajat DMS + tautan Google Maps, serta ekspor rekap CSV siap Excel.
 
 ---
 
@@ -58,8 +58,8 @@ VALUES ('PASTE-USER-UID-ADMIN-DI-SINI', 'Admin Utama');
 
 ### Langkah 6 — Redeploy & Mulai Pakai
 1. Di **Vercel Dashboard → Deployments**, klik menu titik tiga pada deployment terbaru lalu pilih **Redeploy** (agar env vars terbaru aktif).
-2. Buka `https://nama-proyek-anda.vercel.app/admin/login`, login dengan akun Admin tadi (bisa memakai **username** seperti `hrgaho` atau email penuh):
-   - Buka **Pengaturan** → klik **"Gunakan Lokasi Saya Saat Ini"** di lokasi kantor/sekolah/kegiatan, atur radius & jam masuk/pulang, lalu simpan.
+2. Buka `https://nama-proyek-anda.vercel.app/hrgaho-panel-84k2`, login dengan akun Admin tadi (bisa memakai **username** seperti `hrgaho` atau email penuh):
+   - Buka **Pengaturan** untuk mengatur nama instansi, zona waktu, dan standar jam laporan.
    - Buka **Data Anggota** → tambahkan daftar nama & jabatan anggota.
 3. Bagikan tautan utama `https://nama-proyek-anda.vercel.app` ke anggota — langsung jalan di Chrome Android dan Safari iOS dengan HTTPS otomatis dari Vercel!
 

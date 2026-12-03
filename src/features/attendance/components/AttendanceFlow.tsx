@@ -1,15 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import {
-  AlertCircle,
-  Briefcase,
-  CheckCircle2,
-  LogIn,
-  LogOut,
-  ShieldCheck,
-  User,
-} from 'lucide-react';
+import { AlertCircle, CheckCircle2, LogIn, LogOut } from 'lucide-react';
 import { InAppBrowserBanner } from '@/components/shared/InAppBrowserBanner';
 import { LiveClock } from '@/components/shared/LiveClock';
 import { LoadingSpinner } from '@/components/shared/LoadingSpinner';
@@ -89,7 +81,7 @@ export function AttendanceFlow() {
         setActionType('check_in');
       }
     } catch {
-      // Abaikan error sementara saat mengetik; server tetap validasi saat submit
+      // Abaikan error sementara saat mengetik
     } finally {
       setStatusLoading(false);
     }
@@ -191,13 +183,14 @@ export function AttendanceFlow() {
     (statusData.phase === 'completed' || statusData.phase === 'excused_or_sick');
 
   const geo = useGeolocation(
-    settings?.office_lat ?? null,
-    settings?.office_lng ?? null,
-    settings?.radius_meters ?? null,
     !initialLoading && !initialError && !justSubmitted && !isCompletedOrExcused
   );
 
   const timezone = settings?.timezone ?? 'Asia/Makassar';
+  const headerTitle =
+    settings?.office_name && settings.office_name !== 'Lokasi Utama'
+      ? settings.office_name
+      : 'Absensi Karyawan';
 
   const handleResetIdentity = () => {
     setFullName('');
@@ -209,30 +202,29 @@ export function AttendanceFlow() {
   };
 
   return (
-    <div className="flex min-h-screen flex-col bg-slate-50">
+    <div className="flex min-h-screen flex-col bg-slate-100">
       <InAppBrowserBanner />
 
-      <header className="border-b border-slate-200 bg-white/95 backdrop-blur-xs">
-        <div className="mx-auto flex max-w-lg items-center justify-between gap-3 px-4 py-3.5">
-          <div className="min-w-0">
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-indigo-600">
-              Absensi Live
-            </p>
-            <h1 className="truncate text-base font-bold text-slate-900 sm:text-lg">
-              {settings?.office_name ?? 'Sistem Absensi'}
-            </h1>
-          </div>
-          <LiveClock serverNowIso={serverNow} timezone={timezone} />
+      <header className="bg-[#1e3a8a] px-4 pt-5 pb-6 text-white shadow-sm">
+        <div className="mx-auto max-w-md space-y-2 text-center">
+          <p className="text-xs font-semibold tracking-wide text-blue-200 uppercase">
+            {headerTitle}
+          </p>
+          <LiveClock
+            serverNowIso={serverNow}
+            timezone={timezone}
+            variant="hero"
+          />
         </div>
       </header>
 
-      <main className="mx-auto w-full max-w-lg flex-1 space-y-4 px-4 py-4">
+      <main className="mx-auto -mt-3 w-full max-w-md flex-1 space-y-3 px-4 pb-6">
         {initialLoading ? (
-          <div className="rounded-2xl border border-slate-200 bg-white p-8">
+          <div className="rounded-xl border border-slate-200 bg-white p-8 shadow-xs">
             <LoadingSpinner label="Menyiapkan halaman absensi..." />
           </div>
         ) : initialError ? (
-          <div className="space-y-3 rounded-2xl border border-amber-200 bg-amber-50 p-5 text-sm text-amber-950">
+          <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950 shadow-xs">
             <div className="flex items-start gap-2.5">
               <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-amber-600" />
               <div>
@@ -250,6 +242,8 @@ export function AttendanceFlow() {
               log={justSubmitted.result.log}
               timezone={justSubmitted.result.timezone}
               workDurationMinutes={justSubmitted.result.workDurationMinutes}
+              locationName={justSubmitted.result.locationName}
+              dmsCoords={justSubmitted.result.dmsCoords}
               previewDataUrl={justSubmitted.previewDataUrl}
               justSubmittedAction={justSubmitted.result.actionType}
               onRefreshStatus={() => {
@@ -259,9 +253,9 @@ export function AttendanceFlow() {
             />
             <Button
               type="button"
-              variant="ghost"
+              variant="outline"
               onClick={handleResetIdentity}
-              className="min-h-11 w-full text-xs text-slate-600"
+              className="min-h-11 w-full bg-white text-xs font-semibold"
             >
               Isi Nama Lain
             </Button>
@@ -286,15 +280,16 @@ export function AttendanceFlow() {
           </div>
         ) : (
           <>
-            {/* Kartu 1: Jenis Absen + Input Nama & Jabatan */}
-            <section className="space-y-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
-              <div className="grid grid-cols-2 gap-2 rounded-xl bg-slate-100 p-1">
+            <GpsStatusBanner geo={geo} />
+
+            <section className="space-y-4 rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
+              <div className="grid grid-cols-2 gap-1.5 rounded-lg bg-slate-100 p-1">
                 <button
                   type="button"
                   onClick={() => setActionType('check_in')}
-                  className={`flex min-h-11 items-center justify-center gap-1.5 rounded-lg text-sm font-semibold transition-all ${
+                  className={`flex min-h-10 items-center justify-center gap-1.5 rounded-md text-sm font-semibold transition-all ${
                     actionType === 'check_in'
-                      ? 'bg-indigo-600 text-white shadow-xs'
+                      ? 'bg-blue-700 text-white shadow-xs'
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
@@ -304,9 +299,9 @@ export function AttendanceFlow() {
                 <button
                   type="button"
                   onClick={() => setActionType('check_out')}
-                  className={`flex min-h-11 items-center justify-center gap-1.5 rounded-lg text-sm font-semibold transition-all ${
+                  className={`flex min-h-10 items-center justify-center gap-1.5 rounded-md text-sm font-semibold transition-all ${
                     actionType === 'check_out'
-                      ? 'bg-amber-600 text-white shadow-xs'
+                      ? 'bg-emerald-700 text-white shadow-xs'
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
@@ -319,9 +314,8 @@ export function AttendanceFlow() {
                 <div className="space-y-1.5">
                   <Label
                     htmlFor="input-fullname"
-                    className="flex items-center gap-1.5 text-xs font-semibold text-slate-700"
+                    className="text-xs font-semibold text-slate-700"
                   >
-                    <User className="h-3.5 w-3.5 text-indigo-600" />
                     Nama Lengkap <span className="text-red-500">*</span>
                   </Label>
                   <Input
@@ -336,8 +330,8 @@ export function AttendanceFlow() {
                         setStatusData(null);
                       }
                     }}
-                    placeholder="Contoh: Budi Santoso"
-                    className="h-12 text-base"
+                    placeholder="Masukkan nama lengkap"
+                    className="h-11 text-base"
                     required
                   />
                 </div>
@@ -345,9 +339,8 @@ export function AttendanceFlow() {
                 <div className="space-y-1.5">
                   <Label
                     htmlFor="input-position"
-                    className="flex items-center gap-1.5 text-xs font-semibold text-slate-700"
+                    className="text-xs font-semibold text-slate-700"
                   >
-                    <Briefcase className="h-3.5 w-3.5 text-indigo-600" />
                     Jabatan / Divisi <span className="text-red-500">*</span>
                   </Label>
                   <Input
@@ -355,8 +348,8 @@ export function AttendanceFlow() {
                     type="text"
                     value={position}
                     onChange={(e) => setPosition(e.target.value)}
-                    placeholder="Contoh: Staf Operasional"
-                    className="h-12 text-base"
+                    placeholder="Masukkan jabatan"
+                    className="h-11 text-base"
                     required
                   />
                 </div>
@@ -364,18 +357,18 @@ export function AttendanceFlow() {
 
               {statusLoading && fullName.trim().length >= 2 && (
                 <p className="text-xs text-slate-500">
-                  Memeriksa status absensi hari ini...
+                  Memeriksa status hari ini...
                 </p>
               )}
 
               {!statusLoading &&
                 statusData?.phase === 'needs_check_out' &&
                 statusData.todayLog && (
-                  <div className="flex items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs text-emerald-950">
+                  <div className="flex items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-950">
                     <div className="flex items-center gap-2">
                       <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
                       <span>
-                        Sudah absen masuk pukul{' '}
+                        Masuk pukul{' '}
                         <strong className="tabular-nums">
                           {formatTimeId(
                             statusData.todayLog.check_in_at,
@@ -389,14 +382,6 @@ export function AttendanceFlow() {
                 )}
             </section>
 
-            {/* Kartu 2: Lokasi GPS Otomatis (Wajib & Tidak Bisa Diketik) */}
-            <GpsStatusBanner
-              geo={geo}
-              officeName={settings?.office_name ?? 'Lokasi Utama'}
-              radiusMeters={settings?.radius_meters ?? 100}
-            />
-
-            {/* Kartu 3: Kamera Langsung + Ringkasan Wajib + Tombol Kumpul Sticky */}
             <CameraAutoCapture
               fullName={fullName}
               position={position}
@@ -412,15 +397,6 @@ export function AttendanceFlow() {
           </>
         )}
       </main>
-
-      <footer className="border-t border-slate-200 bg-white px-4 py-4">
-        <div className="mx-auto flex max-w-lg items-center justify-center text-xs text-slate-500">
-          <span className="inline-flex items-center gap-1.5">
-            <ShieldCheck className="h-3.5 w-3.5 text-indigo-600" />
-            Verifikasi Kamera Live &amp; GPS Server
-          </span>
-        </div>
-      </footer>
     </div>
   );
 }

@@ -7,7 +7,9 @@ export async function proxy(request: NextRequest) {
   const anonKey = getSupabaseAnonKey();
 
   if (!url || !anonKey) {
-    return NextResponse.next();
+    return NextResponse.rewrite(new URL('/__404__', request.url), {
+      status: 404,
+    });
   }
 
   let response = NextResponse.next({
@@ -33,7 +35,15 @@ export async function proxy(request: NextRequest) {
     },
   });
 
-  await supabase.auth.getUser();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+
+  if (!user) {
+    return NextResponse.rewrite(new URL('/__404__', request.url), {
+      status: 404,
+    });
+  }
 
   return response;
 }

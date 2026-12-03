@@ -4,7 +4,6 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import {
   ClipboardList,
-  ExternalLink,
   LogOut,
   Settings,
   ShieldCheck,
@@ -12,6 +11,7 @@ import {
 } from 'lucide-react';
 import { useState } from 'react';
 import { Button } from '@/components/ui/button';
+import { ADMIN_PORTAL_PATH } from '@/lib/constants';
 
 const NAV_ITEMS = [
   { href: '/admin', label: 'Ringkasan & Log', icon: ClipboardList },
@@ -29,7 +29,7 @@ export function AdminNav({ adminName }: { adminName: string }) {
     try {
       await fetch('/api/admin/logout', { method: 'POST' });
     } finally {
-      router.push('/admin/login');
+      router.push(ADMIN_PORTAL_PATH);
       router.refresh();
     }
   };
@@ -39,7 +39,7 @@ export function AdminNav({ adminName }: { adminName: string }) {
       <div className="mx-auto flex max-w-6xl flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-indigo-600 text-white">
+            <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-blue-700 text-white">
               <ShieldCheck className="h-5 w-5" />
             </div>
             <div>
@@ -50,24 +50,16 @@ export function AdminNav({ adminName }: { adminName: string }) {
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5 sm:hidden">
-            <Link
-              href="/"
-              className="inline-flex h-8 items-center gap-1 rounded-md border border-slate-200 px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
-            >
-              Halaman Absen
-              <ExternalLink className="h-3 w-3" />
-            </Link>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={signingOut}
-              onClick={() => void handleLogout()}
-            >
-              <LogOut className="h-3.5 w-3.5" />
-            </Button>
-          </div>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={signingOut}
+            onClick={() => void handleLogout()}
+            className="sm:hidden"
+          >
+            <LogOut className="h-3.5 w-3.5" />
+          </Button>
         </div>
 
         <nav className="flex flex-wrap items-center gap-1.5">
@@ -84,7 +76,7 @@ export function AdminNav({ adminName }: { adminName: string }) {
                 href={item.href}
                 className={`inline-flex h-9 items-center gap-1.5 rounded-lg px-3 text-xs font-medium transition-colors sm:text-sm ${
                   isActive
-                    ? 'bg-indigo-50 text-indigo-800 ring-1 ring-indigo-200'
+                    ? 'bg-blue-50 text-blue-800 ring-1 ring-blue-200'
                     : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
                 }`}
               >
@@ -96,13 +88,6 @@ export function AdminNav({ adminName }: { adminName: string }) {
         </nav>
 
         <div className="hidden items-center gap-2 sm:flex">
-          <Link
-            href="/"
-            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 px-3 text-xs font-medium text-slate-700 hover:bg-slate-50"
-          >
-            Halaman Absen
-            <ExternalLink className="h-3.5 w-3.5" />
-          </Link>
           <Button
             type="button"
             variant="outline"

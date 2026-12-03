@@ -6,6 +6,8 @@ import {
   calculateWorkDurationMinutes,
   getLocalDateTimeParts,
 } from '@/lib/date/timeHelper';
+import { formatDecimalToDms } from '@/lib/geo/formatCoords';
+import { reverseGeocodeLocation } from '@/lib/geo/reverseGeocode';
 import { requireAdmin } from '@/lib/security/authGuard';
 import { createAdminSupabaseClient } from '@/lib/supabase/admin';
 import { fetchAppSettings } from '@/lib/supabase/settingsHelper';
@@ -167,24 +169,45 @@ export async function GET(request: Request) {
       }
     });
 
-    // Buat Signed URL sementara (5 menit) secara paralel untuk foto masuk & foto pulang
+    // Buat Signed URL sementara (5 menit) & resolusi nama lokasi secara paralel
     const enrichedLogs: AttendanceLogWithEmployee[] = await Promise.all(
       filteredLogs.map(async (log) => {
-        const [inUrlRes, outUrlRes] = await Promise.all([
-          log.check_in_photo_path
-            ? adminClient.storage
-                .from(STORAGE_BUCKET_NAME)
-                .createSignedUrl(log.check_in_photo_path, SIGNED_URL_TTL_SECONDS)
-            : Promise.resolve({ data: null }),
-          log.check_out_photo_path
-            ? adminClient.storage
-                .from(STORAGE_BUCKET_NAME)
-                .createSignedUrl(
-                  log.check_out_photo_path,
-                  SIGNED_URL_TTL_SECONDS
+        const hasCheckInCoords =
+          log.check_in_latitude !== null && log.check_in_longitude !== null;
+        const hasCheckOutCoords =
+          log.check_out_latitude !== null && log.check_out_longitude !== null;
+
+        const [inUrlRes, outUrlRes, checkInLocName, checkOutLocName] =
+          await Promise.all([
+            log.check_in_photo_path
+              ? adminClient.storage
+                  .from(STORAGE_BUCKET_NAME)
+                  .createSignedUrl(
+                    log.check_in_photo_path,
+                    SIGNED_URL_TTL_SECONDS
+                  )
+              : Promise.resolve({ data: null }),
+            log.check_out_photo_path
+              ? adminClient.storage
+                  .from(STORAGE_BUCKET_NAME)
+                  .createSignedUrl(
+                    log.check_out_photo_path,
+                    SIGNED_URL_TTL_SECONDS
+                  )
+              : Promise.resolve({ data: null }),
+            hasCheckInCoords
+              ? reverseGeocodeLocation(
+                  log.check_in_latitude!,
+                  log.check_in_longitude!
                 )
-            : Promise.resolve({ data: null }),
-        ]);
+              : Promise.resolve(null),
+            hasCheckOutCoords
+              ? reverseGeocodeLocation(
+                  log.check_out_latitude!,
+                  log.check_out_longitude!
+                )
+              : Promise.resolve(null),
+          ]);
 
         return {
           ...log,
@@ -195,6 +218,17 @@ export async function GET(request: Request) {
           },
           check_in_photo_url: inUrlRes.data?.signedUrl ?? null,
           check_out_photo_url: outUrlRes.data?.signedUrl ?? null,
+          check_in_location_name: checkInLocName,
+          check_out_location_name: checkOutLocName,
+          check_in_dms: hasCheckInCoords
+            ? formatDecimalToDms(log.check_in_latitude!, log.check_in_longitude!)
+            : null,
+          check_out_dms: hasCheckOutCoords
+            ? formatDecimalToDms(
+                log.check_out_latitude!,
+                log.check_out_longitude!
+              )
+            : null,
           work_duration_minutes: calculateWorkDurationMinutes(
             log.check_in_at,
             log.check_out_at
