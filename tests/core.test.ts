@@ -8,8 +8,7 @@ import {
 } from '../src/lib/attendance/dailyState';
 import {
   calculateWorkDurationMinutes,
-  evaluateCheckInWindow,
-  evaluateCheckOutWindow,
+  formatTimeId,
   formatWorkDurationId,
   getLocalDateTimeParts,
 } from '../src/lib/date/timeHelper';
@@ -18,95 +17,32 @@ import {
   normalizeIndonesianTimezone,
   resolveIndonesianTimezone,
 } from '../src/lib/date/timezoneHelper';
-import { formatDecimalToDms } from '../src/lib/geo/formatCoords';
-import { haversineDistanceMeters, isValidCoordinate } from '../src/lib/geo/haversine';
+import {
+  formatDecimalToDms,
+  isValidCoordinate,
+} from '../src/lib/geo/formatCoords';
 import { validateUploadedImage } from '../src/lib/security/imageValidator';
-import { hashPin, verifyPin } from '../src/lib/security/pinHash';
 import { isSameOriginRequest } from '../src/lib/security/originCheck';
 import { checkRateLimit, resetRateLimitStore } from '../src/lib/security/rateLimit';
 import { detectVirtualCamera } from '../src/lib/security/virtualCamera';
 import type { AttendanceLog } from '../src/types/attendance';
 
-const sampleSettings = {
-  open_time: '06:00:00',
-  work_start_time: '08:00:00',
-  late_tolerance_minutes: 15,
-  checkout_open_time: '12:00:00',
-  work_end_time: '17:00:00',
-  close_time: '21:00:00',
-  min_checkout_minutes: 15,
-  timezone: 'Asia/Makassar',
-};
-
-test('haversineDistanceMeters calculates exact and radius distances', () => {
-  assert.equal(
-    haversineDistanceMeters(-5.147665, 119.432732, -5.147665, 119.432732),
-    0
-  );
-  const nearby = haversineDistanceMeters(
-    -5.147665,
-    119.432732,
-    -5.1481,
-    119.432732
-  );
-  assert.ok(nearby > 40 && nearby < 60, `expected ~48m, got ${nearby}`);
+test('isValidCoordinate accepts valid coords and rejects out-of-range or (0,0)', () => {
   assert.equal(isValidCoordinate(-5.14, 119.43), true);
   assert.equal(isValidCoordinate(95, 119.43), false);
+  assert.equal(isValidCoordinate(0, 0), false);
 });
 
-test('timeHelper evaluates check-in and check-out windows in WITA', () => {
-  // 07:30 WITA (UTC+8) = 23:30 UTC previous day
+test('timeHelper calculates local parts, work duration, and formatted times', () => {
   const morningOnTime = new Date('2026-12-02T23:30:00Z');
-  assert.equal(getLocalDateTimeParts(morningOnTime, 'Asia/Makassar').dateStr, '2026-12-03');
-  assert.deepEqual(evaluateCheckInWindow(morningOnTime, sampleSettings), {
-    allowed: true,
-    status: 'present',
-  });
-
-  // 08:20 WITA -> tetap present tanpa label terlambat
-  const morningLate = new Date('2026-12-03T00:20:00Z');
-  assert.deepEqual(evaluateCheckInWindow(morningLate, sampleSettings), {
-    allowed: true,
-    status: 'present',
-  });
-
-  // 05:30 WITA -> tetap diizinkan (fleksibel 24 jam) dengan status present
-  const earlyMorning = new Date('2026-12-02T21:30:00Z');
-  assert.deepEqual(evaluateCheckInWindow(earlyMorning, sampleSettings), {
-    allowed: true,
-    status: 'present',
-  });
-
-  // Check-out at 12:30 WITA -> tetap on_time tanpa label pulang awal
-  const earlyCheckOut = new Date('2026-12-03T04:30:00Z');
-  const earlyRes = evaluateCheckOutWindow(
-    earlyCheckOut,
-    '2026-12-03T00:00:00Z',
-    sampleSettings
+  assert.equal(
+    getLocalDateTimeParts(morningOnTime, 'Asia/Makassar').dateStr,
+    '2026-12-03'
   );
-  assert.equal(earlyRes.allowed, true);
-  assert.equal(earlyRes.status, 'on_time');
+  assert.equal(formatTimeId(morningOnTime, 'Asia/Makassar'), '07:30 WITA');
+  assert.equal(formatTimeId(morningOnTime, 'Asia/Jakarta'), '06:30 WIB');
+  assert.equal(formatTimeId(morningOnTime, 'Asia/Jayapura'), '08:30 WIT');
 
-  // Check-out at 17:05 WITA -> on_time
-  const onTimeCheckOut = new Date('2026-12-03T09:05:00Z');
-  const onTimeRes = evaluateCheckOutWindow(
-    onTimeCheckOut,
-    '2026-12-03T00:00:00Z',
-    sampleSettings
-  );
-  assert.equal(onTimeRes.allowed, true);
-  assert.equal(onTimeRes.status, 'on_time');
-
-  // Check-out kapan saja tetap diizinkan (tanpa blokir jeda minimal)
-  const quickOut = new Date('2026-12-03T04:10:00Z');
-  const quickOutRes = evaluateCheckOutWindow(
-    quickOut,
-    '2026-12-03T04:00:00Z',
-    sampleSettings
-  );
-  assert.equal(quickOutRes.allowed, true);
-
-  // Work duration calculation
   const mins = calculateWorkDurationMinutes(
     '2026-12-03T00:00:00Z',
     '2026-12-03T08:30:00Z'
@@ -143,12 +79,6 @@ test('detectVirtualCamera flags virtual camera labels', () => {
   assert.equal(detectVirtualCamera('Front Camera (0a1b:2c3d)').isVirtual, false);
 });
 
-test('pinHash hashes and verifies 4-digit PINs securely', () => {
-  const hashed = hashPin('4829');
-  assert.equal(verifyPin('4829', hashed), true);
-  assert.equal(verifyPin('0000', hashed), false);
-});
-
 test('checkRateLimit enforces max requests per window', () => {
   resetRateLimitStore();
   const baseNow = 1_700_000_000_000;
@@ -160,8 +90,8 @@ test('checkRateLimit enforces max requests per window', () => {
   assert.ok(blocked.retryAfterSeconds >= 1);
 });
 
-test('generateAttendanceCsv adds BOM and neutralizes formula injection', () => {
-  const log: AttendanceLog = {
+test('generateAttendanceCsv adds BOM, neutralizes formula injection, and infers timezone per row GPS', () => {
+  const makassarLog: AttendanceLog = {
     id: 'log-1',
     employee_id: 'emp-1',
     attendance_date: '2026-12-03',
@@ -171,22 +101,22 @@ test('generateAttendanceCsv adds BOM and neutralizes formula injection', () => {
     check_in_latitude: -5.14,
     check_in_longitude: 119.43,
     check_in_gps_accuracy: 10,
-    check_in_distance_meters: 24,
+    check_in_distance_meters: null,
     check_in_device_hash: 'abc',
     check_in_camera_label: 'Front Cam',
     check_in_user_agent: null,
     check_out_at: '2026-12-03T09:00:00Z',
     check_out_photo_path: null,
     check_out_status: 'on_time',
-    check_out_latitude: -5.14,
-    check_out_longitude: 119.43,
+    check_out_latitude: -6.2,
+    check_out_longitude: 106.8,
     check_out_gps_accuracy: 12,
-    check_out_distance_meters: 19,
+    check_out_distance_meters: null,
     check_out_device_hash: 'abc',
     check_out_camera_label: 'Front Cam',
     check_out_user_agent: null,
     anomaly_note: null,
-    admin_note: '=CMD()',
+    admin_note: null,
     created_at: '2026-12-03T00:00:00Z',
     updated_at: '2026-12-03T09:00:00Z',
   };
@@ -194,10 +124,10 @@ test('generateAttendanceCsv adds BOM and neutralizes formula injection', () => {
   const csv = generateAttendanceCsv(
     [
       {
-        log,
-        employee: { id: 'emp-1', full_name: 'Budi, S.T.', position: 'Staf' },
+        log: makassarLog,
+        employee: { id: 'emp-1', full_name: '=CMD()', position: 'Staf' },
         checkInLocationName: 'Jl. Pettarani, Makassar',
-        checkOutLocationName: 'Jl. Pettarani, Makassar',
+        checkOutLocationName: 'Jakarta Pusat',
       },
     ],
     'Asia/Makassar'
@@ -205,10 +135,13 @@ test('generateAttendanceCsv adds BOM and neutralizes formula injection', () => {
 
   assert.ok(csv.startsWith('\uFEFF'));
   assert.ok(csv.includes('"\'=CMD()"'));
-  assert.ok(csv.includes('"Budi, S.T."'));
+  assert.ok(csv.includes('"08:00 WITA"'));
+  assert.ok(csv.includes('"16:00 WIB"'));
   assert.ok(csv.includes('"Jl. Pettarani, Makassar"'));
   assert.ok(csv.includes('5°08\'24.0""S, 119°25\'48.0""E'));
   assert.ok(csv.includes('"9 jam"'));
+  assert.ok(!csv.includes('"Catatan Anomali"'));
+  assert.ok(!csv.includes('"Catatan Admin"'));
 });
 
 test('formatDecimalToDms converts coordinates to degrees-minutes-seconds', () => {
@@ -222,7 +155,7 @@ test('formatDecimalToDms converts coordinates to degrees-minutes-seconds', () =>
   );
 });
 
-test('isSameOriginRequest allows same-origin and blocks cross-origin requests', () => {
+test('isSameOriginRequest enforces same-origin on mutating requests', () => {
   const sameOriginReq = new Request('https://absensi.vercel.app/api/attendance/submit', {
     method: 'POST',
     headers: {
@@ -240,30 +173,28 @@ test('isSameOriginRequest allows same-origin and blocks cross-origin requests', 
     },
   });
   assert.equal(isSameOriginRequest(crossOriginReq), false);
+
+  const headerlessPostReq = new Request('https://absensi.vercel.app/api/attendance/session', {
+    method: 'POST',
+    headers: {
+      host: 'absensi.vercel.app',
+    },
+  });
+  assert.equal(isSameOriginRequest(headerlessPostReq), false);
+
+  const crossSiteFetchReq = new Request('https://absensi.vercel.app/api/attendance/session', {
+    method: 'POST',
+    headers: {
+      host: 'absensi.vercel.app',
+      origin: 'https://absensi.vercel.app',
+      'sec-fetch-site': 'cross-site',
+    },
+  });
+  assert.equal(isSameOriginRequest(crossSiteFetchReq), false);
 });
 
-test('dailyState classifies all 6 daily outcomes accurately', () => {
+test('dailyState classifies all 4 daily outcomes accurately', () => {
   assert.equal(getDailyCompletionStatus(null), 'absent');
-  assert.equal(
-    getDailyCompletionStatus({
-      status: 'excused',
-      check_in_photo_path: null,
-      check_in_latitude: null,
-      check_out_at: null,
-      anomaly_note: null,
-    }),
-    'excused'
-  );
-  assert.equal(
-    getDailyCompletionStatus({
-      status: 'sick',
-      check_in_photo_path: null,
-      check_in_latitude: null,
-      check_out_at: null,
-      anomaly_note: null,
-    }),
-    'sick'
-  );
   assert.equal(
     getDailyCompletionStatus({
       status: 'present',
@@ -294,6 +225,16 @@ test('dailyState classifies all 6 daily outcomes accurately', () => {
   };
   assert.equal(isCheckOutOnlyLog(checkOutOnlyRow), true);
   assert.equal(getDailyCompletionStatus(checkOutOnlyRow), 'check_out_only');
+
+  const upgradedAfterCheckIn = {
+    status: 'present' as const,
+    check_in_photo_path: 'in.webp',
+    check_in_latitude: -2.53,
+    check_out_at: '2026-12-03T09:00:00Z',
+    anomaly_note: `${CHECK_OUT_ONLY_MARKER} residual`,
+  };
+  assert.equal(isCheckOutOnlyLog(upgradedAfterCheckIn), false);
+  assert.equal(getDailyCompletionStatus(upgradedAfterCheckIn), 'complete');
 });
 
 test('timezoneHelper infers and resolves WIB, WITA, and WIT accurately', () => {
@@ -301,7 +242,6 @@ test('timezoneHelper infers and resolves WIB, WITA, and WIT accurately', () => {
   assert.equal(normalizeIndonesianTimezone('Asia/Ujung_Pandang'), 'Asia/Makassar');
   assert.equal(normalizeIndonesianTimezone('Asia/Jayapura'), 'Asia/Jayapura');
 
-  // Jakarta (WIB), Makassar (WITA), Jayapura (WIT)
   assert.equal(inferIndonesianTimezoneFromCoords(-6.2, 106.8), 'Asia/Jakarta');
   assert.equal(inferIndonesianTimezoneFromCoords(-5.14, 119.43), 'Asia/Makassar');
   assert.equal(inferIndonesianTimezoneFromCoords(-2.53, 140.71), 'Asia/Jayapura');
@@ -363,7 +303,7 @@ test('generateAttendanceCsv handles check_out_only rows cleanly', () => {
         checkOutLocationName: 'Jakarta Pusat',
       },
     ],
-    'Asia/Jakarta'
+    'Asia/Makassar'
   );
 
   assert.ok(csv.includes('"Pulang Saja (Tanpa Masuk)"'));

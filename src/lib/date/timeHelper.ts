@@ -1,22 +1,8 @@
-import type { AppSettings, PublicOfficeSettings } from '@/types/attendance';
-
 export interface LocalDateTimeParts {
   dateStr: string; // YYYY-MM-DD
   timeStr: string; // HH:mm:ss
   timeSeconds: number;
 }
-
-type TimeWindowSettings = Pick<
-  AppSettings | PublicOfficeSettings,
-  | 'open_time'
-  | 'work_start_time'
-  | 'late_tolerance_minutes'
-  | 'checkout_open_time'
-  | 'work_end_time'
-  | 'close_time'
-  | 'min_checkout_minutes'
-  | 'timezone'
->;
 
 export function timeStringToSeconds(timeStr: string): number {
   const parts = timeStr.trim().split(':');
@@ -28,21 +14,6 @@ export function timeStringToSeconds(timeStr: string): number {
     return 0;
   }
   return hours * 3600 + minutes * 60 + seconds;
-}
-
-export function formatTimeShort(timeStr: string): string {
-  const parts = timeStr.trim().split(':');
-  const hh = (parts[0] ?? '00').padStart(2, '0');
-  const mm = (parts[1] ?? '00').padStart(2, '0');
-  return `${hh}:${mm}`;
-}
-
-export function normalizeTimeForDb(timeStr: string): string {
-  const parts = timeStr.trim().split(':');
-  const hh = (parts[0] ?? '00').padStart(2, '0');
-  const mm = (parts[1] ?? '00').padStart(2, '0');
-  const ss = (parts[2] ?? '00').padStart(2, '0');
-  return `${hh}:${mm}:${ss}`;
 }
 
 export function getTimezoneShortLabel(timezone: string): string {
@@ -92,36 +63,6 @@ export function getLocalDateTimeParts(
     dateStr,
     timeStr,
     timeSeconds: timeStringToSeconds(timeStr),
-  };
-}
-
-export function evaluateCheckInWindow(
-  _now: Date,
-  _settings: TimeWindowSettings
-): { allowed: boolean; reason?: string; status: 'present' | 'late' } {
-  void _now;
-  void _settings;
-  return {
-    allowed: true,
-    status: 'present',
-  };
-}
-
-export function evaluateCheckOutWindow(
-  _now: Date,
-  _checkInAtIso: string,
-  _settings: TimeWindowSettings
-): {
-  allowed: boolean;
-  reason?: string;
-  status: 'on_time' | 'early_leave';
-} {
-  void _now;
-  void _checkInAtIso;
-  void _settings;
-  return {
-    allowed: true,
-    status: 'on_time',
   };
 }
 

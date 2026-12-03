@@ -2,21 +2,14 @@
 
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import {
-  ClipboardList,
-  LogOut,
-  Settings,
-  ShieldCheck,
-  Users,
-} from 'lucide-react';
+import { ClipboardList, LogOut, Users } from 'lucide-react';
 import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { ADMIN_PORTAL_PATH } from '@/lib/constants';
 
 const NAV_ITEMS = [
-  { href: '/admin', label: 'Ringkasan & Log', icon: ClipboardList },
+  { href: '/admin', label: 'Rekap Absensi', icon: ClipboardList },
   { href: '/admin/anggota', label: 'Data Anggota', icon: Users },
-  { href: '/admin/pengaturan', label: 'Pengaturan', icon: Settings },
 ] as const;
 
 export function AdminNav({ adminName }: { adminName: string }) {
@@ -35,18 +28,18 @@ export function AdminNav({ adminName }: { adminName: string }) {
   };
 
   return (
-    <header className="border-b border-slate-200 bg-white">
-      <div className="mx-auto flex max-w-6xl flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+    <header className="border-b border-stone-800 bg-[#181715] text-stone-100">
+      <div className="mx-auto flex max-w-6xl flex-col gap-3 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-blue-700 text-white">
-              <ShieldCheck className="h-5 w-5" />
+          <div className="flex items-center gap-3">
+            <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-stone-700 bg-stone-900 font-mono text-xs font-bold tracking-wider text-stone-100">
+              HR
             </div>
             <div>
-              <p className="text-sm font-bold text-slate-900">
+              <p className="text-sm font-semibold tracking-tight text-stone-100">
                 Panel Admin Absensi
               </p>
-              <p className="text-xs text-slate-500">Masuk sebagai {adminName}</p>
+              <p className="text-xs text-stone-400">Masuk sebagai {adminName}</p>
             </div>
           </div>
 
@@ -56,13 +49,13 @@ export function AdminNav({ adminName }: { adminName: string }) {
             size="sm"
             disabled={signingOut}
             onClick={() => void handleLogout()}
-            className="sm:hidden"
+            className="border-stone-700 bg-transparent text-stone-200 hover:bg-stone-800 hover:text-white sm:hidden"
           >
             <LogOut className="h-3.5 w-3.5" />
           </Button>
         </div>
 
-        <nav className="flex flex-wrap items-center gap-1.5">
+        <nav className="flex items-center gap-1 rounded-lg bg-stone-900/90 p-1 ring-1 ring-stone-800">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const isActive =
@@ -74,13 +67,13 @@ export function AdminNav({ adminName }: { adminName: string }) {
               <Link
                 key={item.href}
                 href={item.href}
-                className={`inline-flex h-9 items-center gap-1.5 rounded-lg px-3 text-xs font-medium transition-colors sm:text-sm ${
+                className={`inline-flex h-8 flex-1 items-center justify-center gap-1.5 rounded-md px-3 text-xs font-medium transition-colors sm:flex-none sm:text-sm ${
                   isActive
-                    ? 'bg-blue-50 text-blue-800 ring-1 ring-blue-200'
-                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                    ? 'bg-stone-100 text-stone-900 shadow-xs'
+                    : 'text-stone-400 hover:text-stone-100'
                 }`}
               >
-                <Icon className="h-4 w-4" />
+                <Icon className="h-3.5 w-3.5" />
                 {item.label}
               </Link>
             );
@@ -94,7 +87,7 @@ export function AdminNav({ adminName }: { adminName: string }) {
             size="sm"
             disabled={signingOut}
             onClick={() => void handleLogout()}
-            className="h-9"
+            className="h-9 border-stone-700 bg-transparent text-stone-200 hover:bg-stone-800 hover:text-white"
           >
             <LogOut className="mr-1.5 h-3.5 w-3.5" />
             Keluar

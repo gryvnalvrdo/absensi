@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { Loader2, LockKeyhole, ShieldCheck } from 'lucide-react';
+import { Loader2, LockKeyhole } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -47,16 +47,16 @@ export default function PrivateAdminLoginPage() {
   };
 
   return (
-    <div className="flex min-h-screen flex-col items-center justify-center bg-slate-100 px-4 py-8">
-      <Card className="w-full max-w-sm border-slate-200 bg-white shadow-sm">
+    <div className="flex min-h-screen flex-col items-center justify-center bg-[#F5F3EE] px-4 py-8">
+      <Card className="w-full max-w-sm border-[#E5E0D5] bg-white shadow-xs">
         <CardHeader className="space-y-2 text-center">
-          <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-xl bg-blue-700 text-white">
-            <ShieldCheck className="h-5 w-5" />
+          <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-xl bg-[#181715] font-mono text-xs font-bold tracking-wider text-stone-100">
+            HR
           </div>
-          <CardTitle className="text-lg font-bold text-slate-900">
+          <CardTitle className="text-lg font-bold text-stone-900">
             Login Administrator
           </CardTitle>
-          <p className="text-xs text-slate-500">
+          <p className="text-xs text-stone-500">
             Masuk untuk mengelola rekap absensi dan lokasi tercatat.
           </p>
         </CardHeader>
@@ -72,7 +72,7 @@ export default function PrivateAdminLoginPage() {
                 value={identifier}
                 onChange={(e) => setIdentifier(e.target.value)}
                 placeholder="Username"
-                className="h-11"
+                className="h-11 border-[#DCD6CA] bg-[#FAF8F4]"
                 required
               />
             </div>
@@ -86,7 +86,7 @@ export default function PrivateAdminLoginPage() {
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="••••••••"
-                className="h-11"
+                className="h-11 border-[#DCD6CA] bg-[#FAF8F4]"
                 required
               />
             </div>
@@ -103,7 +103,7 @@ export default function PrivateAdminLoginPage() {
             <Button
               type="submit"
               disabled={loading}
-              className="min-h-11 w-full bg-blue-700 text-white hover:bg-blue-800"
+              className="min-h-11 w-full bg-[#181715] text-stone-50 hover:bg-stone-800"
             >
               {loading ? (
                 <>

@@ -8,6 +8,10 @@ import {
   formatTimeId,
   formatWorkDurationId,
 } from '@/lib/date/timeHelper';
+import {
+  inferIndonesianTimezoneFromCoords,
+  normalizeIndonesianTimezone,
+} from '@/lib/date/timezoneHelper';
 import { formatDecimalToDms } from '@/lib/geo/formatCoords';
 import type { AttendanceLog, EmployeePublic } from '@/types/attendance';
 
@@ -40,10 +44,6 @@ function translateCompletionStatus(status: DailyCompletionStatus): string {
       return 'Masuk Saja (Belum Pulang)';
     case 'check_out_only':
       return 'Pulang Saja (Tanpa Masuk)';
-    case 'excused':
-      return 'Izin';
-    case 'sick':
-      return 'Sakit';
     case 'absent':
       return 'Belum Absen';
   }
@@ -51,8 +51,11 @@ function translateCompletionStatus(status: DailyCompletionStatus): string {
 
 export function generateAttendanceCsv(
   rows: CsvExportRow[],
-  timezone: string
+  fallbackTimezone: string
 ): string {
+  const safeFallback =
+    normalizeIndonesianTimezone(fallbackTimezone) ?? 'Asia/Makassar';
+
   const headers = [
     'Tanggal',
     'Nama',
@@ -65,23 +68,30 @@ export function generateAttendanceCsv(
     'Lokasi Pulang',
     'Koordinat Pulang (Derajat)',
     'Durasi Kerja',
-    'Catatan Anomali',
-    'Catatan Admin',
   ];
 
   const lines: string[] = [headers.map(sanitizeCsvCell).join(',')];
 
   for (const { log, employee, checkInLocationName, checkOutLocationName } of rows) {
     const completion = getDailyCompletionStatus(log);
-    const isExcusedOrSick = completion === 'excused' || completion === 'sick';
     const checkOutOnly = isCheckOutOnlyLog(log);
 
-    const checkInTime =
-      isExcusedOrSick || checkOutOnly
-        ? '-'
-        : formatTimeId(log.check_in_at, timezone, true);
+    const checkInTz =
+      inferIndonesianTimezoneFromCoords(
+        log.check_in_latitude,
+        log.check_in_longitude
+      ) ?? safeFallback;
+    const checkOutTz =
+      inferIndonesianTimezoneFromCoords(
+        log.check_out_latitude,
+        log.check_out_longitude
+      ) ?? checkInTz;
+
+    const checkInTime = checkOutOnly
+      ? '-'
+      : formatTimeId(log.check_in_at, checkInTz, true);
     const checkOutTime = log.check_out_at
-      ? formatTimeId(log.check_out_at, timezone, true)
+      ? formatTimeId(log.check_out_at, checkOutTz, true)
       : '-';
     const durationMin =
       completion === 'complete'
@@ -109,8 +119,6 @@ export function generateAttendanceCsv(
       checkOutLocationName ?? (checkOutDms !== '-' ? checkOutDms : '-'),
       checkOutDms,
       completion === 'complete' ? formatWorkDurationId(durationMin) : '-',
-      log.anomaly_note ?? '',
-      log.admin_note ?? '',
     ];
 
     lines.push(cells.map(sanitizeCsvCell).join(','));

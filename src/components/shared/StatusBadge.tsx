@@ -1,9 +1,4 @@
-import { Badge } from '@/components/ui/badge';
-import type {
-  AttendanceStatus,
-  CheckOutStatus,
-  DailyCompletionStatus,
-} from '@/types/attendance';
+import type { DailyCompletionStatus } from '@/types/attendance';
 
 export function DailyCompletionBadge({
   status,
@@ -13,115 +8,31 @@ export function DailyCompletionBadge({
   switch (status) {
     case 'complete':
       return (
-        <Badge className="bg-emerald-100 text-emerald-800 hover:bg-emerald-100 border-emerald-200">
+        <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-xs font-medium text-emerald-900">
+          <span className="h-1.5 w-1.5 rounded-full bg-emerald-600" />
           Lengkap
-        </Badge>
+        </span>
       );
     case 'check_in_only':
       return (
-        <Badge className="bg-amber-100 text-amber-800 hover:bg-amber-100 border-amber-200">
+        <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-xs font-medium text-amber-900">
+          <span className="h-1.5 w-1.5 rounded-full bg-amber-600" />
           Masuk Saja
-        </Badge>
+        </span>
       );
     case 'check_out_only':
       return (
-        <Badge className="bg-rose-100 text-rose-800 hover:bg-rose-100 border-rose-200">
+        <span className="inline-flex items-center gap-1.5 rounded-full border border-orange-200 bg-orange-50 px-2.5 py-0.5 text-xs font-medium text-orange-900">
+          <span className="h-1.5 w-1.5 rounded-full bg-orange-600" />
           Pulang Saja
-        </Badge>
-      );
-    case 'excused':
-      return (
-        <Badge className="bg-sky-100 text-sky-800 hover:bg-sky-100 border-sky-200">
-          Izin
-        </Badge>
-      );
-    case 'sick':
-      return (
-        <Badge className="bg-purple-100 text-purple-800 hover:bg-purple-100 border-purple-200">
-          Sakit
-        </Badge>
+        </span>
       );
     case 'absent':
       return (
-        <Badge
-          variant="outline"
-          className="border-slate-300 bg-slate-50 text-slate-600"
-        >
+        <span className="inline-flex items-center gap-1.5 rounded-full border border-[#DDD7CA] bg-[#FAF8F4] px-2.5 py-0.5 text-xs font-medium text-stone-600">
+          <span className="h-1.5 w-1.5 rounded-full bg-stone-400" />
           Belum Absen
-        </Badge>
-      );
-  }
-}
-
-export function CheckInStatusBadge({ status }: { status: AttendanceStatus }) {
-  switch (status) {
-    case 'present':
-      return (
-        <Badge className="bg-emerald-100 text-emerald-800 hover:bg-emerald-100 border-emerald-200">
-          Tepat Waktu
-        </Badge>
-      );
-    case 'late':
-      return (
-        <Badge className="bg-amber-100 text-amber-800 hover:bg-amber-100 border-amber-200">
-          Terlambat
-        </Badge>
-      );
-    case 'excused':
-      return (
-        <Badge className="bg-sky-100 text-sky-800 hover:bg-sky-100 border-sky-200">
-          Izin
-        </Badge>
-      );
-    case 'sick':
-      return (
-        <Badge className="bg-purple-100 text-purple-800 hover:bg-purple-100 border-purple-200">
-          Sakit
-        </Badge>
-      );
-    case 'manual_admin':
-      return (
-        <Badge className="bg-slate-100 text-slate-800 hover:bg-slate-100 border-slate-300">
-          Input Manual
-        </Badge>
-      );
-  }
-}
-
-export function CheckOutStatusBadge({
-  status,
-}: {
-  status: CheckOutStatus | null;
-}) {
-  if (!status) {
-    return (
-      <Badge
-        variant="outline"
-        className="border-slate-300 bg-slate-50 text-slate-600"
-      >
-        Belum Pulang
-      </Badge>
-    );
-  }
-
-  switch (status) {
-    case 'on_time':
-      return (
-        <Badge className="bg-emerald-100 text-emerald-800 hover:bg-emerald-100 border-emerald-200">
-          Pulang Tepat Waktu
-        </Badge>
-      );
-    case 'early_leave':
-      return (
-        <Badge className="bg-amber-100 text-amber-800 hover:bg-amber-100 border-amber-200">
-          Pulang Awal
-        </Badge>
-      );
-    case 'manual_admin':
-      return (
-        <Badge className="bg-slate-100 text-slate-800 hover:bg-slate-100 border-slate-300">
-          Pulang Manual
-        </Badge>
+        </span>
       );
   }
 }

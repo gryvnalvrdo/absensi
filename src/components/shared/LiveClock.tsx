@@ -39,11 +39,11 @@ export function LiveClock({
     if (!now) {
       return (
         <div className="text-center">
-          <p className="text-3xl font-bold tracking-tight tabular-nums text-white sm:text-4xl">
+          <p className="text-3xl font-bold tracking-tight tabular-nums text-stone-100 sm:text-4xl">
             --:--:--{' '}
-            <span className="text-sm font-medium text-blue-200">{tzLabel}</span>
+            <span className="text-sm font-medium text-stone-400">{tzLabel}</span>
           </p>
-          <p className="mt-1 text-xs text-blue-100">Memuat waktu server...</p>
+          <p className="mt-1 text-xs text-stone-400">Memuat waktu server...</p>
         </div>
       );
     }
@@ -62,11 +62,11 @@ export function LiveClock({
 
     return (
       <div className="text-center">
-        <p className="text-3xl font-bold tracking-tight tabular-nums text-white sm:text-4xl">
+        <p className="text-3xl font-bold tracking-tight tabular-nums text-stone-100 sm:text-4xl">
           {timeFormatted}{' '}
-          <span className="text-sm font-medium text-blue-200">{tzLabel}</span>
+          <span className="text-sm font-medium text-stone-400">{tzLabel}</span>
         </p>
-        <p className="mt-1 text-xs text-blue-100 sm:text-sm">{dateFormatted}</p>
+        <p className="mt-1 text-xs text-stone-300 sm:text-sm">{dateFormatted}</p>
       </div>
     );
   }
@@ -74,11 +74,11 @@ export function LiveClock({
   if (!now) {
     return (
       <div className="flex flex-col items-end text-right">
-        <div className="inline-flex items-center gap-1.5 rounded-full bg-blue-50 px-3 py-1 text-sm font-semibold tabular-nums text-blue-900 ring-1 ring-blue-200/70">
-          <Clock className="h-3.5 w-3.5 text-blue-700" />
+        <div className="inline-flex items-center gap-1.5 rounded-full border border-[#E5E0D5] bg-stone-100 px-3 py-1 text-sm font-semibold tabular-nums text-stone-900">
+          <Clock className="h-3.5 w-3.5 text-stone-600" />
           <span>--:--:-- {tzLabel}</span>
         </div>
-        <p className="mt-1 text-xs text-slate-400">Memuat waktu...</p>
+        <p className="mt-1 text-xs text-stone-400">Memuat waktu...</p>
       </div>
     );
   }
@@ -97,13 +97,13 @@ export function LiveClock({
 
   return (
     <div className="flex flex-col items-end text-right">
-      <div className="inline-flex items-center gap-1.5 rounded-full bg-blue-50 px-3 py-1 text-sm font-semibold tabular-nums text-blue-900 ring-1 ring-blue-200/70">
-        <Clock className="h-3.5 w-3.5 text-blue-700" />
+      <div className="inline-flex items-center gap-1.5 rounded-full border border-[#E5E0D5] bg-stone-100 px-3 py-1 text-sm font-semibold tabular-nums text-stone-900">
+        <Clock className="h-3.5 w-3.5 text-stone-600" />
         <span>
           {timeFormatted} {tzLabel}
         </span>
       </div>
-      <p className="mt-1 text-xs text-slate-500">{dateFormatted}</p>
+      <p className="mt-1 text-xs text-stone-500">{dateFormatted}</p>
     </div>
   );
 }

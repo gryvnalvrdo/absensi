@@ -33,20 +33,12 @@ function EmployeeFormBody({
 }) {
   const [fullName, setFullName] = useState(editingEmployee?.full_name ?? '');
   const [position, setPosition] = useState(editingEmployee?.position ?? '');
-  const [pin, setPin] = useState('');
-  const [clearPin, setClearPin] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-
-    if (pin.trim().length > 0 && !/^\d{4}$/.test(pin.trim())) {
-      setError('PIN harus terdiri dari tepat 4 digit angka.');
-      return;
-    }
-
     setSubmitting(true);
     try {
       const isEdit = Boolean(editingEmployee);
@@ -59,13 +51,10 @@ function EmployeeFormBody({
                 id: editingEmployee!.id,
                 fullName: fullName.trim(),
                 position: position.trim(),
-                ...(pin.trim().length === 4 ? { pin: pin.trim() } : {}),
-                ...(clearPin ? { clearPin: true } : {}),
               }
             : {
                 fullName: fullName.trim(),
                 position: position.trim(),
-                ...(pin.trim().length === 4 ? { pin: pin.trim() } : {}),
               }
         ),
       });
@@ -109,37 +98,6 @@ function EmployeeFormBody({
         />
       </div>
 
-      <div className="space-y-1.5">
-        <Label htmlFor="emp-pin">
-          PIN 4 Digit (Opsional
-          {editingEmployee?.has_pin ? ' — Sudah Terpasang' : ''})
-        </Label>
-        <Input
-          id="emp-pin"
-          type="password"
-          inputMode="numeric"
-          maxLength={4}
-          value={pin}
-          disabled={clearPin}
-          onChange={(e) => setPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
-          placeholder={
-            editingEmployee?.has_pin
-              ? 'Kosongkan jika tidak ingin mengubah PIN'
-              : '4 digit angka (opsional)'
-          }
-        />
-        {editingEmployee?.has_pin && (
-          <label className="flex items-center gap-2 pt-1 text-xs text-slate-600">
-            <input
-              type="checkbox"
-              checked={clearPin}
-              onChange={(e) => setClearPin(e.target.checked)}
-            />
-            Hapus PIN anggota ini
-          </label>
-        )}
-      </div>
-
       {error && (
         <p className="rounded-lg border border-red-200 bg-red-50 p-2.5 text-xs text-red-900">
           {error}
@@ -157,7 +115,7 @@ function EmployeeFormBody({
         <Button
           type="submit"
           disabled={submitting}
-          className="bg-indigo-600 text-white hover:bg-indigo-700"
+          className="bg-stone-900 text-stone-50 hover:bg-stone-800"
         >
           {submitting ? (
             <>
@@ -181,13 +139,13 @@ export function EmployeeFormModal({
 }: EmployeeFormModalProps) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent className="border-[#E5E0D5] bg-[#FDFCFA] sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>
+          <DialogTitle className="text-stone-900">
             {editingEmployee ? 'Ubah Data Anggota' : 'Tambah Anggota Baru'}
           </DialogTitle>
-          <DialogDescription>
-            Nama dan jabatan akan tampil di daftar pilihan halaman absensi.
+          <DialogDescription className="text-stone-600">
+            Simpan nama dan jabatan anggota untuk pencatatan absensi.
           </DialogDescription>
         </DialogHeader>
 

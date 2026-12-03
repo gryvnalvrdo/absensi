@@ -16,8 +16,7 @@ export type CheckOutStatus = 'on_time' | 'early_leave' | 'manual_admin';
 export type DailyPhase =
   | 'needs_check_in'
   | 'needs_check_out'
-  | 'completed'
-  | 'excused_or_sick';
+  | 'completed';
 
 export interface EmployeePublic {
   id: string;
@@ -27,7 +26,6 @@ export interface EmployeePublic {
 
 export interface EmployeeAdmin extends EmployeePublic {
   is_active: boolean;
-  has_pin: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -50,7 +48,20 @@ export interface AppSettings {
   updated_at: string;
 }
 
-export type PublicOfficeSettings = Omit<AppSettings, 'id' | 'updated_at'>;
+export interface PublicOfficeSettings {
+  office_name: string;
+  timezone: string;
+}
+
+export interface PublicTodayLogSummary {
+  id: string;
+  attendance_date: string;
+  check_in_at: string;
+  check_out_at: string | null;
+  is_check_out_only: boolean;
+  check_in_timezone: string | null;
+  check_out_timezone: string | null;
+}
 
 export interface AttendanceLog {
   id: string;
@@ -112,7 +123,7 @@ export interface AttendanceStatusResponse {
   actionType: AttendanceActionType | null;
   canSubmit: boolean;
   blockReason: string | null;
-  todayLog: AttendanceLog | null;
+  todayLog: PublicTodayLogSummary | null;
   workDurationMinutes: number | null;
   serverNow: string;
 }
@@ -132,9 +143,7 @@ export interface AdminDailyStats {
   completeCount: number;
   checkInOnlyCount: number;
   checkOutOnlyCount: number;
-  excusedOrSick: number;
   absentCount: number;
-  anomalyCount: number;
 }
 
 export interface ApiResponse<T> {

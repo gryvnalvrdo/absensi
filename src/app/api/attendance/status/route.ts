@@ -1,11 +1,17 @@
 import { z } from 'zod';
 import { apiError, apiOk } from '@/lib/apiResponse';
-import { getDailyCompletionStatus } from '@/lib/attendance/dailyState';
+import {
+  getDailyCompletionStatus,
+  isCheckOutOnlyLog,
+} from '@/lib/attendance/dailyState';
 import {
   calculateWorkDurationMinutes,
   getLocalDateTimeParts,
 } from '@/lib/date/timeHelper';
-import { resolveIndonesianTimezone } from '@/lib/date/timezoneHelper';
+import {
+  inferIndonesianTimezoneFromCoords,
+  resolveIndonesianTimezone,
+} from '@/lib/date/timezoneHelper';
 import { createAdminSupabaseClient } from '@/lib/supabase/admin';
 import { findEmployeeByNormalizedName } from '@/lib/supabase/employeeLookup';
 import { isSupabaseAdminConfigured } from '@/lib/supabase/env';
@@ -18,6 +24,7 @@ import type {
   AttendanceStatusResponse,
   DailyPhase,
   EmployeePublic,
+  PublicTodayLogSummary,
 } from '@/types/attendance';
 
 const querySchema = z
@@ -82,7 +89,7 @@ export async function GET(request: Request) {
     const employeeLookup = parsed.data.employeeId
       ? await adminClient
           .from('employees')
-          .select('id, full_name, position, is_active, pin_hash')
+          .select('id, full_name, position, is_active')
           .eq('id', parsed.data.employeeId)
           .maybeSingle()
       : await findEmployeeByNormalizedName(adminClient, parsed.data.fullName!);
@@ -122,7 +129,9 @@ export async function GET(request: Request) {
 
     const { data: logData, error: logError } = await adminClient
       .from('attendance_logs')
-      .select('*')
+      .select(
+        'id, attendance_date, check_in_at, check_in_photo_path, check_in_latitude, check_in_longitude, status, check_out_at, check_out_latitude, check_out_longitude, anomaly_note'
+      )
       .eq('employee_id', employeeRow.id)
       .eq('attendance_date', dateStr)
       .maybeSingle();
@@ -131,29 +140,18 @@ export async function GET(request: Request) {
       return apiError('Gagal memeriksa status absensi hari ini.', 500);
     }
 
-    const todayLog = (logData as AttendanceLog | null) ?? null;
-    const completionStatus = getDailyCompletionStatus(todayLog);
+    const rawLog = (logData as AttendanceLog | null) ?? null;
+    const completionStatus = getDailyCompletionStatus(rawLog);
 
     let phase: DailyPhase = 'needs_check_in';
     let actionType: AttendanceStatusResponse['actionType'] = 'check_in';
     let canSubmit = true;
-    let blockReason: string | null = null;
 
     switch (completionStatus) {
       case 'complete':
         phase = 'completed';
         actionType = null;
         canSubmit = false;
-        break;
-      case 'excused':
-      case 'sick':
-        phase = 'excused_or_sick';
-        actionType = null;
-        canSubmit = false;
-        blockReason =
-          completionStatus === 'excused'
-            ? 'Status Anda hari ini tercatat Izin oleh Admin.'
-            : 'Status Anda hari ini tercatat Sakit oleh Admin.';
         break;
       case 'check_in_only':
         phase = 'needs_check_out';
@@ -168,12 +166,35 @@ export async function GET(request: Request) {
         break;
     }
 
+    const checkOutOnly = rawLog ? isCheckOutOnlyLog(rawLog) : false;
+    const checkInTz = rawLog
+      ? inferIndonesianTimezoneFromCoords(
+          rawLog.check_in_latitude,
+          rawLog.check_in_longitude
+        )
+      : null;
+    const checkOutTz = rawLog
+      ? inferIndonesianTimezoneFromCoords(
+          rawLog.check_out_latitude,
+          rawLog.check_out_longitude
+        )
+      : null;
+
+    const todayLogSummary: PublicTodayLogSummary | null = rawLog
+      ? {
+          id: rawLog.id,
+          attendance_date: rawLog.attendance_date,
+          check_in_at: rawLog.check_in_at,
+          check_out_at: rawLog.check_out_at,
+          is_check_out_only: checkOutOnly,
+          check_in_timezone: checkInTz,
+          check_out_timezone: checkOutTz,
+        }
+      : null;
+
     const workDurationMinutes =
-      completionStatus === 'complete' && todayLog
-        ? calculateWorkDurationMinutes(
-            todayLog.check_in_at,
-            todayLog.check_out_at
-          )
+      completionStatus === 'complete' && rawLog
+        ? calculateWorkDurationMinutes(rawLog.check_in_at, rawLog.check_out_at)
         : null;
 
     const payload: AttendanceStatusResponse = {
@@ -189,8 +210,8 @@ export async function GET(request: Request) {
       effectiveTimezone,
       actionType,
       canSubmit,
-      blockReason,
-      todayLog,
+      blockReason: null,
+      todayLog: todayLogSummary,
       workDurationMinutes,
       serverNow: now.toISOString(),
     };

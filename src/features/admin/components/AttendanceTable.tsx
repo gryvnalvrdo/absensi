@@ -1,16 +1,6 @@
 'use client';
 
-import {
-  AlertTriangle,
-  ExternalLink,
-  Eye,
-  LogIn,
-  LogOut,
-  MapPin,
-  Plus,
-} from 'lucide-react';
-import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
+import { ExternalLink, Eye, MapPin, ZoomIn } from 'lucide-react';
 import {
   Table,
   TableBody,
@@ -19,22 +9,17 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import {
-  CheckInStatusBadge,
-  DailyCompletionBadge,
-} from '@/components/shared/StatusBadge';
+import { DailyCompletionBadge } from '@/components/shared/StatusBadge';
 import { formatTimeId, formatWorkDurationId } from '@/lib/date/timeHelper';
-import type {
-  AttendanceLogWithEmployee,
-  DailyAttendanceRow,
-} from '@/types/attendance';
+import type { DailyAttendanceRow } from '@/types/attendance';
 
 interface AttendanceTableProps {
   rows: DailyAttendanceRow[];
-  timezone: string;
-  onPreviewPhoto: (log: AttendanceLogWithEmployee) => void;
-  onManualCheckOut: (employeeId: string) => void;
-  onManualCheckIn: (employeeId: string) => void;
+  fallbackTimezone: string;
+  onPreviewPhoto: (
+    row: DailyAttendanceRow,
+    tab: 'check_in' | 'check_out'
+  ) => void;
 }
 
 function LocationCell({
@@ -55,20 +40,22 @@ function LocationCell({
   }
 
   return (
-    <div className="max-w-[230px] space-y-0.5 text-xs">
-      {label && <span className="font-semibold text-slate-500">{label}: </span>}
+    <div className="max-w-[235px] space-y-0.5 text-xs">
+      {label && (
+        <span className="font-semibold text-stone-500">{label}: </span>
+      )}
       <p
-        className="truncate font-medium text-slate-800"
+        className="truncate font-medium text-stone-800"
         title={locationName ?? dms ?? ''}
       >
         {locationName ?? dms}
       </p>
-      {dms && <p className="font-mono text-[10px] text-slate-500">{dms}</p>}
+      {dms && <p className="font-mono text-[10px] text-stone-500">{dms}</p>}
       <a
         href={`https://www.google.com/maps?q=${lat},${lng}`}
         target="_blank"
         rel="noopener noreferrer"
-        className="inline-flex items-center gap-1 text-[11px] font-medium text-blue-700 hover:underline"
+        className="inline-flex items-center gap-1 text-[11px] font-medium text-stone-700 underline decoration-stone-300 underline-offset-2 hover:text-stone-950"
       >
         Buka Peta
         <ExternalLink className="h-3 w-3" />
@@ -77,104 +64,97 @@ function LocationCell({
   );
 }
 
+function PhotoThumbnail({
+  url,
+  alt,
+  caption,
+  onClick,
+}: {
+  url: string | null;
+  alt: string;
+  caption: string;
+  onClick: () => void;
+}) {
+  if (!url) return null;
+
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      title={`Klik untuk perbesar foto ${caption.toLowerCase()}`}
+      className="group relative flex flex-col items-center gap-1 focus:outline-none"
+    >
+      <div className="relative h-12 w-10 overflow-hidden rounded-lg border border-[#DCD6CA] bg-stone-100 shadow-xs transition-transform group-hover:scale-105 group-hover:border-stone-500">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src={url} alt={alt} className="h-full w-full object-cover" />
+        <div className="absolute inset-0 flex items-center justify-center bg-black/35 opacity-0 transition-opacity group-hover:opacity-100">
+          <ZoomIn className="h-4 w-4 text-white" />
+        </div>
+      </div>
+      <span className="text-[10px] font-medium text-stone-500 group-hover:text-stone-900">
+        {caption}
+      </span>
+    </button>
+  );
+}
+
 export function AttendanceTable({
   rows,
-  timezone,
+  fallbackTimezone,
   onPreviewPhoto,
-  onManualCheckOut,
-  onManualCheckIn,
 }: AttendanceTableProps) {
   return (
     <div className="space-y-4">
-      {/* Tampilan Kartu Mobile (1 kartu per anggota per hari) */}
+      {/* Tampilan Kartu Mobile */}
       <div className="space-y-3 md:hidden">
         {rows.length === 0 ? (
-          <div className="rounded-xl border border-slate-200 bg-white p-6 text-center text-sm text-slate-500">
+          <div className="rounded-2xl border border-[#E5E0D5] bg-white p-6 text-center text-sm text-stone-500">
             Tidak ada data anggota untuk filter ini.
           </div>
         ) : (
           rows.map((row) => {
             const { employee, completion_status: status, log } = row;
-            const isExcusedOrSick = status === 'excused' || status === 'sick';
-            const showLocalInZone =
-              row.check_in_timezone && row.check_in_timezone !== timezone;
-            const showLocalOutZone =
-              row.check_out_timezone && row.check_out_timezone !== timezone;
+            const checkInTz = row.check_in_timezone ?? fallbackTimezone;
+            const checkOutTz = row.check_out_timezone ?? checkInTz;
 
             return (
               <div
                 key={employee.id}
-                className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 shadow-xs"
+                className="space-y-3 rounded-2xl border border-[#E5E0D5] bg-white p-4 shadow-xs"
               >
                 <div className="flex items-start justify-between gap-2">
                   <div>
-                    <p className="font-semibold text-slate-900">
+                    <p className="font-semibold text-stone-900">
                       {employee.full_name}
                     </p>
-                    <p className="text-xs text-slate-500">{employee.position}</p>
+                    <p className="text-xs text-stone-500">{employee.position}</p>
                   </div>
-                  <div className="flex flex-wrap items-center justify-end gap-1.5">
-                    <DailyCompletionBadge status={status} />
-                    {log?.anomaly_note && (
-                      <Badge className="bg-rose-100 text-rose-800 hover:bg-rose-100 border-rose-200">
-                        <AlertTriangle className="mr-1 h-3 w-3" />
-                        Anomali
-                      </Badge>
-                    )}
-                  </div>
+                  <DailyCompletionBadge status={status} />
                 </div>
 
                 {log && (
-                  <div className="grid grid-cols-2 gap-2 rounded-lg bg-slate-50 p-2.5 text-xs">
+                  <div className="grid grid-cols-2 gap-2 rounded-xl bg-[#FAF8F4] p-3 text-xs">
                     <div>
-                      <p className="text-slate-500">Masuk</p>
+                      <p className="text-stone-500">Masuk</p>
                       {status === 'check_out_only' ? (
-                        <p className="mt-1 font-medium text-rose-700">
+                        <p className="mt-1 font-medium text-orange-800">
                           Tidak Absen Masuk
                         </p>
-                      ) : isExcusedOrSick ? (
-                        <div className="mt-1">
-                          <CheckInStatusBadge status={log.status} />
-                        </div>
                       ) : (
-                        <>
-                          <p className="mt-0.5 font-semibold tabular-nums text-slate-900">
-                            {formatTimeId(log.check_in_at, timezone)}
-                          </p>
-                          {showLocalInZone && (
-                            <p className="text-[10px] text-slate-500">
-                              Lokal:{' '}
-                              {formatTimeId(
-                                log.check_in_at,
-                                row.check_in_timezone!
-                              )}
-                            </p>
-                          )}
-                        </>
+                        <p className="mt-0.5 font-semibold tabular-nums text-stone-900">
+                          {formatTimeId(log.check_in_at, checkInTz)}
+                        </p>
                       )}
                     </div>
 
                     <div>
-                      <p className="text-slate-500">Pulang</p>
-                      {isExcusedOrSick ? (
-                        <p className="mt-1 text-slate-400">-</p>
-                      ) : log.check_out_at ? (
-                        <>
-                          <p className="mt-0.5 font-semibold tabular-nums text-slate-900">
-                            {formatTimeId(log.check_out_at, timezone)}
-                          </p>
-                          {showLocalOutZone && (
-                            <p className="text-[10px] text-slate-500">
-                              Lokal:{' '}
-                              {formatTimeId(
-                                log.check_out_at,
-                                row.check_out_timezone!
-                              )}
-                            </p>
-                          )}
-                        </>
+                      <p className="text-stone-500">Pulang</p>
+                      {log.check_out_at ? (
+                        <p className="mt-0.5 font-semibold tabular-nums text-stone-900">
+                          {formatTimeId(log.check_out_at, checkOutTz)}
+                        </p>
                       ) : (
-                        <p className="mt-0.5 text-slate-400">Belum Pulang</p>
+                        <p className="mt-0.5 text-stone-400">Belum Pulang</p>
                       )}
                     </div>
                   </div>
@@ -185,17 +165,17 @@ export function AttendanceTable({
                     log.check_in_longitude !== null) ||
                     (log.check_out_latitude !== null &&
                       log.check_out_longitude !== null)) && (
-                    <div className="space-y-1.5 rounded-lg border border-slate-200 bg-slate-50/70 p-2.5 text-xs">
+                    <div className="space-y-1.5 rounded-xl border border-[#EBE6DC] bg-[#FAF8F4]/70 p-2.5 text-xs">
                       {log.check_in_latitude !== null &&
                         log.check_in_longitude !== null && (
                           <div>
-                            <p className="flex items-center gap-1 font-medium text-slate-700">
-                              <MapPin className="h-3.5 w-3.5 text-emerald-600" />
+                            <p className="flex items-center gap-1 font-medium text-stone-800">
+                              <MapPin className="h-3.5 w-3.5 text-emerald-700" />
                               Masuk:{' '}
                               {log.check_in_location_name ?? log.check_in_dms}
                             </p>
                             {log.check_in_dms && (
-                              <p className="pl-4 font-mono text-[10px] text-slate-500">
+                              <p className="pl-4 font-mono text-[10px] text-stone-500">
                                 {log.check_in_dms}
                               </p>
                             )}
@@ -204,13 +184,13 @@ export function AttendanceTable({
                       {log.check_out_latitude !== null &&
                         log.check_out_longitude !== null && (
                           <div>
-                            <p className="flex items-center gap-1 font-medium text-slate-700">
-                              <MapPin className="h-3.5 w-3.5 text-blue-600" />
+                            <p className="flex items-center gap-1 font-medium text-stone-800">
+                              <MapPin className="h-3.5 w-3.5 text-stone-600" />
                               Pulang:{' '}
                               {log.check_out_location_name ?? log.check_out_dms}
                             </p>
                             {log.check_out_dms && (
-                              <p className="pl-4 font-mono text-[10px] text-slate-500">
+                              <p className="pl-4 font-mono text-[10px] text-stone-500">
                                 {log.check_out_dms}
                               </p>
                             )}
@@ -219,61 +199,31 @@ export function AttendanceTable({
                     </div>
                   )}
 
-                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+                <div className="flex items-center justify-between gap-2 pt-0.5 text-xs text-stone-500">
                   <span>
                     Durasi:{' '}
-                    <strong className="text-slate-800">
+                    <strong className="text-stone-900">
                       {log && status === 'complete'
                         ? formatWorkDurationId(log.work_duration_minutes)
                         : '-'}
                     </strong>
                   </span>
-                  <div className="flex flex-wrap items-center gap-2">
-                    {status === 'absent' && (
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        onClick={() => onManualCheckIn(employee.id)}
-                      >
-                        <Plus className="mr-1 h-3.5 w-3.5" />
-                        Catat Manual
-                      </Button>
-                    )}
-                    {status === 'check_in_only' && (
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        onClick={() => onManualCheckOut(employee.id)}
-                      >
-                        <LogOut className="mr-1 h-3.5 w-3.5" />
-                        Catat Pulang
-                      </Button>
-                    )}
-                    {status === 'check_out_only' && (
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        onClick={() => onManualCheckIn(employee.id)}
-                      >
-                        <LogIn className="mr-1 h-3.5 w-3.5" />
-                        Catat Masuk
-                      </Button>
-                    )}
-                    {log && (
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        onClick={() => onPreviewPhoto(log)}
-                      >
-                        <Eye className="mr-1 h-3.5 w-3.5" />
-                        Lihat Foto
-                      </Button>
-                    )}
-                  </div>
+                  {log && (
+                    <div className="flex items-center gap-2">
+                      <PhotoThumbnail
+                        url={log.check_in_photo_url}
+                        alt={`Foto masuk ${employee.full_name}`}
+                        caption="Masuk"
+                        onClick={() => onPreviewPhoto(row, 'check_in')}
+                      />
+                      <PhotoThumbnail
+                        url={log.check_out_photo_url}
+                        alt={`Foto pulang ${employee.full_name}`}
+                        caption="Pulang"
+                        onClick={() => onPreviewPhoto(row, 'check_out')}
+                      />
+                    </div>
+                  )}
                 </div>
               </div>
             );
@@ -281,18 +231,32 @@ export function AttendanceTable({
         )}
       </div>
 
-      {/* Tampilan Tabel Desktop Tunggal (1 baris per anggota per hari) */}
-      <div className="hidden overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs md:block">
+      {/* Tampilan Tabel Desktop */}
+      <div className="hidden overflow-hidden rounded-2xl border border-[#E5E0D5] bg-white shadow-xs md:block">
         <Table>
           <TableHeader>
-            <TableRow className="bg-slate-50/80">
-              <TableHead>Nama &amp; Jabatan</TableHead>
-              <TableHead>Status Harian</TableHead>
-              <TableHead>Absen Masuk</TableHead>
-              <TableHead>Absen Pulang</TableHead>
-              <TableHead>Durasi Kerja</TableHead>
-              <TableHead>Lokasi Terdeteksi (Derajat)</TableHead>
-              <TableHead className="text-right">Aksi</TableHead>
+            <TableRow className="border-b border-[#E5E0D5] bg-[#FAF8F4] hover:bg-[#FAF8F4]">
+              <TableHead className="text-xs font-semibold text-stone-600">
+                Nama &amp; Jabatan
+              </TableHead>
+              <TableHead className="text-xs font-semibold text-stone-600">
+                Status
+              </TableHead>
+              <TableHead className="text-xs font-semibold text-stone-600">
+                Masuk
+              </TableHead>
+              <TableHead className="text-xs font-semibold text-stone-600">
+                Pulang
+              </TableHead>
+              <TableHead className="text-xs font-semibold text-stone-600">
+                Durasi
+              </TableHead>
+              <TableHead className="text-xs font-semibold text-stone-600">
+                Lokasi Terdeteksi (Derajat)
+              </TableHead>
+              <TableHead className="text-right text-xs font-semibold text-stone-600">
+                Bukti Foto
+              </TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -300,7 +264,7 @@ export function AttendanceTable({
               <TableRow>
                 <TableCell
                   colSpan={7}
-                  className="py-8 text-center text-sm text-slate-500"
+                  className="py-10 text-center text-sm text-stone-500"
                 >
                   Tidak ada data anggota untuk filter ini.
                 </TableCell>
@@ -308,95 +272,58 @@ export function AttendanceTable({
             ) : (
               rows.map((row) => {
                 const { employee, completion_status: status, log } = row;
-                const isExcusedOrSick =
-                  status === 'excused' || status === 'sick';
-                const showLocalInZone =
-                  row.check_in_timezone && row.check_in_timezone !== timezone;
-                const showLocalOutZone =
-                  row.check_out_timezone && row.check_out_timezone !== timezone;
+                const checkInTz = row.check_in_timezone ?? fallbackTimezone;
+                const checkOutTz = row.check_out_timezone ?? checkInTz;
 
                 return (
                   <TableRow
                     key={employee.id}
-                    className={status === 'absent' ? 'bg-slate-50/40' : ''}
+                    className={`border-b border-[#F0ECE3] transition-colors hover:bg-[#FCFBF8] ${
+                      status === 'absent' ? 'bg-[#FAF9F6]' : ''
+                    }`}
                   >
                     <TableCell>
-                      <p className="font-semibold text-slate-900">
+                      <p className="font-semibold text-stone-900">
                         {employee.full_name}
                       </p>
-                      <p className="text-xs text-slate-500">
+                      <p className="text-xs text-stone-500">
                         {employee.position}
                       </p>
                     </TableCell>
 
                     <TableCell>
-                      <div className="flex flex-col items-start gap-1">
-                        <DailyCompletionBadge status={status} />
-                        {log?.anomaly_note && (
-                          <span
-                            title={log.anomaly_note}
-                            className="inline-flex items-center gap-1 text-[11px] font-medium text-rose-700"
-                          >
-                            <AlertTriangle className="h-3 w-3" />
-                            Ada Catatan
-                          </span>
-                        )}
-                      </div>
+                      <DailyCompletionBadge status={status} />
                     </TableCell>
 
                     <TableCell>
                       {!log ? (
-                        <span className="text-xs text-slate-400">-</span>
+                        <span className="text-xs text-stone-400">-</span>
                       ) : status === 'check_out_only' ? (
-                        <span className="text-xs font-medium text-rose-700">
+                        <span className="text-xs font-medium text-orange-800">
                           Tidak Absen Masuk
                         </span>
-                      ) : isExcusedOrSick ? (
-                        <CheckInStatusBadge status={log.status} />
                       ) : (
-                        <div className="space-y-1">
-                          <p className="text-sm font-medium tabular-nums text-slate-900">
-                            {formatTimeId(log.check_in_at, timezone)}
-                          </p>
-                          {showLocalInZone && (
-                            <p className="text-[11px] text-slate-500">
-                              Lokal:{' '}
-                              {formatTimeId(
-                                log.check_in_at,
-                                row.check_in_timezone!
-                              )}
-                            </p>
-                          )}
-                        </div>
+                        <p className="text-sm font-medium tabular-nums text-stone-900">
+                          {formatTimeId(log.check_in_at, checkInTz)}
+                        </p>
                       )}
                     </TableCell>
 
                     <TableCell>
-                      {!log || isExcusedOrSick ? (
-                        <span className="text-xs text-slate-400">-</span>
+                      {!log ? (
+                        <span className="text-xs text-stone-400">-</span>
                       ) : log.check_out_at ? (
-                        <div className="space-y-1">
-                          <p className="text-sm font-medium tabular-nums text-slate-900">
-                            {formatTimeId(log.check_out_at, timezone)}
-                          </p>
-                          {showLocalOutZone && (
-                            <p className="text-[11px] text-slate-500">
-                              Lokal:{' '}
-                              {formatTimeId(
-                                log.check_out_at,
-                                row.check_out_timezone!
-                              )}
-                            </p>
-                          )}
-                        </div>
+                        <p className="text-sm font-medium tabular-nums text-stone-900">
+                          {formatTimeId(log.check_out_at, checkOutTz)}
+                        </p>
                       ) : (
-                        <span className="text-xs text-slate-400">
+                        <span className="text-xs text-stone-400">
                           Belum Pulang
                         </span>
                       )}
                     </TableCell>
 
-                    <TableCell className="text-sm text-slate-700">
+                    <TableCell className="text-sm text-stone-700">
                       {log && status === 'complete'
                         ? formatWorkDurationId(log.work_duration_minutes)
                         : '-'}
@@ -404,7 +331,7 @@ export function AttendanceTable({
 
                     <TableCell>
                       {!log ? (
-                        <span className="text-xs text-slate-400">-</span>
+                        <span className="text-xs text-stone-400">-</span>
                       ) : (
                         <div className="space-y-2">
                           <LocationCell
@@ -427,59 +354,49 @@ export function AttendanceTable({
                           />
                           {log.check_in_latitude === null &&
                             log.check_out_latitude === null && (
-                              <span className="text-xs text-slate-400">-</span>
+                              <span className="text-xs text-stone-400">-</span>
                             )}
                         </div>
                       )}
                     </TableCell>
 
                     <TableCell className="text-right">
-                      <div className="inline-flex items-center gap-1.5">
-                        {status === 'absent' && (
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            onClick={() => onManualCheckIn(employee.id)}
-                          >
-                            <Plus className="mr-1 h-3.5 w-3.5" />
-                            Catat
-                          </Button>
-                        )}
-                        {status === 'check_in_only' && (
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            onClick={() => onManualCheckOut(employee.id)}
-                          >
-                            <LogOut className="mr-1 h-3.5 w-3.5" />
-                            Pulang
-                          </Button>
-                        )}
-                        {status === 'check_out_only' && (
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            onClick={() => onManualCheckIn(employee.id)}
-                          >
-                            <LogIn className="mr-1 h-3.5 w-3.5" />
-                            Masuk
-                          </Button>
-                        )}
-                        {log && (
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            onClick={() => onPreviewPhoto(log)}
-                          >
-                            <Eye className="mr-1 h-3.5 w-3.5" />
-                            Lihat Foto
-                          </Button>
-                        )}
-                      </div>
+                      {!log ? (
+                        <span className="text-xs text-stone-400">-</span>
+                      ) : (
+                        <div className="inline-flex items-center justify-end gap-2">
+                          <PhotoThumbnail
+                            url={log.check_in_photo_url}
+                            alt={`Foto masuk ${employee.full_name}`}
+                            caption="Masuk"
+                            onClick={() => onPreviewPhoto(row, 'check_in')}
+                          />
+                          <PhotoThumbnail
+                            url={log.check_out_photo_url}
+                            alt={`Foto pulang ${employee.full_name}`}
+                            caption="Pulang"
+                            onClick={() => onPreviewPhoto(row, 'check_out')}
+                          />
+                          {!log.check_in_photo_url &&
+                            !log.check_out_photo_url && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onPreviewPhoto(
+                                    row,
+                                    status === 'check_out_only'
+                                      ? 'check_out'
+                                      : 'check_in'
+                                  )
+                                }
+                                className="inline-flex items-center gap-1 rounded-lg border border-[#DCD6CA] bg-[#FAF8F4] px-2.5 py-1.5 text-xs font-medium text-stone-700 hover:bg-stone-200/60"
+                              >
+                                <Eye className="h-3.5 w-3.5" />
+                                Detail
+                              </button>
+                            )}
+                        </div>
+                      )}
                     </TableCell>
                   </TableRow>
                 );

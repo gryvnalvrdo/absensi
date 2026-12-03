@@ -4,8 +4,8 @@ import { RATE_LIMIT_WINDOW_MS } from '@/lib/constants';
 import {
   formatDecimalCoords,
   formatDecimalToDms,
+  isValidCoordinate,
 } from '@/lib/geo/formatCoords';
-import { isValidCoordinate } from '@/lib/geo/haversine';
 import { reverseGeocodeLocation } from '@/lib/geo/reverseGeocode';
 import { isSameOriginRequest } from '@/lib/security/originCheck';
 import { checkRateLimit } from '@/lib/security/rateLimit';

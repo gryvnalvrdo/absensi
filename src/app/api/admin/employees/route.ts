@@ -1,7 +1,6 @@
 import { z } from 'zod';
 import { apiError, apiOk } from '@/lib/apiResponse';
 import { requireAdmin } from '@/lib/security/authGuard';
-import { hashPin } from '@/lib/security/pinHash';
 import { createAdminSupabaseClient } from '@/lib/supabase/admin';
 import type { EmployeeAdmin } from '@/types/attendance';
 
@@ -16,11 +15,6 @@ const createEmployeeSchema = z.object({
     .trim()
     .min(2, 'Jabatan minimal 2 karakter.')
     .max(120, 'Jabatan maksimal 120 karakter.'),
-  pin: z
-    .string()
-    .trim()
-    .regex(/^\d{4}$/, 'PIN harus terdiri dari 4 digit angka.')
-    .optional(),
 });
 
 const updateEmployeeSchema = z.object({
@@ -38,12 +32,6 @@ const updateEmployeeSchema = z.object({
     .max(120)
     .optional(),
   isActive: z.boolean().optional(),
-  pin: z
-    .string()
-    .trim()
-    .regex(/^\d{4}$/, 'PIN harus terdiri dari 4 digit angka.')
-    .optional(),
-  clearPin: z.boolean().optional(),
 });
 
 const deleteSchema = z.object({
@@ -54,7 +42,6 @@ interface EmployeeRow {
   id: string;
   full_name: string;
   position: string;
-  pin_hash: string | null;
   is_active: boolean;
   created_at: string;
   updated_at: string;
@@ -66,7 +53,6 @@ function toEmployeeAdmin(row: EmployeeRow): EmployeeAdmin {
     full_name: row.full_name,
     position: row.position,
     is_active: row.is_active,
-    has_pin: Boolean(row.pin_hash),
     created_at: row.created_at,
     updated_at: row.updated_at,
   };
@@ -82,7 +68,7 @@ export async function GET() {
     const adminClient = createAdminSupabaseClient();
     const { data, error } = await adminClient
       .from('employees')
-      .select('id, full_name, position, pin_hash, is_active, created_at, updated_at')
+      .select('id, full_name, position, is_active, created_at, updated_at')
       .order('is_active', { ascending: false })
       .order('full_name', { ascending: true });
 
@@ -125,9 +111,8 @@ export async function POST(request: Request) {
       .insert({
         full_name: parsed.data.fullName,
         position: parsed.data.position,
-        pin_hash: parsed.data.pin ? hashPin(parsed.data.pin) : null,
       })
-      .select('id, full_name, position, pin_hash, is_active, created_at, updated_at')
+      .select('id, full_name, position, is_active, created_at, updated_at')
       .single();
 
     if (error || !data) {
@@ -162,7 +147,7 @@ export async function PATCH(request: Request) {
     );
   }
 
-  const updates: Record<string, string | boolean | null> = {};
+  const updates: Record<string, string | boolean> = {};
   if (parsed.data.fullName !== undefined) {
     updates.full_name = parsed.data.fullName;
   }
@@ -171,11 +156,6 @@ export async function PATCH(request: Request) {
   }
   if (parsed.data.isActive !== undefined) {
     updates.is_active = parsed.data.isActive;
-  }
-  if (parsed.data.clearPin) {
-    updates.pin_hash = null;
-  } else if (parsed.data.pin !== undefined) {
-    updates.pin_hash = hashPin(parsed.data.pin);
   }
 
   if (Object.keys(updates).length === 0) {
@@ -188,7 +168,7 @@ export async function PATCH(request: Request) {
       .from('employees')
       .update(updates)
       .eq('id', parsed.data.id)
-      .select('id, full_name, position, pin_hash, is_active, created_at, updated_at')
+      .select('id, full_name, position, is_active, created_at, updated_at')
       .maybeSingle();
 
     if (error) {

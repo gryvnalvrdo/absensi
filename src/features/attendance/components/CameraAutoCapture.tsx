@@ -4,13 +4,11 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Camera,
   CameraOff,
-  KeyRound,
   Loader2,
   RefreshCw,
   WifiOff,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { PermissionGuideCard } from '@/features/attendance/components/PermissionGuideCard';
 import { useCameraStream } from '@/features/attendance/hooks/useCameraStream';
@@ -34,8 +32,8 @@ interface CameraAutoCaptureProps {
   geo: GeolocationResult;
   deviceHash: string;
   timezone: string;
-  requirePin: boolean;
   onSuccess: (result: AttendanceSubmitResult, previewDataUrl: string) => void;
+  onConflictRefresh?: () => void;
 }
 
 interface PendingSubmission {
@@ -55,11 +53,10 @@ export function CameraAutoCapture({
   geo,
   deviceHash,
   timezone,
-  requirePin,
   onSuccess,
+  onConflictRefresh,
 }: CameraAutoCaptureProps) {
   const [isCameraRequested, setIsCameraRequested] = useState(false);
-  const [pin, setPin] = useState('');
   const [countdown, setCountdown] = useState<number | null>(null);
   const [phase, setPhase] = useState<
     'ready' | 'requesting_session' | 'counting' | 'submitting'
@@ -115,9 +112,6 @@ export function CameraAutoCapture({
       if (timezone) {
         formData.append('clientTimezone', timezone);
       }
-      if (requirePin && pin.trim().length === 4) {
-        formData.append('pin', pin.trim());
-      }
       const extension =
         submission.photo.mimeType === 'image/webp' ? 'webp' : 'jpg';
       formData.append(
@@ -139,7 +133,11 @@ export function CameraAutoCapture({
           setErrorMessage(
             json.error ?? 'Gagal mengirim absensi. Silakan coba lagi.'
           );
-          if (isCameraRequested) {
+          if (res.status === 409) {
+            stopCamera();
+            setIsCameraRequested(false);
+            onConflictRefresh?.();
+          } else if (isCameraRequested) {
             await startCamera();
           }
           return;
@@ -162,10 +160,10 @@ export function CameraAutoCapture({
       actionType,
       deviceHash,
       isCameraRequested,
+      onConflictRefresh,
       onSuccess,
-      pin,
-      requirePin,
       startCamera,
+      stopCamera,
       timezone,
     ]
   );
@@ -179,7 +177,6 @@ export function CameraAutoCapture({
     geo.latitude !== null &&
     geo.longitude !== null;
   const isCameraReady = isCameraRequested && cameraState === 'live';
-  const pinValid = !requirePin || /^\d{4}$/.test(pin.trim());
 
   const missingRequirementMessage = !isNameValid
     ? 'Isi Nama Lengkap terlebih dahulu.'
@@ -191,17 +188,14 @@ export function CameraAutoCapture({
           ? 'Ketuk "Buka Kamera" untuk mengambil foto langsung.'
           : cameraState !== 'live'
             ? 'Menunggu kamera siap...'
-            : !pinValid
-              ? 'Masukkan 4 digit PIN keamanan.'
-              : null;
+            : null;
 
   const canPressSubmit =
     phase === 'ready' &&
     isNameValid &&
     isPositionValid &&
     isGpsValid &&
-    isCameraReady &&
-    pinValid;
+    isCameraReady;
 
   const handleStartCapture = async () => {
     if (!canPressSubmit || !videoRef.current) {
@@ -224,9 +218,8 @@ export function CameraAutoCapture({
           position: normalizedPosition,
           actionType,
           clientTimezone: timezone,
-          latitude: geo.latitude ?? undefined,
-          longitude: geo.longitude ?? undefined,
-          ...(requirePin ? { pin: pin.trim() } : {}),
+          latitude: geo.latitude!,
+          longitude: geo.longitude!,
         }),
       });
 
@@ -241,6 +234,11 @@ export function CameraAutoCapture({
         setErrorMessage(
           sessionJson.error ?? 'Gagal memulai sesi absensi kamera.'
         );
+        if (sessionRes.status === 409) {
+          stopCamera();
+          setIsCameraRequested(false);
+          onConflictRefresh?.();
+        }
         return;
       }
 
@@ -331,13 +329,13 @@ export function CameraAutoCapture({
 
   return (
     <>
-      <section className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
+      <section className="space-y-3 rounded-2xl border border-[#E5E0D5] bg-white p-4 shadow-xs">
         <div className="flex items-center justify-between gap-2">
           <div>
-            <Label className="text-sm font-semibold text-slate-900">
+            <Label className="text-sm font-semibold text-stone-900">
               Foto Kamera Langsung <span className="text-red-500">*</span>
             </Label>
-            <p className="text-xs text-slate-500">
+            <p className="text-xs text-stone-500">
               Diambil langsung dari kamera depan (tidak bisa upload galeri).
             </p>
           </div>
@@ -351,7 +349,7 @@ export function CameraAutoCapture({
                 setIsCameraRequested(false);
                 stopCamera();
               }}
-              className="h-8 px-2.5 text-xs text-slate-600"
+              className="h-8 border-[#DCD6CA] px-2.5 text-xs text-stone-600"
             >
               <CameraOff className="mr-1 h-3.5 w-3.5" />
               Tutup
@@ -385,7 +383,7 @@ export function CameraAutoCapture({
                   type="button"
                   onClick={() => void submitPayload(pendingRetry)}
                   disabled={phase === 'submitting'}
-                  className="min-h-12 flex-1 bg-blue-700 text-white hover:bg-blue-800"
+                  className="min-h-12 flex-1 bg-[#181715] text-stone-50 hover:bg-stone-800"
                 >
                   {phase === 'submitting' ? (
                     <>
@@ -415,15 +413,15 @@ export function CameraAutoCapture({
               </div>
             </div>
           ) : !isCameraRequested ? (
-            <div className="relative flex aspect-[4/3] w-full flex-col items-center justify-center gap-3 rounded-xl bg-slate-900 px-4 text-center text-white">
+            <div className="relative flex aspect-[4/3] w-full flex-col items-center justify-center gap-3 rounded-xl bg-[#181715] px-4 text-center text-stone-100">
               {/* Garis sudut viewfinder */}
-              <span className="pointer-events-none absolute top-3 left-3 h-5 w-5 rounded-tl-md border-t-2 border-l-2 border-white/40" />
-              <span className="pointer-events-none absolute top-3 right-3 h-5 w-5 rounded-tr-md border-t-2 border-r-2 border-white/40" />
-              <span className="pointer-events-none absolute bottom-3 left-3 h-5 w-5 rounded-bl-md border-b-2 border-l-2 border-white/40" />
-              <span className="pointer-events-none absolute right-3 bottom-3 h-5 w-5 rounded-br-md border-r-2 border-b-2 border-white/40" />
+              <span className="pointer-events-none absolute top-3 left-3 h-5 w-5 rounded-tl-md border-t-2 border-l-2 border-stone-400/45" />
+              <span className="pointer-events-none absolute top-3 right-3 h-5 w-5 rounded-tr-md border-t-2 border-r-2 border-stone-400/45" />
+              <span className="pointer-events-none absolute bottom-3 left-3 h-5 w-5 rounded-bl-md border-b-2 border-l-2 border-stone-400/45" />
+              <span className="pointer-events-none absolute right-3 bottom-3 h-5 w-5 rounded-br-md border-r-2 border-b-2 border-stone-400/45" />
 
-              <Camera className="h-9 w-9 text-slate-300" />
-              <p className="max-w-xs text-xs text-slate-300">
+              <Camera className="h-9 w-9 text-stone-300" />
+              <p className="max-w-xs text-xs text-stone-300">
                 Ketuk tombol di bawah untuk menyalakan kamera depan Anda.
               </p>
               <Button
@@ -432,7 +430,7 @@ export function CameraAutoCapture({
                   setErrorMessage(null);
                   setIsCameraRequested(true);
                 }}
-                className="min-h-11 bg-white px-5 text-sm font-semibold text-slate-900 hover:bg-slate-100"
+                className="min-h-11 bg-[#F5F3EE] px-5 text-sm font-semibold text-stone-900 hover:bg-white"
               >
                 <Camera className="mr-2 h-4 w-4" />
                 Buka Kamera
@@ -501,31 +499,6 @@ export function CameraAutoCapture({
           )}
         </div>
 
-        {requirePin && (
-          <div className="space-y-1.5 pt-1">
-            <Label
-              htmlFor="employee-pin"
-              className="flex items-center gap-1.5 text-xs font-semibold text-slate-700"
-            >
-              <KeyRound className="h-3.5 w-3.5 text-blue-700" />
-              PIN 4 Digit Keamanan
-            </Label>
-            <Input
-              id="employee-pin"
-              type="password"
-              inputMode="numeric"
-              pattern="[0-9]*"
-              maxLength={4}
-              value={pin}
-              onChange={(e) =>
-                setPin(e.target.value.replace(/\D/g, '').slice(0, 4))
-              }
-              placeholder="••••"
-              className="h-11 text-center text-lg tracking-[0.4em]"
-            />
-          </div>
-        )}
-
         {errorMessage && !pendingRetry && (
           <div
             role="alert"
@@ -541,9 +514,9 @@ export function CameraAutoCapture({
       </section>
 
       {!pendingRetry && (
-        <div className="sticky bottom-0 z-20 -mx-4 border-t border-slate-200 bg-white/95 px-4 pt-2.5 pb-[calc(0.75rem+env(safe-area-inset-bottom))] backdrop-blur-md sm:static sm:mx-0 sm:rounded-xl sm:border sm:p-4 sm:shadow-xs">
+        <div className="sticky bottom-0 z-20 -mx-4 border-t border-[#E5E0D5] bg-[#FDFCFA]/95 px-4 pt-2.5 pb-[calc(0.75rem+env(safe-area-inset-bottom))] backdrop-blur-md sm:static sm:mx-0 sm:rounded-2xl sm:border sm:p-4 sm:shadow-xs">
           {missingRequirementMessage && (
-            <p className="mb-2 text-center text-xs text-slate-600">
+            <p className="mb-2 text-center text-xs text-stone-600">
               {missingRequirementMessage}
             </p>
           )}
@@ -553,8 +526,8 @@ export function CameraAutoCapture({
             onClick={() => void handleStartCapture()}
             className={`min-h-12 w-full text-base font-semibold text-white shadow-xs ${
               isCheckIn
-                ? 'bg-blue-700 hover:bg-blue-800'
-                : 'bg-emerald-700 hover:bg-emerald-800'
+                ? 'bg-[#181715] hover:bg-stone-800'
+                : 'bg-emerald-800 hover:bg-emerald-900'
             }`}
           >
             {phase === 'requesting_session' ? (

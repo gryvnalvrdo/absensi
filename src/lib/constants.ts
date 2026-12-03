@@ -9,7 +9,6 @@ export const ADMIN_PORTAL_PATH = '/hrgaho-panel-84k2';
 export const LOGIN_RATE_LIMIT_MAX = 5;
 export const LOGIN_RATE_LIMIT_WINDOW_MS = 15 * 60_000;
 export const SIGNED_URL_TTL_SECONDS = 300;
-export const GPS_LOW_ACCURACY_THRESHOLD_METERS = 100;
 export const GPS_TIMEOUT_MS = 15_000;
 
 export const SUBMIT_RATE_LIMIT_MAX = 10;
@@ -21,14 +20,6 @@ export const STORAGE_BUCKET_NAME = 'attendance-photos';
 
 export const ALLOWED_IMAGE_MIMES = ['image/webp', 'image/jpeg'] as const;
 export type AllowedImageMime = (typeof ALLOWED_IMAGE_MIMES)[number];
-
-export const SUPPORTED_TIMEZONES = [
-  { value: 'Asia/Jakarta', label: 'WIB (Asia/Jakarta)', shortLabel: 'WIB' },
-  { value: 'Asia/Makassar', label: 'WITA (Asia/Makassar)', shortLabel: 'WITA' },
-  { value: 'Asia/Jayapura', label: 'WIT (Asia/Jayapura)', shortLabel: 'WIT' },
-] as const;
-
-export const EARTH_RADIUS_METERS = 6_371_000;
 
 export const LAST_IDENTITY_STORAGE_KEY = 'absensi:last_identity';
 export const DEVICE_ID_STORAGE_KEY = 'absensi:device_seed_id';

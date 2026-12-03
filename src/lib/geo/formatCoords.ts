@@ -25,3 +25,18 @@ export function formatDecimalToDms(latitude: number, longitude: number): string 
 export function formatDecimalCoords(latitude: number, longitude: number): string {
   return `${latitude.toFixed(6)}, ${longitude.toFixed(6)}`;
 }
+
+/**
+ * Memastikan koordinat lintang dan bujur valid serta bukan koordinat kosong (0, 0).
+ */
+export function isValidCoordinate(lat: number, lng: number): boolean {
+  return (
+    Number.isFinite(lat) &&
+    Number.isFinite(lng) &&
+    lat >= -90 &&
+    lat <= 90 &&
+    lng >= -180 &&
+    lng <= 180 &&
+    !(lat === 0 && lng === 0)
+  );
+}

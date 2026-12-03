@@ -4,8 +4,6 @@ export type DailyCompletionStatus =
   | 'complete'
   | 'check_in_only'
   | 'check_out_only'
-  | 'excused'
-  | 'sick'
   | 'absent';
 
 export const CHECK_OUT_ONLY_MARKER = '[Tanpa Absen Masuk]';
@@ -28,17 +26,13 @@ export function isCheckOutOnlyLog(
   if (!log || !log.check_out_at) {
     return false;
   }
-  if (log.status === 'excused' || log.status === 'sick') {
+  if (log.check_in_photo_path !== null || log.check_in_latitude !== null) {
     return false;
   }
   if (log.anomaly_note?.includes(CHECK_OUT_ONLY_MARKER)) {
     return true;
   }
-  return (
-    log.status === 'manual_admin' &&
-    log.check_in_photo_path === null &&
-    log.check_in_latitude === null
-  );
+  return log.status === 'manual_admin';
 }
 
 export function hasActualCheckIn(
@@ -52,7 +46,6 @@ export function hasActualCheckIn(
   > | null
 ): boolean {
   if (!log) return false;
-  if (log.status === 'excused' || log.status === 'sick') return false;
   return !isCheckOutOnlyLog(log);
 }
 
@@ -74,12 +67,6 @@ export function getDailyCompletionStatus(
 ): DailyCompletionStatus {
   if (!log) {
     return 'absent';
-  }
-  if (log.status === 'excused') {
-    return 'excused';
-  }
-  if (log.status === 'sick') {
-    return 'sick';
   }
   if (isCheckOutOnlyLog(log)) {
     return 'check_out_only';

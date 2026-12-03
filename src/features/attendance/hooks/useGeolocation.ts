@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { GPS_LOW_ACCURACY_THRESHOLD_METERS, GPS_TIMEOUT_MS } from '@/lib/constants';
+import { GPS_TIMEOUT_MS } from '@/lib/constants';
 import { formatDecimalToDms } from '@/lib/geo/formatCoords';
 import type { ApiResponse } from '@/types/attendance';
 
@@ -22,7 +22,6 @@ export interface GeolocationResult {
   dmsText: string | null;
   address: string | null;
   addressLoading: boolean;
-  isLowAccuracy: boolean;
   errorMessage: string | null;
   refreshLocation: () => void;
 }
@@ -154,9 +153,6 @@ export function useGeolocation(enabled: boolean): GeolocationResult {
     ? formatDecimalToDms(coords.latitude, coords.longitude)
     : null;
 
-  const isLowAccuracy =
-    coords !== null && coords.accuracy > GPS_LOW_ACCURACY_THRESHOLD_METERS;
-
   return {
     state,
     latitude: coords?.latitude ?? null,
@@ -165,7 +161,6 @@ export function useGeolocation(enabled: boolean): GeolocationResult {
     dmsText,
     address,
     addressLoading,
-    isLowAccuracy,
     errorMessage,
     refreshLocation: requestLocation,
   };

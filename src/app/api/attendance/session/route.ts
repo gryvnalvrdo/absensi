@@ -12,8 +12,8 @@ import {
 } from '@/lib/constants';
 import { getLocalDateTimeParts } from '@/lib/date/timeHelper';
 import { resolveIndonesianTimezone } from '@/lib/date/timezoneHelper';
+import { isValidCoordinate } from '@/lib/geo/formatCoords';
 import { isSameOriginRequest } from '@/lib/security/originCheck';
-import { verifyPin } from '@/lib/security/pinHash';
 import { checkRateLimit } from '@/lib/security/rateLimit';
 import { createAdminSupabaseClient } from '@/lib/supabase/admin';
 import {
@@ -39,14 +39,15 @@ const sessionSchema = z.object({
   actionType: z.enum(['check_in', 'check_out'], {
     error: 'Jenis absensi harus check_in atau check_out.',
   }),
-  pin: z
-    .string()
-    .trim()
-    .regex(/^\d{4}$/, 'PIN harus terdiri dari 4 digit angka.')
-    .optional(),
   clientTimezone: z.string().trim().max(64).optional(),
-  latitude: z.coerce.number().min(-90).max(90).optional(),
-  longitude: z.coerce.number().min(-180).max(180).optional(),
+  latitude: z.coerce
+    .number({ error: 'Lokasi GPS wajib terdeteksi sebelum membuka sesi.' })
+    .min(-90)
+    .max(90),
+  longitude: z.coerce
+    .number({ error: 'Lokasi GPS wajib terdeteksi sebelum membuka sesi.' })
+    .min(-180)
+    .max(180),
 });
 
 export async function POST(request: Request) {
@@ -93,6 +94,10 @@ export async function POST(request: Request) {
     );
   }
 
+  if (!isValidCoordinate(parsed.data.latitude, parsed.data.longitude)) {
+    return apiError('Koordinat GPS tidak valid atau belum terdeteksi.', 400);
+  }
+
   const normalizedName = normalizePersonText(parsed.data.fullName);
   const normalizedPosition = normalizePersonText(parsed.data.position);
 
@@ -110,13 +115,6 @@ export async function POST(request: Request) {
     let employeeRecord = existingResult.data;
 
     if (!employeeRecord) {
-      if (settings.require_pin) {
-        return apiError(
-          'Mode PIN wajib sedang aktif. Anggota baru perlu didaftarkan dan diberi PIN oleh Admin terlebih dahulu.',
-          403
-        );
-      }
-
       const { data: createdEmp, error: createEmpErr } = await adminClient
         .from('employees')
         .insert({
@@ -135,38 +133,10 @@ export async function POST(request: Request) {
         full_name: createdEmp.full_name as string,
         position: createdEmp.position as string,
         is_active: createdEmp.is_active as boolean,
-        pin_hash: (createdEmp.pin_hash as string | null) ?? null,
+        pin_hash: null,
       };
-    } else {
-      if (!employeeRecord.is_active) {
-        return apiError('Anggota sedang dinonaktifkan oleh Admin.', 403);
-      }
-
-      if (
-        employeeRecord.position.toLowerCase() !==
-        normalizedPosition.toLowerCase()
-      ) {
-        await adminClient
-          .from('employees')
-          .update({ position: normalizedPosition })
-          .eq('id', employeeRecord.id);
-        employeeRecord.position = normalizedPosition;
-      }
-
-      if (settings.require_pin) {
-        if (!employeeRecord.pin_hash) {
-          return apiError(
-            'PIN wajib aktif, tetapi PIN Anda belum diatur. Hubungi Admin.',
-            403
-          );
-        }
-        if (
-          !parsed.data.pin ||
-          !verifyPin(parsed.data.pin, employeeRecord.pin_hash)
-        ) {
-          return apiError('PIN 4 digit yang Anda masukkan salah.', 403);
-        }
-      }
+    } else if (!employeeRecord.is_active) {
+      return apiError('Anggota sedang dinonaktifkan oleh Admin.', 403);
     }
 
     const effectiveTimezone = resolveIndonesianTimezone({
@@ -194,19 +164,32 @@ export async function POST(request: Request) {
 
     const todayLog = (todayLogRaw as AttendanceLog | null) ?? null;
 
-    if (todayLog && (todayLog.status === 'excused' || todayLog.status === 'sick')) {
-      return apiError(
-        'Status Anda hari ini tercatat Izin/Sakit oleh Admin.',
-        400
-      );
-    }
-
     if (parsed.data.actionType === 'check_in' && hasActualCheckIn(todayLog)) {
       return apiError('Anda sudah melakukan absen masuk hari ini.', 409);
     }
 
     if (parsed.data.actionType === 'check_out' && hasActualCheckOut(todayLog)) {
       return apiError('Anda sudah melakukan absen pulang hari ini.', 409);
+    }
+
+    const nowIso = now.toISOString();
+    const { count: activeSessionCount, error: activeSessionErr } =
+      await adminClient
+        .from('attendance_sessions')
+        .select('token', { count: 'exact', head: true })
+        .eq('employee_id', employeeRecord.id)
+        .is('used_at', null)
+        .gt('expires_at', nowIso);
+
+    if (activeSessionErr) {
+      return apiError('Gagal memverifikasi antrean sesi kamera.', 500);
+    }
+
+    if ((activeSessionCount ?? 0) >= 3) {
+      return apiError(
+        'Masih ada sesi kamera aktif. Tunggu beberapa detik lalu coba lagi.',
+        429
+      );
     }
 
     const expiresAt = new Date(

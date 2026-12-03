@@ -49,13 +49,13 @@ export function AttendanceFlow() {
 
   const deviceHash = useDeviceHash();
 
-  const isCompletedOrExcused =
+  const isCompleted =
     !justSubmitted &&
     statusData !== null &&
-    (statusData.phase === 'completed' || statusData.phase === 'excused_or_sick');
+    statusData.phase === 'completed';
 
   const geo = useGeolocation(
-    !initialLoading && !initialError && !justSubmitted && !isCompletedOrExcused
+    !initialLoading && !initialError && !justSubmitted && !isCompleted
   );
 
   // Zona waktu aktif mengikuti koordinat GPS perangkat -> zona browser (WIB/WITA/WIT) -> fallback server
@@ -240,13 +240,21 @@ export function AttendanceFlow() {
       ? settings.office_name
       : 'Absensi Karyawan';
 
+  const isCheckInLocked = statusData?.completionStatus === 'check_in_only';
+  const isCheckOutLocked = statusData?.completionStatus === 'check_out_only';
+  const effectiveActionType: AttendanceActionType = isCheckInLocked
+    ? 'check_out'
+    : isCheckOutLocked
+      ? 'check_in'
+      : actionType;
+
   return (
-    <div className="flex min-h-screen flex-col bg-slate-100">
+    <div className="flex min-h-screen flex-col bg-[#F5F3EE]">
       <InAppBrowserBanner />
 
-      <header className="bg-[#1e3a8a] px-4 pt-5 pb-6 text-white shadow-sm">
+      <header className="bg-[#181715] px-4 pt-5 pb-7 text-stone-100 shadow-sm">
         <div className="mx-auto max-w-md space-y-2 text-center">
-          <p className="text-xs font-semibold tracking-wide text-blue-200 uppercase">
+          <p className="text-xs font-semibold tracking-wider text-stone-400 uppercase">
             {headerTitle}
           </p>
           <LiveClock
@@ -259,11 +267,11 @@ export function AttendanceFlow() {
 
       <main className="mx-auto -mt-3 w-full max-w-md flex-1 space-y-3 px-4 pb-6">
         {initialLoading ? (
-          <div className="rounded-xl border border-slate-200 bg-white p-8 shadow-xs">
+          <div className="rounded-2xl border border-[#E5E0D5] bg-white p-8 shadow-xs">
             <LoadingSpinner label="Menyiapkan halaman absensi..." />
           </div>
         ) : initialError ? (
-          <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950 shadow-xs">
+          <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950 shadow-xs">
             <div className="flex items-start gap-2.5">
               <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-amber-600" />
               <div>
@@ -307,7 +315,7 @@ export function AttendanceFlow() {
               );
             }}
           />
-        ) : isCompletedOrExcused && statusData?.todayLog && statusData.employee ? (
+        ) : isCompleted && statusData?.todayLog && statusData.employee ? (
           <AttendanceSuccessCard
             employee={statusData.employee}
             log={statusData.todayLog}
@@ -318,31 +326,37 @@ export function AttendanceFlow() {
           <>
             <GpsStatusBanner geo={geo} />
 
-            <section className="space-y-4 rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
-              <div className="grid grid-cols-2 gap-1.5 rounded-lg bg-slate-100 p-1">
+            <section className="space-y-4 rounded-2xl border border-[#E5E0D5] bg-white p-4 shadow-xs">
+              <div className="grid grid-cols-2 gap-1.5 rounded-xl bg-[#ECE8DF] p-1">
                 <button
                   type="button"
+                  disabled={isCheckInLocked}
                   onClick={() => setActionType('check_in')}
-                  className={`flex min-h-10 items-center justify-center gap-1.5 rounded-md text-sm font-semibold transition-all ${
-                    actionType === 'check_in'
-                      ? 'bg-blue-700 text-white shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
+                  className={`flex min-h-10 items-center justify-center gap-1.5 rounded-lg text-sm font-semibold transition-all ${
+                    isCheckInLocked
+                      ? 'cursor-not-allowed text-stone-400 opacity-70'
+                      : effectiveActionType === 'check_in'
+                        ? 'bg-[#181715] text-stone-50 shadow-xs'
+                        : 'text-stone-600 hover:text-stone-900'
                   }`}
                 >
                   <LogIn className="h-4 w-4" />
-                  Absen Masuk
+                  {isCheckInLocked ? 'Masuk ✓' : 'Absen Masuk'}
                 </button>
                 <button
                   type="button"
+                  disabled={isCheckOutLocked}
                   onClick={() => setActionType('check_out')}
-                  className={`flex min-h-10 items-center justify-center gap-1.5 rounded-md text-sm font-semibold transition-all ${
-                    actionType === 'check_out'
-                      ? 'bg-emerald-700 text-white shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
+                  className={`flex min-h-10 items-center justify-center gap-1.5 rounded-lg text-sm font-semibold transition-all ${
+                    isCheckOutLocked
+                      ? 'cursor-not-allowed text-stone-400 opacity-70'
+                      : effectiveActionType === 'check_out'
+                        ? 'bg-emerald-800 text-white shadow-xs'
+                        : 'text-stone-600 hover:text-stone-900'
                   }`}
                 >
                   <LogOut className="h-4 w-4" />
-                  Absen Pulang
+                  {isCheckOutLocked ? 'Pulang ✓' : 'Absen Pulang'}
                 </button>
               </div>
 
@@ -350,7 +364,7 @@ export function AttendanceFlow() {
                 <div className="space-y-1.5">
                   <Label
                     htmlFor="input-fullname"
-                    className="text-xs font-semibold text-slate-700"
+                    className="text-xs font-semibold text-stone-700"
                   >
                     Nama Lengkap <span className="text-red-500">*</span>
                   </Label>
@@ -367,7 +381,7 @@ export function AttendanceFlow() {
                       }
                     }}
                     placeholder="Masukkan nama lengkap"
-                    className="h-11 text-base"
+                    className="h-11 border-[#DCD6CA] bg-[#FAF8F4] text-base"
                     required
                   />
                 </div>
@@ -375,7 +389,7 @@ export function AttendanceFlow() {
                 <div className="space-y-1.5">
                   <Label
                     htmlFor="input-position"
-                    className="text-xs font-semibold text-slate-700"
+                    className="text-xs font-semibold text-stone-700"
                   >
                     Jabatan / Divisi <span className="text-red-500">*</span>
                   </Label>
@@ -385,14 +399,14 @@ export function AttendanceFlow() {
                     value={position}
                     onChange={(e) => setPosition(e.target.value)}
                     placeholder="Masukkan jabatan"
-                    className="h-11 text-base"
+                    className="h-11 border-[#DCD6CA] bg-[#FAF8F4] text-base"
                     required
                   />
                 </div>
               </div>
 
               {statusLoading && fullName.trim().length >= 2 && (
-                <p className="text-xs text-slate-500">
+                <p className="text-xs text-stone-500">
                   Memeriksa status hari ini...
                 </p>
               )}
@@ -400,14 +414,15 @@ export function AttendanceFlow() {
               {!statusLoading &&
                 statusData?.completionStatus === 'check_in_only' &&
                 statusData.todayLog && (
-                  <div className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-950">
-                    <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
+                  <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-950">
+                    <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-700" />
                     <span>
                       Sudah absen masuk pukul{' '}
                       <strong className="tabular-nums">
                         {formatTimeId(
                           statusData.todayLog.check_in_at,
-                          statusData.effectiveTimezone
+                          statusData.todayLog.check_in_timezone ??
+                            statusData.effectiveTimezone
                         )}
                       </strong>
                     </span>
@@ -418,14 +433,15 @@ export function AttendanceFlow() {
                 statusData?.completionStatus === 'check_out_only' &&
                 statusData.todayLog &&
                 statusData.todayLog.check_out_at && (
-                  <div className="flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-950">
-                    <Clock className="h-4 w-4 shrink-0 text-amber-600" />
+                  <div className="flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-950">
+                    <Clock className="h-4 w-4 shrink-0 text-amber-700" />
                     <span>
                       Absen pulang tercatat pukul{' '}
                       <strong className="tabular-nums">
                         {formatTimeId(
                           statusData.todayLog.check_out_at,
-                          statusData.effectiveTimezone
+                          statusData.todayLog.check_out_timezone ??
+                            statusData.effectiveTimezone
                         )}
                       </strong>{' '}
                       (belum ada absen masuk).
@@ -437,14 +453,21 @@ export function AttendanceFlow() {
             <CameraAutoCapture
               fullName={fullName}
               position={position}
-              actionType={actionType}
+              actionType={effectiveActionType}
               geo={geo}
               deviceHash={deviceHash}
               timezone={activeTimezone}
-              requirePin={settings?.require_pin ?? false}
               onSuccess={(result, previewDataUrl) => {
                 setJustSubmitted({ result, previewDataUrl });
               }}
+              onConflictRefresh={() =>
+                void fetchStatusByName(
+                  fullName,
+                  activeTimezone,
+                  geo.latitude,
+                  geo.longitude
+                )
+              }
             />
           </>
         )}

@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  KeyRound,
   Pencil,
   Plus,
   Search,
@@ -124,11 +123,13 @@ export function EmployeesManagerClient() {
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h1 className="text-xl font-bold text-slate-900">Data Anggota</h1>
-          <p className="text-sm text-slate-500">
-            Kelola daftar nama, jabatan, PIN opsional, dan status aktif anggota.
+          <h1 className="text-2xl font-bold tracking-tight text-stone-900">
+            Data Anggota
+          </h1>
+          <p className="mt-0.5 text-sm text-stone-600">
+            Kelola daftar nama, jabatan, dan status aktif anggota.
           </p>
         </div>
         <Button
@@ -137,7 +138,7 @@ export function EmployeesManagerClient() {
             setEditingEmployee(null);
             setModalOpen(true);
           }}
-          className="bg-indigo-600 text-white hover:bg-indigo-700"
+          className="h-10 bg-stone-900 text-stone-50 hover:bg-stone-800"
         >
           <Plus className="mr-1.5 h-4 w-4" />
           Tambah Anggota
@@ -145,13 +146,13 @@ export function EmployeesManagerClient() {
       </div>
 
       <div className="relative max-w-sm">
-        <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
+        <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-stone-400" />
         <Input
           type="search"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           placeholder="Cari nama atau jabatan..."
-          className="bg-white pl-9"
+          className="border-[#DCD6CA] bg-white pl-9"
         />
       </div>
 
@@ -168,62 +169,60 @@ export function EmployeesManagerClient() {
       )}
 
       {loading ? (
-        <div className="rounded-xl border border-slate-200 bg-white p-10">
+        <div className="rounded-2xl border border-[#E5E0D5] bg-white p-10">
           <LoadingSpinner label="Memuat daftar anggota..." />
         </div>
       ) : (
-        <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">
+        <div className="overflow-hidden rounded-2xl border border-[#E5E0D5] bg-white shadow-xs">
           <Table>
             <TableHeader>
-              <TableRow className="bg-slate-50/80">
-                <TableHead>Nama Lengkap</TableHead>
-                <TableHead>Jabatan</TableHead>
-                <TableHead>Keamanan PIN</TableHead>
-                <TableHead>Status</TableHead>
-                <TableHead className="text-right">Aksi</TableHead>
+              <TableRow className="border-b border-[#E5E0D5] bg-[#FAF8F4] hover:bg-[#FAF8F4]">
+                <TableHead className="text-xs font-semibold text-stone-600">
+                  Nama Lengkap
+                </TableHead>
+                <TableHead className="text-xs font-semibold text-stone-600">
+                  Jabatan
+                </TableHead>
+                <TableHead className="text-xs font-semibold text-stone-600">
+                  Status
+                </TableHead>
+                <TableHead className="text-right text-xs font-semibold text-stone-600">
+                  Aksi
+                </TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {filtered.length === 0 ? (
                 <TableRow>
                   <TableCell
-                    colSpan={5}
-                    className="py-8 text-center text-sm text-slate-500"
+                    colSpan={4}
+                    className="py-8 text-center text-sm text-stone-500"
                   >
                     Belum ada data anggota yang sesuai.
                   </TableCell>
                 </TableRow>
               ) : (
                 filtered.map((emp) => (
-                  <TableRow key={emp.id}>
-                    <TableCell className="font-semibold text-slate-900">
+                  <TableRow
+                    key={emp.id}
+                    className="border-b border-[#F0ECE3] hover:bg-[#FCFBF8]"
+                  >
+                    <TableCell className="font-semibold text-stone-900">
                       {emp.full_name}
                     </TableCell>
-                    <TableCell className="text-slate-600">
+                    <TableCell className="text-stone-600">
                       {emp.position}
                     </TableCell>
                     <TableCell>
-                      {emp.has_pin ? (
-                        <Badge
-                          variant="outline"
-                          className="border-indigo-200 bg-indigo-50 text-indigo-800"
-                        >
-                          <KeyRound className="mr-1 h-3 w-3" />
-                          PIN Aktif
-                        </Badge>
-                      ) : (
-                        <span className="text-xs text-slate-400">
-                          Tanpa PIN
-                        </span>
-                      )}
-                    </TableCell>
-                    <TableCell>
                       {emp.is_active ? (
-                        <Badge className="bg-emerald-100 text-emerald-800 hover:bg-emerald-100 border-emerald-200">
+                        <Badge className="border-emerald-200 bg-emerald-50 text-emerald-900 hover:bg-emerald-50">
                           Aktif
                         </Badge>
                       ) : (
-                        <Badge variant="outline" className="text-slate-500">
+                        <Badge
+                          variant="outline"
+                          className="border-stone-300 text-stone-500"
+                        >
                           Nonaktif
                         </Badge>
                       )}

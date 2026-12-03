@@ -1,12 +1,3 @@
-import {
-  CheckCircle2,
-  Clock,
-  FileCheck2,
-  LogOut,
-  UserX,
-  Users,
-} from 'lucide-react';
-import { Card, CardContent } from '@/components/ui/card';
 import type { AdminDailyStats } from '@/types/attendance';
 
 interface StatsCardsProps {
@@ -24,84 +15,83 @@ export function StatsCards({
     {
       filter: 'all',
       label: 'Total Anggota',
+      sublabel: 'Terdaftar aktif',
       value: stats.totalActiveEmployees,
-      icon: Users,
-      tone: 'text-blue-700 bg-blue-50',
+      accentBar: 'bg-stone-900',
+      dot: 'bg-stone-500',
     },
     {
       filter: 'complete',
-      label: 'Lengkap (Masuk & Pulang)',
+      label: 'Lengkap',
+      sublabel: 'Masuk & pulang',
       value: stats.completeCount,
-      icon: CheckCircle2,
-      tone: 'text-emerald-700 bg-emerald-50',
+      accentBar: 'bg-emerald-700',
+      dot: 'bg-emerald-600',
     },
     {
       filter: 'check_in_only',
-      label: 'Masuk Saja (Blm Pulang)',
+      label: 'Masuk Saja',
+      sublabel: 'Belum pulang',
       value: stats.checkInOnlyCount,
-      icon: Clock,
-      tone: 'text-amber-700 bg-amber-50',
+      accentBar: 'bg-amber-600',
+      dot: 'bg-amber-600',
     },
     {
       filter: 'check_out_only',
-      label: 'Pulang Saja (Tnp Masuk)',
+      label: 'Pulang Saja',
+      sublabel: 'Tanpa masuk',
       value: stats.checkOutOnlyCount,
-      icon: LogOut,
-      tone: 'text-rose-700 bg-rose-50',
-    },
-    {
-      filter: 'excused_or_sick',
-      label: 'Izin / Sakit',
-      value: stats.excusedOrSick,
-      icon: FileCheck2,
-      tone: 'text-sky-700 bg-sky-50',
+      accentBar: 'bg-orange-700',
+      dot: 'bg-orange-600',
     },
     {
       filter: 'absent',
       label: 'Belum Absen',
+      sublabel: 'Hari ini',
       value: stats.absentCount,
-      icon: UserX,
-      tone: 'text-slate-700 bg-slate-100',
+      accentBar: 'bg-stone-500',
+      dot: 'bg-stone-400',
     },
   ];
 
   return (
-    <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
-      {items.map((item) => {
-        const Icon = item.icon;
+    <div className="grid grid-cols-2 divide-y divide-[#E5E0D5] overflow-hidden rounded-2xl border border-[#E5E0D5] bg-white shadow-xs sm:grid-cols-5 sm:divide-x sm:divide-y-0">
+      {items.map((item, idx) => {
         const isActive = activeFilter === item.filter;
         return (
           <button
             key={item.filter}
             type="button"
             onClick={() =>
-              onSelectFilter(isActive && item.filter !== 'all' ? 'all' : item.filter)
+              onSelectFilter(
+                isActive && item.filter !== 'all' ? 'all' : item.filter
+              )
             }
-            className="text-left transition-transform active:scale-[0.99]"
+            className={`group relative flex flex-col justify-between p-4 text-left transition-colors ${
+              idx === 0 ? 'col-span-2 sm:col-span-1' : ''
+            } ${
+              isActive
+                ? 'bg-[#FAF7F0]'
+                : 'bg-white hover:bg-[#FCFBF8]'
+            }`}
           >
-            <Card
-              className={`h-full shadow-xs transition-colors ${
-                isActive
-                  ? 'border-blue-500 bg-blue-50/40 ring-1 ring-blue-300'
-                  : 'border-slate-200 hover:border-slate-300'
+            <span
+              className={`absolute inset-x-0 top-0 h-[3px] transition-opacity ${item.accentBar} ${
+                isActive ? 'opacity-100' : 'opacity-0 group-hover:opacity-40'
               }`}
-            >
-              <CardContent className="p-3.5">
-                <div className="flex items-start justify-between gap-2">
-                  <p className="text-xs font-medium text-slate-600">
-                    {item.label}
-                  </p>
-                  <span
-                    className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ${item.tone}`}
-                  >
-                    <Icon className="h-3.5 w-3.5" />
-                  </span>
-                </div>
-                <p className="mt-2 text-2xl font-bold tabular-nums text-slate-900">
-                  {item.value}
-                </p>
-              </CardContent>
-            </Card>
+            />
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-medium text-stone-700">
+                {item.label}
+              </span>
+              <span className={`h-2 w-2 shrink-0 rounded-full ${item.dot}`} />
+            </div>
+            <div className="mt-3 flex items-baseline justify-between gap-2">
+              <p className="text-3xl font-semibold tracking-tight tabular-nums text-stone-900">
+                {item.value}
+              </p>
+              <span className="text-[11px] text-stone-500">{item.sublabel}</span>
+            </div>
           </button>
         );
       })}

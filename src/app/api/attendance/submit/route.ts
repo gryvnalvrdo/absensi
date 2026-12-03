@@ -8,7 +8,6 @@ import {
   isCheckOutOnlyLog,
 } from '@/lib/attendance/dailyState';
 import {
-  GPS_LOW_ACCURACY_THRESHOLD_METERS,
   MIN_SESSION_AGE_MS,
   RATE_LIMIT_WINDOW_MS,
   STORAGE_BUCKET_NAME,
@@ -16,17 +15,16 @@ import {
 } from '@/lib/constants';
 import {
   calculateWorkDurationMinutes,
-  evaluateCheckInWindow,
-  evaluateCheckOutWindow,
   getLocalDateTimeParts,
 } from '@/lib/date/timeHelper';
 import { resolveIndonesianTimezone } from '@/lib/date/timezoneHelper';
-import { formatDecimalToDms } from '@/lib/geo/formatCoords';
-import { isValidCoordinate } from '@/lib/geo/haversine';
+import {
+  formatDecimalToDms,
+  isValidCoordinate,
+} from '@/lib/geo/formatCoords';
 import { reverseGeocodeLocation } from '@/lib/geo/reverseGeocode';
 import { validateUploadedImage } from '@/lib/security/imageValidator';
 import { isSameOriginRequest } from '@/lib/security/originCheck';
-import { verifyPin } from '@/lib/security/pinHash';
 import { checkRateLimit } from '@/lib/security/rateLimit';
 import { detectVirtualCamera } from '@/lib/security/virtualCamera';
 import { createAdminSupabaseClient } from '@/lib/supabase/admin';
@@ -56,11 +54,6 @@ const submitFieldsSchema = z.object({
   deviceHash: z.string().trim().min(6).max(128).optional(),
   cameraLabel: z.string().trim().max(255).optional(),
   clientTimezone: z.string().trim().max(64).optional(),
-  pin: z
-    .string()
-    .trim()
-    .regex(/^\d{4}$/, 'PIN harus 4 digit angka.')
-    .optional(),
 });
 
 function mergeAnomalyNotes(
@@ -118,7 +111,6 @@ export async function POST(request: Request) {
     return apiError('Payload formulir absensi tidak valid.', 400);
   }
 
-  const rawPin = formData.get('pin');
   const rawDeviceHash = formData.get('deviceHash');
   const rawCameraLabel = formData.get('cameraLabel');
   const rawGpsAccuracy = formData.get('gpsAccuracy');
@@ -147,10 +139,6 @@ export async function POST(request: Request) {
       rawClientTimezone.trim().length > 0
         ? rawClientTimezone
         : undefined,
-    pin:
-      typeof rawPin === 'string' && rawPin.trim().length > 0
-        ? rawPin
-        : undefined,
   });
 
   if (!parsed.success) {
@@ -171,7 +159,6 @@ export async function POST(request: Request) {
     deviceHash,
     cameraLabel,
     clientTimezone,
-    pin,
   } = parsed.data;
 
   if (!isValidCoordinate(latitude, longitude)) {
@@ -239,7 +226,7 @@ export async function POST(request: Request) {
     const [employeeResult, settings] = await Promise.all([
       adminClient
         .from('employees')
-        .select('id, full_name, position, is_active, pin_hash')
+        .select('id, full_name, position, is_active')
         .eq('id', employeeId)
         .maybeSingle(),
       fetchAppSettings(),
@@ -253,21 +240,13 @@ export async function POST(request: Request) {
       return apiError('Anggota sedang dinonaktifkan oleh Admin.', 403);
     }
 
-    if (settings.require_pin) {
-      const storedPinHash = employeeResult.data.pin_hash as string | null;
-      if (!storedPinHash || !pin || !verifyPin(pin, storedPinHash)) {
-        return apiError('PIN 4 digit tidak valid.', 403);
-      }
-    }
-
-    // 3. Resolusi zona waktu lokal (WIB/WITA/WIT) + nama lokasi & derajat DMS
+    // 3. Resolusi zona waktu lokal per koordinat GPS + nama lokasi & derajat DMS
     const effectiveTimezone = resolveIndonesianTimezone({
       latitude,
       longitude,
       clientTimezone,
       fallbackTimezone: settings.timezone,
     });
-    const effectiveSettings = { ...settings, timezone: effectiveTimezone };
 
     const dmsCoords = formatDecimalToDms(latitude, longitude);
     const locationName = await reverseGeocodeLocation(latitude, longitude);
@@ -281,15 +260,6 @@ export async function POST(request: Request) {
     if (virtualCam.isVirtual) {
       anomalyMessages.push(
         `${phaseTag} Kamera virtual terdeteksi (${cameraLabel ?? virtualCam.matchedKeyword})`
-      );
-    }
-
-    if (
-      gpsAccuracy !== undefined &&
-      gpsAccuracy > GPS_LOW_ACCURACY_THRESHOLD_METERS
-    ) {
-      anomalyMessages.push(
-        `${phaseTag} Akurasi GPS rendah (±${Math.round(gpsAccuracy)}m)`
       );
     }
 
@@ -326,16 +296,6 @@ export async function POST(request: Request) {
 
     const existingLog = (existingLogData as AttendanceLog | null) ?? null;
 
-    if (
-      existingLog &&
-      (existingLog.status === 'excused' || existingLog.status === 'sick')
-    ) {
-      return apiError(
-        'Status Anda hari ini tercatat Izin/Sakit oleh Admin.',
-        400
-      );
-    }
-
     const employeePublic: EmployeePublic = {
       id: employeeResult.data.id as string,
       full_name: employeeResult.data.full_name as string,
@@ -348,7 +308,6 @@ export async function POST(request: Request) {
         return apiError('Anda sudah melakukan absen masuk hari ini.', 409);
       }
 
-      const checkInEval = evaluateCheckInWindow(now, effectiveSettings);
       const photoPath = `${dateStr}/${employeeId}/check-in-${Date.now()}.${imageValidation.extension}`;
       const { error: uploadErr } = await adminClient.storage
         .from(STORAGE_BUCKET_NAME)
@@ -375,12 +334,18 @@ export async function POST(request: Request) {
         }
         anomalyMessages.push('[Masuk] Absen masuk dicatat setelah absen pulang');
 
+        const cleanedExistingNote =
+          existingLog.anomaly_note
+            ?.split(' | ')
+            .filter((part) => part && !part.includes(CHECK_OUT_ONLY_MARKER))
+            .join(' | ') ?? null;
+
         const { data: updatedRow, error: updateErr } = await adminClient
           .from('attendance_logs')
           .update({
             check_in_at: nowIso,
             check_in_photo_path: photoPath,
-            status: checkInEval.status,
+            status: 'present',
             check_in_latitude: latitude,
             check_in_longitude: longitude,
             check_in_gps_accuracy: gpsAccuracy ?? null,
@@ -389,7 +354,7 @@ export async function POST(request: Request) {
             check_in_camera_label: cameraLabel ?? null,
             check_in_user_agent: userAgent,
             anomaly_note: mergeAnomalyNotes(
-              existingLog.anomaly_note,
+              cleanedExistingNote,
               anomalyMessages
             ),
           })
@@ -412,7 +377,7 @@ export async function POST(request: Request) {
         metric('attendance.submitted', 1, {
           action: 'check_in',
           outcome: 'success',
-          status: checkInEval.status,
+          status: 'present',
         });
 
         return apiOk(
@@ -439,7 +404,7 @@ export async function POST(request: Request) {
           attendance_date: dateStr,
           check_in_at: nowIso,
           check_in_photo_path: photoPath,
-          status: checkInEval.status,
+          status: 'present',
           check_in_latitude: latitude,
           check_in_longitude: longitude,
           check_in_gps_accuracy: gpsAccuracy ?? null,
@@ -467,7 +432,7 @@ export async function POST(request: Request) {
       metric('attendance.submitted', 1, {
         action: 'check_in',
         outcome: 'success',
-        status: checkInEval.status,
+        status: 'present',
       });
 
       return apiOk(
@@ -488,12 +453,6 @@ export async function POST(request: Request) {
     if (hasActualCheckOut(existingLog)) {
       return apiError('Anda sudah melakukan absen pulang hari ini.', 409);
     }
-
-    const checkOutEval = evaluateCheckOutWindow(
-      now,
-      existingLog?.check_in_at ?? nowIso,
-      effectiveSettings
-    );
 
     const checkOutPhotoPath = `${dateStr}/${employeeId}/check-out-${Date.now()}.${imageValidation.extension}`;
     const { error: checkOutUploadErr } = await adminClient.storage
@@ -528,7 +487,7 @@ export async function POST(request: Request) {
           check_in_distance_meters: null,
           check_out_at: nowIso,
           check_out_photo_path: checkOutPhotoPath,
-          check_out_status: checkOutEval.status,
+          check_out_status: 'on_time',
           check_out_latitude: latitude,
           check_out_longitude: longitude,
           check_out_gps_accuracy: gpsAccuracy ?? null,
@@ -558,7 +517,7 @@ export async function POST(request: Request) {
       metric('attendance.submitted', 1, {
         action: 'check_out',
         outcome: 'success_without_check_in',
-        status: checkOutEval.status,
+        status: 'on_time',
       });
 
       return apiOk(
@@ -591,7 +550,7 @@ export async function POST(request: Request) {
       .update({
         check_out_at: nowIso,
         check_out_photo_path: checkOutPhotoPath,
-        check_out_status: checkOutEval.status,
+        check_out_status: 'on_time',
         check_out_latitude: latitude,
         check_out_longitude: longitude,
         check_out_gps_accuracy: gpsAccuracy ?? null,
@@ -626,7 +585,7 @@ export async function POST(request: Request) {
     metric('attendance.submitted', 1, {
       action: 'check_out',
       outcome: 'success',
-      status: checkOutEval.status,
+      status: 'on_time',
     });
 
     return apiOk(
