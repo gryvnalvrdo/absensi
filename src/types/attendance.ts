@@ -86,7 +86,8 @@ export interface AttendanceLogWithEmployee extends AttendanceLog {
 }
 
 export interface AttendanceStatusResponse {
-  employee: EmployeePublic;
+  found: boolean;
+  employee: EmployeePublic | null;
   settings: PublicOfficeSettings;
   phase: DailyPhase;
   actionType: AttendanceActionType | null;

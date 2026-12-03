@@ -100,27 +100,8 @@ export function evaluateCheckInWindow(
   settings: TimeWindowSettings
 ): { allowed: boolean; reason?: string; status: 'present' | 'late' } {
   const { timeSeconds } = getLocalDateTimeParts(now, settings.timezone);
-  const openSec = timeStringToSeconds(settings.open_time);
-  const closeSec = timeStringToSeconds(settings.close_time);
   const workStartSec = timeStringToSeconds(settings.work_start_time);
   const lateLimitSec = workStartSec + settings.late_tolerance_minutes * 60;
-  const tzLabel = getTimezoneShortLabel(settings.timezone);
-
-  if (timeSeconds < openSec) {
-    return {
-      allowed: false,
-      status: 'present',
-      reason: `Absen masuk belum dibuka. Jam operasional dimulai pukul ${formatTimeShort(settings.open_time)} ${tzLabel}.`,
-    };
-  }
-
-  if (timeSeconds > closeSec) {
-    return {
-      allowed: false,
-      status: 'late',
-      reason: `Jam absen harian sudah ditutup (batas akhir pukul ${formatTimeShort(settings.close_time)} ${tzLabel}).`,
-    };
-  }
 
   return {
     allowed: true,
@@ -130,7 +111,7 @@ export function evaluateCheckInWindow(
 
 export function evaluateCheckOutWindow(
   now: Date,
-  checkInAtIso: string,
+  _checkInAtIso: string,
   settings: TimeWindowSettings
 ): {
   allowed: boolean;
@@ -138,39 +119,7 @@ export function evaluateCheckOutWindow(
   status: 'on_time' | 'early_leave';
 } {
   const { timeSeconds } = getLocalDateTimeParts(now, settings.timezone);
-  const checkoutOpenSec = timeStringToSeconds(settings.checkout_open_time);
   const workEndSec = timeStringToSeconds(settings.work_end_time);
-  const closeSec = timeStringToSeconds(settings.close_time);
-  const tzLabel = getTimezoneShortLabel(settings.timezone);
-
-  if (timeSeconds < checkoutOpenSec) {
-    return {
-      allowed: false,
-      status: 'early_leave',
-      reason: `Absen pulang belum dibuka. Absen pulang dapat dilakukan mulai pukul ${formatTimeShort(settings.checkout_open_time)} ${tzLabel}.`,
-    };
-  }
-
-  if (timeSeconds > closeSec) {
-    return {
-      allowed: false,
-      status: 'on_time',
-      reason: `Jam absen harian sudah ditutup pada pukul ${formatTimeShort(settings.close_time)} ${tzLabel}. Hubungi Admin untuk pencatatan manual.`,
-    };
-  }
-
-  const checkInMs = new Date(checkInAtIso).getTime();
-  if (Number.isFinite(checkInMs)) {
-    const elapsedMinutes = Math.floor((now.getTime() - checkInMs) / 60_000);
-    if (elapsedMinutes < settings.min_checkout_minutes) {
-      const remainingMinutes = Math.max(1, settings.min_checkout_minutes - elapsedMinutes);
-      return {
-        allowed: false,
-        status: 'early_leave',
-        reason: `Jeda minimal dari absen masuk ke absen pulang adalah ${settings.min_checkout_minutes} menit. Silakan coba lagi dalam ${remainingMinutes} menit.`,
-      };
-    }
-  }
 
   return {
     allowed: true,

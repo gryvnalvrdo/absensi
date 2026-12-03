@@ -1,6 +1,6 @@
 'use client';
 
-import { AlertTriangle, Camera, MapPin, Smartphone } from 'lucide-react';
+import { AlertTriangle, Camera, ExternalLink, MapPin, Smartphone } from 'lucide-react';
 import {
   Dialog,
   DialogContent,
@@ -101,6 +101,24 @@ export function PhotoPreviewModal({
                   ? ` (akurasi ±${Math.round(log.check_in_gps_accuracy)}m)`
                   : ''}
               </p>
+              {log.check_in_latitude !== null &&
+                log.check_in_longitude !== null && (
+                  <p className="flex flex-wrap items-center gap-2 pl-5">
+                    <span className="font-mono text-[11px] text-slate-500">
+                      {log.check_in_latitude.toFixed(6)},{' '}
+                      {log.check_in_longitude.toFixed(6)}
+                    </span>
+                    <a
+                      href={`https://www.google.com/maps?q=${log.check_in_latitude},${log.check_in_longitude}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 font-medium text-indigo-600 hover:underline"
+                    >
+                      Buka di Google Maps
+                      <ExternalLink className="h-3 w-3" />
+                    </a>
+                  </p>
+                )}
               <p className="flex items-center gap-1.5">
                 <Camera className="h-3.5 w-3.5 text-slate-400" />
                 Kamera: {log.check_in_camera_label ?? '-'}
@@ -155,6 +173,24 @@ export function PhotoPreviewModal({
                     ? ` (akurasi ±${Math.round(log.check_out_gps_accuracy)}m)`
                     : ''}
                 </p>
+                {log.check_out_latitude !== null &&
+                  log.check_out_longitude !== null && (
+                    <p className="flex flex-wrap items-center gap-2 pl-5">
+                      <span className="font-mono text-[11px] text-slate-500">
+                        {log.check_out_latitude.toFixed(6)},{' '}
+                        {log.check_out_longitude.toFixed(6)}
+                      </span>
+                      <a
+                        href={`https://www.google.com/maps?q=${log.check_out_latitude},${log.check_out_longitude}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 font-medium text-indigo-600 hover:underline"
+                      >
+                        Buka di Google Maps
+                        <ExternalLink className="h-3 w-3" />
+                      </a>
+                    </p>
+                  )}
                 <p className="flex items-center gap-1.5">
                   <Camera className="h-3.5 w-3.5 text-slate-400" />
                   Kamera: {log.check_out_camera_label ?? '-'}

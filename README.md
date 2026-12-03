@@ -4,9 +4,8 @@ Aplikasi web absensi harian berbasis **Mobile-First** (100% Bahasa Indonesia) de
 
 ## Fitur Utama
 
-- **Absen Masuk & Absen Pulang Otomatis:** Sistem mendeteksi status kehadiran anggota hari ini (`Belum Absen Masuk` → `Sudah Masuk / Siap Absen Pulang` → `Selesai` beserta total durasi kerja).
-- **Kamera Live Anti-Curang:** Tanpa upload galeri (`<input type="file">` dilarang). Memakai one-time session token (60 detik), hitung mundur `3... 2... 1...`, watermark otomatis pada `<canvas>`, kompresi WebP/JPEG maksimal 500 KB, dan deteksi kamera virtual.
-- **Geofencing & Blocking Gate:** Validasi radius lokasi di browser untuk pratinjau cepat dan dihitung ulang di server via rumus Haversine.
+- **Input Langsung Nama & Jabatan + Absen Masuk & Pulang:** Anggota mengetik **Nama Lengkap** dan **Jabatan** langsung di HP, memilih tombol **Buka Kamera Langsung**, dan sistem otomatis mendeteksi status hari ini (`Absen Masuk` → `Absen Pulang` + durasi kerja) tanpa batasan jam kaku.
+- **Wajib GPS Otomatis (Tidak Bisa Diketik Manual):** Koordinat lokasi hanya bisa diambil otomatis dari GPS perangkat (`navigator.geolocation`) dan divalidasi ulang di server via rumus Haversine; tombol kumpul terkunci jika lokasi belum tercatat atau berada di luar radius.
 - **Deteksi Anomali:** Menandai otomatis jika 1 perangkat dipakai lebih dari 1 nama di hari yang sama, perangkat saat pulang berbeda dari saat masuk, akurasi GPS buruk (`>100m`), atau terdeteksi kamera virtual.
 - **Dashboard Admin (`/admin`):** Ringkasan KPI harian, filter tanggal/nama/status, modal bukti Foto Masuk & Foto Pulang (Signed URL privat 5 menit), input manual/izin/sakit, manajemen anggota (+ PIN 4 digit opsional), pengaturan lokasi GPS & jadwal kerja, serta ekspor rekap CSV siap Excel.
 

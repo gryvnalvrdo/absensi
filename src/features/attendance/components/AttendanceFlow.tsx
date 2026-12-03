@@ -3,44 +3,49 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   AlertCircle,
+  Briefcase,
   CheckCircle2,
-  MapPin,
+  LogIn,
+  LogOut,
   ShieldCheck,
+  User,
 } from 'lucide-react';
 import { InAppBrowserBanner } from '@/components/shared/InAppBrowserBanner';
 import { LiveClock } from '@/components/shared/LiveClock';
 import { LoadingSpinner } from '@/components/shared/LoadingSpinner';
 import { CheckInStatusBadge } from '@/components/shared/StatusBadge';
-import { LAST_EMPLOYEE_STORAGE_KEY } from '@/lib/constants';
-import { formatTimeId, formatTimeShort, getTimezoneShortLabel } from '@/lib/date/timeHelper';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
 import { AttendanceSuccessCard } from '@/features/attendance/components/AttendanceSuccessCard';
 import { CameraAutoCapture } from '@/features/attendance/components/CameraAutoCapture';
-import { EmployeeSelector } from '@/features/attendance/components/EmployeeSelector';
 import { GpsStatusBanner } from '@/features/attendance/components/GpsStatusBanner';
 import { useDeviceHash } from '@/features/attendance/hooks/useDeviceHash';
 import { useGeolocation } from '@/features/attendance/hooks/useGeolocation';
+import { LAST_IDENTITY_STORAGE_KEY } from '@/lib/constants';
+import { formatTimeId } from '@/lib/date/timeHelper';
 import type {
   ApiResponse,
+  AttendanceActionType,
   AttendanceStatusResponse,
   AttendanceSubmitResult,
-  EmployeePublic,
   PublicOfficeSettings,
 } from '@/types/attendance';
 
 export function AttendanceFlow() {
-  const [employees, setEmployees] = useState<EmployeePublic[]>([]);
   const [settings, setSettings] = useState<PublicOfficeSettings | null>(null);
   const [serverNow, setServerNow] = useState<string | null>(null);
   const [initialLoading, setInitialLoading] = useState(true);
   const [initialError, setInitialError] = useState<string | null>(null);
 
-  const [selectedEmployee, setSelectedEmployee] =
-    useState<EmployeePublic | null>(null);
+  const [fullName, setFullName] = useState('');
+  const [position, setPosition] = useState('');
+  const [actionType, setActionType] = useState<AttendanceActionType>('check_in');
+
   const [statusData, setStatusData] = useState<AttendanceStatusResponse | null>(
     null
   );
   const [statusLoading, setStatusLoading] = useState(false);
-  const [statusError, setStatusError] = useState<string | null>(null);
 
   const [justSubmitted, setJustSubmitted] = useState<{
     result: AttendanceSubmitResult;
@@ -49,27 +54,42 @@ export function AttendanceFlow() {
 
   const deviceHash = useDeviceHash();
 
-  const fetchStatusForEmployee = useCallback(async (employeeId: string) => {
+  const fetchStatusByName = useCallback(async (nameValue: string) => {
+    const cleanName = nameValue.trim().replace(/\s+/g, ' ');
+    if (cleanName.length < 2) {
+      setStatusData(null);
+      return;
+    }
+
     setStatusLoading(true);
-    setStatusError(null);
     try {
       const res = await fetch(
-        `/api/attendance/status?employeeId=${encodeURIComponent(employeeId)}`,
+        `/api/attendance/status?fullName=${encodeURIComponent(cleanName)}`,
         { cache: 'no-store' }
       );
       const json = (await res.json()) as ApiResponse<AttendanceStatusResponse>;
       if (!res.ok || !json.success || !json.data) {
         setStatusData(null);
-        setStatusError(json.error ?? 'Gagal memeriksa status absensi Anda.');
         return;
       }
+
       setStatusData(json.data);
       setSettings(json.data.settings);
       setServerNow(json.data.serverNow);
+
+      if (json.data.employee && json.data.employee.position) {
+        setPosition((prev) =>
+          prev.trim().length === 0 ? json.data!.employee!.position : prev
+        );
+      }
+
+      if (json.data.phase === 'needs_check_out') {
+        setActionType('check_out');
+      } else if (json.data.phase === 'needs_check_in') {
+        setActionType('check_in');
+      }
     } catch {
-      setStatusError(
-        'Tidak dapat terhubung ke server. Periksa koneksi internet Anda.'
-      );
+      // Abaikan error sementara saat mengetik; server tetap validasi saat submit
     } finally {
       setStatusLoading(false);
     }
@@ -86,7 +106,6 @@ export function AttendanceFlow() {
           cache: 'no-store',
         });
         const json = (await res.json()) as ApiResponse<{
-          employees: EmployeePublic[];
           settings: PublicOfficeSettings;
           serverNow: string;
         }>;
@@ -94,23 +113,31 @@ export function AttendanceFlow() {
         if (!res.ok || !json.success || !json.data) {
           if (!cancelled) {
             setInitialError(
-              json.error ?? 'Gagal memuat data awal absensi dari server.'
+              json.error ?? 'Gagal memuat pengaturan absensi dari server.'
             );
           }
           return;
         }
 
         if (cancelled) return;
-        setEmployees(json.data.employees);
         setSettings(json.data.settings);
         setServerNow(json.data.serverNow);
 
-        const savedId = window.localStorage.getItem(LAST_EMPLOYEE_STORAGE_KEY);
-        if (savedId) {
-          const found = json.data.employees.find((emp) => emp.id === savedId);
-          if (found) {
-            setSelectedEmployee(found);
-            void fetchStatusForEmployee(found.id);
+        const rawSaved = window.localStorage.getItem(LAST_IDENTITY_STORAGE_KEY);
+        if (rawSaved) {
+          try {
+            const parsed = JSON.parse(rawSaved) as {
+              fullName?: string;
+              position?: string;
+            };
+            if (typeof parsed.fullName === 'string' && parsed.fullName.trim()) {
+              setFullName(parsed.fullName);
+            }
+            if (typeof parsed.position === 'string' && parsed.position.trim()) {
+              setPosition(parsed.position);
+            }
+          } catch {
+            // Abaikan data tersimpan yang rusak
           }
         }
       } catch {
@@ -130,71 +157,82 @@ export function AttendanceFlow() {
     return () => {
       cancelled = true;
     };
-  }, [fetchStatusForEmployee]);
+  }, []);
 
-  const handleSelectEmployee = (employee: EmployeePublic | null) => {
-    setSelectedEmployee(employee);
-    setJustSubmitted(null);
-    setStatusData(null);
-    setStatusError(null);
-
-    if (employee) {
-      window.localStorage.setItem(LAST_EMPLOYEE_STORAGE_KEY, employee.id);
-      void fetchStatusForEmployee(employee.id);
-    } else {
-      window.localStorage.removeItem(LAST_EMPLOYEE_STORAGE_KEY);
+  useEffect(() => {
+    if (justSubmitted) return;
+    const cleanName = fullName.trim().replace(/\s+/g, ' ');
+    if (cleanName.length < 2) {
+      return;
     }
-  };
 
-  const needsCapture =
+    const timer = window.setTimeout(() => {
+      void fetchStatusByName(cleanName);
+    }, 450);
+
+    return () => window.clearTimeout(timer);
+  }, [fetchStatusByName, fullName, justSubmitted]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const cleanName = fullName.trim();
+    const cleanPos = position.trim();
+    if (cleanName || cleanPos) {
+      window.localStorage.setItem(
+        LAST_IDENTITY_STORAGE_KEY,
+        JSON.stringify({ fullName, position })
+      );
+    }
+  }, [fullName, position]);
+
+  const isCompletedOrExcused =
     !justSubmitted &&
     statusData !== null &&
-    (statusData.phase === 'needs_check_in' ||
-      statusData.phase === 'needs_check_out');
+    (statusData.phase === 'completed' || statusData.phase === 'excused_or_sick');
 
   const geo = useGeolocation(
     settings?.office_lat ?? null,
     settings?.office_lng ?? null,
     settings?.radius_meters ?? null,
-    needsCapture
+    !initialLoading && !initialError && !justSubmitted && !isCompletedOrExcused
   );
 
   const timezone = settings?.timezone ?? 'Asia/Makassar';
-  const tzLabel = getTimezoneShortLabel(timezone);
+
+  const handleResetIdentity = () => {
+    setFullName('');
+    setPosition('');
+    setActionType('check_in');
+    setStatusData(null);
+    setJustSubmitted(null);
+    window.localStorage.removeItem(LAST_IDENTITY_STORAGE_KEY);
+  };
 
   return (
     <div className="flex min-h-screen flex-col bg-slate-50">
       <InAppBrowserBanner />
 
       <header className="border-b border-slate-200 bg-white/95 backdrop-blur-xs">
-        <div className="mx-auto flex max-w-xl items-center justify-between gap-3 px-4 py-3.5">
-          <div>
+        <div className="mx-auto flex max-w-lg items-center justify-between gap-3 px-4 py-3.5">
+          <div className="min-w-0">
             <p className="text-[11px] font-semibold uppercase tracking-wider text-indigo-600">
               Absensi Live
             </p>
-            <h1 className="text-base font-bold text-slate-900 sm:text-lg">
+            <h1 className="truncate text-base font-bold text-slate-900 sm:text-lg">
               {settings?.office_name ?? 'Sistem Absensi'}
             </h1>
-            {settings && (
-              <p className="flex items-center gap-1 text-[11px] text-slate-500">
-                <MapPin className="h-3 w-3" />
-                Masuk {formatTimeShort(settings.open_time)}–
-                {formatTimeShort(settings.work_start_time)} • Pulang{' '}
-                {formatTimeShort(settings.work_end_time)} {tzLabel}
-              </p>
-            )}
           </div>
           <LiveClock serverNowIso={serverNow} timezone={timezone} />
         </div>
       </header>
 
-      <main className="mx-auto w-full max-w-xl flex-1 space-y-4 px-4 py-5">
+      <main className="mx-auto w-full max-w-lg flex-1 space-y-4 px-4 py-4">
         {initialLoading ? (
-          <div className="rounded-xl border border-slate-200 bg-white p-8">
-            <LoadingSpinner label="Memuat daftar anggota & lokasi absen..." />
+          <div className="rounded-2xl border border-slate-200 bg-white p-8">
+            <LoadingSpinner label="Menyiapkan halaman absensi..." />
           </div>
         ) : initialError ? (
-          <div className="space-y-3 rounded-xl border border-amber-200 bg-amber-50 p-5 text-sm text-amber-950">
+          <div className="space-y-3 rounded-2xl border border-amber-200 bg-amber-50 p-5 text-sm text-amber-950">
             <div className="flex items-start gap-2.5">
               <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-amber-600" />
               <div>
@@ -205,115 +243,178 @@ export function AttendanceFlow() {
               </div>
             </div>
           </div>
+        ) : justSubmitted ? (
+          <div className="space-y-3">
+            <AttendanceSuccessCard
+              employee={justSubmitted.result.employee}
+              log={justSubmitted.result.log}
+              timezone={justSubmitted.result.timezone}
+              workDurationMinutes={justSubmitted.result.workDurationMinutes}
+              previewDataUrl={justSubmitted.previewDataUrl}
+              justSubmittedAction={justSubmitted.result.actionType}
+              onRefreshStatus={() => {
+                setJustSubmitted(null);
+                void fetchStatusByName(justSubmitted.result.employee.full_name);
+              }}
+            />
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={handleResetIdentity}
+              className="min-h-11 w-full text-xs text-slate-600"
+            >
+              Isi Nama Lain
+            </Button>
+          </div>
+        ) : isCompletedOrExcused && statusData?.todayLog && statusData.employee ? (
+          <div className="space-y-3">
+            <AttendanceSuccessCard
+              employee={statusData.employee}
+              log={statusData.todayLog}
+              timezone={statusData.settings.timezone}
+              workDurationMinutes={statusData.workDurationMinutes}
+              onRefreshStatus={() => void fetchStatusByName(fullName)}
+            />
+            <Button
+              type="button"
+              variant="outline"
+              onClick={handleResetIdentity}
+              className="min-h-11 w-full bg-white text-xs font-semibold"
+            >
+              Ganti Nama / Absen Anggota Lain
+            </Button>
+          </div>
         ) : (
           <>
-            <EmployeeSelector
-              employees={employees}
-              selectedEmployee={selectedEmployee}
-              onSelect={handleSelectEmployee}
+            {/* Kartu 1: Jenis Absen + Input Nama & Jabatan */}
+            <section className="space-y-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
+              <div className="grid grid-cols-2 gap-2 rounded-xl bg-slate-100 p-1">
+                <button
+                  type="button"
+                  onClick={() => setActionType('check_in')}
+                  className={`flex min-h-11 items-center justify-center gap-1.5 rounded-lg text-sm font-semibold transition-all ${
+                    actionType === 'check_in'
+                      ? 'bg-indigo-600 text-white shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <LogIn className="h-4 w-4" />
+                  Absen Masuk
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActionType('check_out')}
+                  className={`flex min-h-11 items-center justify-center gap-1.5 rounded-lg text-sm font-semibold transition-all ${
+                    actionType === 'check_out'
+                      ? 'bg-amber-600 text-white shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <LogOut className="h-4 w-4" />
+                  Absen Pulang
+                </button>
+              </div>
+
+              <div className="space-y-3">
+                <div className="space-y-1.5">
+                  <Label
+                    htmlFor="input-fullname"
+                    className="flex items-center gap-1.5 text-xs font-semibold text-slate-700"
+                  >
+                    <User className="h-3.5 w-3.5 text-indigo-600" />
+                    Nama Lengkap <span className="text-red-500">*</span>
+                  </Label>
+                  <Input
+                    id="input-fullname"
+                    type="text"
+                    autoComplete="name"
+                    value={fullName}
+                    onChange={(e) => {
+                      const nextValue = e.target.value;
+                      setFullName(nextValue);
+                      if (nextValue.trim().replace(/\s+/g, ' ').length < 2) {
+                        setStatusData(null);
+                      }
+                    }}
+                    placeholder="Contoh: Budi Santoso"
+                    className="h-12 text-base"
+                    required
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label
+                    htmlFor="input-position"
+                    className="flex items-center gap-1.5 text-xs font-semibold text-slate-700"
+                  >
+                    <Briefcase className="h-3.5 w-3.5 text-indigo-600" />
+                    Jabatan / Divisi <span className="text-red-500">*</span>
+                  </Label>
+                  <Input
+                    id="input-position"
+                    type="text"
+                    value={position}
+                    onChange={(e) => setPosition(e.target.value)}
+                    placeholder="Contoh: Staf Operasional"
+                    className="h-12 text-base"
+                    required
+                  />
+                </div>
+              </div>
+
+              {statusLoading && fullName.trim().length >= 2 && (
+                <p className="text-xs text-slate-500">
+                  Memeriksa status absensi hari ini...
+                </p>
+              )}
+
+              {!statusLoading &&
+                statusData?.phase === 'needs_check_out' &&
+                statusData.todayLog && (
+                  <div className="flex items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs text-emerald-950">
+                    <div className="flex items-center gap-2">
+                      <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
+                      <span>
+                        Sudah absen masuk pukul{' '}
+                        <strong className="tabular-nums">
+                          {formatTimeId(
+                            statusData.todayLog.check_in_at,
+                            statusData.settings.timezone
+                          )}
+                        </strong>
+                      </span>
+                    </div>
+                    <CheckInStatusBadge status={statusData.todayLog.status} />
+                  </div>
+                )}
+            </section>
+
+            {/* Kartu 2: Lokasi GPS Otomatis (Wajib & Tidak Bisa Diketik) */}
+            <GpsStatusBanner
+              geo={geo}
+              officeName={settings?.office_name ?? 'Lokasi Utama'}
+              radiusMeters={settings?.radius_meters ?? 100}
             />
 
-            {selectedEmployee && statusLoading && (
-              <div className="rounded-xl border border-slate-200 bg-white p-6">
-                <LoadingSpinner label="Memeriksa status kehadiran hari ini..." />
-              </div>
-            )}
-
-            {selectedEmployee && statusError && (
-              <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-xs text-red-900">
-                {statusError}
-              </div>
-            )}
-
-            {justSubmitted && (
-              <AttendanceSuccessCard
-                employee={justSubmitted.result.employee}
-                log={justSubmitted.result.log}
-                timezone={justSubmitted.result.timezone}
-                workDurationMinutes={justSubmitted.result.workDurationMinutes}
-                previewDataUrl={justSubmitted.previewDataUrl}
-                justSubmittedAction={justSubmitted.result.actionType}
-                onRefreshStatus={() => {
-                  setJustSubmitted(null);
-                  if (selectedEmployee) {
-                    void fetchStatusForEmployee(selectedEmployee.id);
-                  }
-                }}
-              />
-            )}
-
-            {!justSubmitted &&
-              selectedEmployee &&
-              statusData &&
-              (statusData.phase === 'completed' ||
-                statusData.phase === 'excused_or_sick') &&
-              statusData.todayLog && (
-                <AttendanceSuccessCard
-                  employee={statusData.employee}
-                  log={statusData.todayLog}
-                  timezone={statusData.settings.timezone}
-                  workDurationMinutes={statusData.workDurationMinutes}
-                  onRefreshStatus={() =>
-                    void fetchStatusForEmployee(selectedEmployee.id)
-                  }
-                />
-              )}
-
-            {!justSubmitted &&
-              selectedEmployee &&
-              statusData &&
-              (statusData.phase === 'needs_check_in' ||
-                statusData.phase === 'needs_check_out') &&
-              statusData.actionType && (
-                <>
-                  {statusData.phase === 'needs_check_out' &&
-                    statusData.todayLog && (
-                      <div className="flex items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50/70 px-4 py-3 text-xs text-emerald-950">
-                        <div className="flex items-center gap-2">
-                          <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
-                          <span>
-                            Masuk tercatat pukul{' '}
-                            <span className="font-bold tabular-nums">
-                              {formatTimeId(
-                                statusData.todayLog.check_in_at,
-                                statusData.settings.timezone
-                              )}
-                            </span>
-                          </span>
-                        </div>
-                        <CheckInStatusBadge
-                          status={statusData.todayLog.status}
-                        />
-                      </div>
-                    )}
-
-                  <GpsStatusBanner
-                    geo={geo}
-                    officeName={statusData.settings.office_name}
-                    radiusMeters={statusData.settings.radius_meters}
-                  />
-
-                  <CameraAutoCapture
-                    employee={statusData.employee}
-                    actionType={statusData.actionType}
-                    geo={geo}
-                    deviceHash={deviceHash}
-                    timezone={statusData.settings.timezone}
-                    requirePin={statusData.settings.require_pin}
-                    scheduleAllowed={statusData.canSubmit}
-                    scheduleBlockReason={statusData.blockReason}
-                    onSuccess={(result, previewDataUrl) => {
-                      setJustSubmitted({ result, previewDataUrl });
-                    }}
-                  />
-                </>
-              )}
+            {/* Kartu 3: Kamera Langsung + Ringkasan Wajib + Tombol Kumpul Sticky */}
+            <CameraAutoCapture
+              fullName={fullName}
+              position={position}
+              actionType={actionType}
+              geo={geo}
+              deviceHash={deviceHash}
+              timezone={timezone}
+              requirePin={settings?.require_pin ?? false}
+              onSuccess={(result, previewDataUrl) => {
+                setJustSubmitted({ result, previewDataUrl });
+              }}
+            />
           </>
         )}
       </main>
 
       <footer className="border-t border-slate-200 bg-white px-4 py-4">
-        <div className="mx-auto flex max-w-xl items-center justify-center text-xs text-slate-500">
+        <div className="mx-auto flex max-w-lg items-center justify-center text-xs text-slate-500">
           <span className="inline-flex items-center gap-1.5">
             <ShieldCheck className="h-3.5 w-3.5 text-indigo-600" />
             Verifikasi Kamera Live &amp; GPS Server

@@ -2,8 +2,6 @@ import { z } from 'zod';
 import { apiError, apiOk } from '@/lib/apiResponse';
 import {
   calculateWorkDurationMinutes,
-  evaluateCheckInWindow,
-  evaluateCheckOutWindow,
   getLocalDateTimeParts,
 } from '@/lib/date/timeHelper';
 import { createAdminSupabaseClient } from '@/lib/supabase/admin';
@@ -19,9 +17,18 @@ import type {
   EmployeePublic,
 } from '@/types/attendance';
 
-const querySchema = z.object({
-  employeeId: z.string().uuid('ID anggota tidak valid.'),
-});
+const querySchema = z
+  .object({
+    employeeId: z.string().uuid('ID anggota tidak valid.').optional(),
+    fullName: z.string().trim().min(2, 'Nama minimal 2 karakter.').max(120).optional(),
+  })
+  .refine((v) => Boolean(v.employeeId || v.fullName), {
+    message: 'Parameter fullName atau employeeId wajib diisi.',
+  });
+
+function normalizePersonText(raw: string): string {
+  return raw.trim().replace(/\s+/g, ' ');
+}
 
 export async function GET(request: Request) {
   if (!isSupabaseAdminConfigured()) {
@@ -32,30 +39,59 @@ export async function GET(request: Request) {
   }
 
   const { searchParams } = new URL(request.url);
+  const rawEmployeeId = searchParams.get('employeeId')?.trim();
+  const rawFullName = searchParams.get('fullName')?.trim();
+
   const parsed = querySchema.safeParse({
-    employeeId: searchParams.get('employeeId'),
+    employeeId: rawEmployeeId || undefined,
+    fullName: rawFullName || undefined,
   });
 
   if (!parsed.success) {
     return apiError(
-      parsed.error.issues[0]?.message ?? 'Parameter employeeId tidak valid.',
+      parsed.error.issues[0]?.message ?? 'Parameter pencarian tidak valid.',
       400
     );
   }
 
   try {
     const adminClient = createAdminSupabaseClient();
-    const [employeeResult, settings] = await Promise.all([
-      adminClient
-        .from('employees')
-        .select('id, full_name, position, is_active')
-        .eq('id', parsed.data.employeeId)
-        .maybeSingle(),
-      fetchAppSettings(),
-    ]);
+    const settings = await fetchAppSettings();
+    const now = new Date();
 
-    if (employeeResult.error || !employeeResult.data) {
-      return apiError('Anggota tidak ditemukan.', 404);
+    const employeeQuery = parsed.data.employeeId
+      ? adminClient
+          .from('employees')
+          .select('id, full_name, position, is_active')
+          .eq('id', parsed.data.employeeId)
+          .maybeSingle()
+      : adminClient
+          .from('employees')
+          .select('id, full_name, position, is_active')
+          .ilike('full_name', normalizePersonText(parsed.data.fullName!))
+          .limit(1)
+          .maybeSingle();
+
+    const employeeResult = await employeeQuery;
+
+    if (employeeResult.error) {
+      return apiError('Gagal memeriksa data anggota.', 500);
+    }
+
+    if (!employeeResult.data) {
+      const payload: AttendanceStatusResponse = {
+        found: false,
+        employee: null,
+        settings: toPublicOfficeSettings(settings),
+        phase: 'needs_check_in',
+        actionType: 'check_in',
+        canSubmit: true,
+        blockReason: null,
+        todayLog: null,
+        workDurationMinutes: null,
+        serverNow: now.toISOString(),
+      };
+      return apiOk(payload);
     }
 
     if (!employeeResult.data.is_active) {
@@ -65,13 +101,12 @@ export async function GET(request: Request) {
       );
     }
 
-    const now = new Date();
     const { dateStr } = getLocalDateTimeParts(now, settings.timezone);
 
     const { data: logData, error: logError } = await adminClient
       .from('attendance_logs')
       .select('*')
-      .eq('employee_id', parsed.data.employeeId)
+      .eq('employee_id', employeeResult.data.id)
       .eq('attendance_date', dateStr)
       .maybeSingle();
 
@@ -83,15 +118,13 @@ export async function GET(request: Request) {
 
     let phase: DailyPhase = 'needs_check_in';
     let actionType: AttendanceStatusResponse['actionType'] = 'check_in';
-    let canSubmit = false;
+    let canSubmit = true;
     let blockReason: string | null = null;
 
     if (!todayLog) {
       phase = 'needs_check_in';
       actionType = 'check_in';
-      const checkInEval = evaluateCheckInWindow(now, settings);
-      canSubmit = checkInEval.allowed;
-      blockReason = checkInEval.reason ?? null;
+      canSubmit = true;
     } else if (todayLog.status === 'excused' || todayLog.status === 'sick') {
       phase = 'excused_or_sick';
       actionType = null;
@@ -103,21 +136,15 @@ export async function GET(request: Request) {
     } else if (!todayLog.check_out_at) {
       phase = 'needs_check_out';
       actionType = 'check_out';
-      const checkOutEval = evaluateCheckOutWindow(
-        now,
-        todayLog.check_in_at,
-        settings
-      );
-      canSubmit = checkOutEval.allowed;
-      blockReason = checkOutEval.reason ?? null;
+      canSubmit = true;
     } else {
       phase = 'completed';
       actionType = null;
       canSubmit = false;
-      blockReason = null;
     }
 
     const payload: AttendanceStatusResponse = {
+      found: true,
       employee: {
         id: employeeResult.data.id as string,
         full_name: employeeResult.data.full_name as string,

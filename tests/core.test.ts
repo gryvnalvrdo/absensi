@@ -59,9 +59,12 @@ test('timeHelper evaluates check-in and check-out windows in WITA', () => {
     status: 'late',
   });
 
-  // 05:30 WITA -> blocked before open_time
-  const tooEarly = new Date('2026-12-02T21:30:00Z');
-  assert.equal(evaluateCheckInWindow(tooEarly, sampleSettings).allowed, false);
+  // 05:30 WITA -> tetap diizinkan (fleksibel 24 jam) dengan status present
+  const earlyMorning = new Date('2026-12-02T21:30:00Z');
+  assert.deepEqual(evaluateCheckInWindow(earlyMorning, sampleSettings), {
+    allowed: true,
+    status: 'present',
+  });
 
   // Check-out at 12:30 WITA after 08:00 check-in -> early_leave
   const earlyCheckOut = new Date('2026-12-03T04:30:00Z');
@@ -83,14 +86,14 @@ test('timeHelper evaluates check-in and check-out windows in WITA', () => {
   assert.equal(onTimeRes.allowed, true);
   assert.equal(onTimeRes.status, 'on_time');
 
-  // Minimum interval guard (12:10 check-out after 12:00 check-in -> blocked <15m)
-  const tooSoonOut = new Date('2026-12-03T04:10:00Z');
-  const tooSoonRes = evaluateCheckOutWindow(
-    tooSoonOut,
+  // Check-out kapan saja tetap diizinkan (tanpa blokir jeda minimal)
+  const quickOut = new Date('2026-12-03T04:10:00Z');
+  const quickOutRes = evaluateCheckOutWindow(
+    quickOut,
     '2026-12-03T04:00:00Z',
     sampleSettings
   );
-  assert.equal(tooSoonRes.allowed, false);
+  assert.equal(quickOutRes.allowed, true);
 
   // Work duration calculation
   const mins = calculateWorkDurationMinutes(

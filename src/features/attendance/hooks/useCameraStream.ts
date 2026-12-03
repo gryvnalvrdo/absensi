@@ -39,6 +39,8 @@ export function useCameraStream(enabled: boolean): CameraStreamResult {
     if (videoRef.current) {
       videoRef.current.srcObject = null;
     }
+    setState('idle');
+    setErrorMessage(null);
   }, []);
 
   const startCamera = useCallback(async () => {
@@ -54,7 +56,14 @@ export function useCameraStream(enabled: boolean): CameraStreamResult {
       return;
     }
 
-    stopCamera();
+    const prevStream = streamRef.current;
+    if (prevStream) {
+      for (const track of prevStream.getTracks()) {
+        track.stop();
+      }
+      streamRef.current = null;
+    }
+
     setState('starting');
     setErrorMessage(null);
 
@@ -83,7 +92,14 @@ export function useCameraStream(enabled: boolean): CameraStreamResult {
       setState('live');
       setErrorMessage(null);
     } catch (err) {
-      stopCamera();
+      const errStream = streamRef.current;
+      if (errStream) {
+        for (const track of errStream.getTracks()) {
+          track.stop();
+        }
+        streamRef.current = null;
+      }
+
       const errorName = err instanceof Error ? err.name : '';
 
       if (
@@ -99,9 +115,7 @@ export function useCameraStream(enabled: boolean): CameraStreamResult {
         errorName === 'DevicesNotFoundError'
       ) {
         setState('not_found');
-        setErrorMessage(
-          'Kamera depan tidak ditemukan pada perangkat ini.'
-        );
+        setErrorMessage('Kamera depan tidak ditemukan pada perangkat ini.');
       } else {
         setState('busy_or_unreadable');
         setErrorMessage(
@@ -109,12 +123,16 @@ export function useCameraStream(enabled: boolean): CameraStreamResult {
         );
       }
     }
-  }, [stopCamera]);
+  }, []);
 
   useEffect(() => {
     if (!enabled) {
-      stopCamera();
-      return;
+      const timer = window.setTimeout(() => {
+        stopCamera();
+      }, 0);
+      return () => {
+        window.clearTimeout(timer);
+      };
     }
 
     const timer = window.setTimeout(() => {
@@ -123,7 +141,13 @@ export function useCameraStream(enabled: boolean): CameraStreamResult {
 
     return () => {
       window.clearTimeout(timer);
-      stopCamera();
+      const stream = streamRef.current;
+      if (stream) {
+        for (const track of stream.getTracks()) {
+          track.stop();
+        }
+        streamRef.current = null;
+      }
     };
   }, [enabled, startCamera, stopCamera]);
 

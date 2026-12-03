@@ -27,5 +27,5 @@ export const SUPPORTED_TIMEZONES = [
 
 export const EARTH_RADIUS_METERS = 6_371_000;
 
-export const LAST_EMPLOYEE_STORAGE_KEY = 'absensi:last_employee_id';
+export const LAST_IDENTITY_STORAGE_KEY = 'absensi:last_identity';
 export const DEVICE_ID_STORAGE_KEY = 'absensi:device_seed_id';

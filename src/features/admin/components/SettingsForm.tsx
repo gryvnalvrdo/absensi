@@ -264,8 +264,12 @@ export function SettingsForm() {
         <Card className="border-slate-200 shadow-xs">
           <CardHeader>
             <CardTitle className="text-base">
-              Jadwal Absen Masuk &amp; Absen Pulang
+              Standar Jam Laporan (Penanda Tepat Waktu / Terlambat / Pulang Awal)
             </CardTitle>
+            <p className="text-xs text-slate-500">
+              Jam ini digunakan untuk memberi label status pada laporan Admin,
+              tanpa memblokir anggota saat melakukan absen masuk maupun pulang.
+            </p>
           </CardHeader>
           <CardContent className="space-y-4">
             <div className="grid gap-4 sm:grid-cols-3">
