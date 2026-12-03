@@ -30,6 +30,7 @@ interface ManualAttendanceModalProps {
   onOpenChange: (open: boolean) => void;
   employees: EmployeePublic[];
   defaultDate: string;
+  timezone?: string;
   initialEmployeeId?: string;
   initialMode?: ManualMode;
   onSaved: () => void;
@@ -38,6 +39,7 @@ interface ManualAttendanceModalProps {
 function ManualAttendanceFormBody({
   employees,
   defaultDate,
+  timezone,
   initialEmployeeId,
   initialMode,
   onOpenChange,
@@ -45,6 +47,7 @@ function ManualAttendanceFormBody({
 }: {
   employees: EmployeePublic[];
   defaultDate: string;
+  timezone?: string;
   initialEmployeeId?: string;
   initialMode: ManualMode;
   onOpenChange: (open: boolean) => void;
@@ -84,6 +87,7 @@ function ManualAttendanceFormBody({
             mode === 'manual_check_in' || mode === 'manual_check_out'
               ? time
               : undefined,
+          tz: timezone,
           adminNote: adminNote.trim() || undefined,
         }),
       });
@@ -234,6 +238,7 @@ export function ManualAttendanceModal({
   onOpenChange,
   employees,
   defaultDate,
+  timezone,
   initialEmployeeId,
   initialMode = 'manual_check_in',
   onSaved,
@@ -254,6 +259,7 @@ export function ManualAttendanceModal({
             key={`${initialEmployeeId ?? 'any'}-${initialMode}-${defaultDate}`}
             employees={employees}
             defaultDate={defaultDate}
+            timezone={timezone}
             initialEmployeeId={initialEmployeeId}
             initialMode={initialMode}
             onOpenChange={onOpenChange}

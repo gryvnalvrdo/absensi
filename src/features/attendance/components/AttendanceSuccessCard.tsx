@@ -1,11 +1,15 @@
 'use client';
 
-import { CheckCircle2, Clock, MapPin, RefreshCw } from 'lucide-react';
+import { CheckCircle2, Clock, LogIn, LogOut, MapPin } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
   CheckInStatusBadge,
-  CheckOutStatusBadge,
+  DailyCompletionBadge,
 } from '@/components/shared/StatusBadge';
+import {
+  getDailyCompletionStatus,
+  isCheckOutOnlyLog,
+} from '@/lib/attendance/dailyState';
 import {
   formatDateId,
   formatTimeId,
@@ -23,7 +27,8 @@ interface AttendanceSuccessCardProps {
   dmsCoords?: string | null;
   previewDataUrl?: string | null;
   justSubmittedAction?: 'check_in' | 'check_out' | null;
-  onRefreshStatus: () => void;
+  onStartCheckOut?: () => void;
+  onStartCheckIn?: () => void;
 }
 
 export function AttendanceSuccessCard({
@@ -35,10 +40,13 @@ export function AttendanceSuccessCard({
   dmsCoords,
   previewDataUrl,
   justSubmittedAction,
-  onRefreshStatus,
+  onStartCheckOut,
+  onStartCheckIn,
 }: AttendanceSuccessCardProps) {
-  const isCompleted = Boolean(log.check_out_at);
-  const isExcusedOrSick = log.status === 'excused' || log.status === 'sick';
+  const completion = getDailyCompletionStatus(log);
+  const checkOutOnly = isCheckOutOnlyLog(log);
+  const isCompleted = completion === 'complete';
+  const isExcusedOrSick = completion === 'excused' || completion === 'sick';
 
   const headingTitle =
     justSubmittedAction === 'check_in'
@@ -49,7 +57,9 @@ export function AttendanceSuccessCard({
           ? 'Status Kehadiran Hari Ini'
           : isCompleted
             ? 'Absensi Hari Ini Lengkap'
-            : 'Sudah Absen Masuk Hari Ini';
+            : checkOutOnly
+              ? 'Absen Pulang Tercatat'
+              : 'Sudah Absen Masuk Hari Ini';
 
   const fallbackDms =
     log.check_out_latitude !== null && log.check_out_longitude !== null
@@ -62,16 +72,21 @@ export function AttendanceSuccessCard({
 
   return (
     <div className="space-y-4 rounded-xl border border-emerald-200 bg-white p-4 shadow-xs">
-      <div className="flex items-start gap-3">
-        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-emerald-700">
-          <CheckCircle2 className="h-5 w-5" />
+      <div className="flex items-start justify-between gap-2">
+        <div className="flex items-start gap-3">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-emerald-700">
+            <CheckCircle2 className="h-5 w-5" />
+          </div>
+          <div>
+            <h2 className="text-base font-bold text-slate-900">
+              {headingTitle}
+            </h2>
+            <p className="text-xs text-slate-500">
+              {formatDateId(log.check_out_at ?? log.check_in_at, timezone)}
+            </p>
+          </div>
         </div>
-        <div>
-          <h2 className="text-base font-bold text-slate-900">{headingTitle}</h2>
-          <p className="text-xs text-slate-500">
-            {formatDateId(log.check_in_at, timezone)}
-          </p>
-        </div>
+        <DailyCompletionBadge status={completion} />
       </div>
 
       {previewDataUrl && (
@@ -99,25 +114,25 @@ export function AttendanceSuccessCard({
 
         <div className="flex items-center justify-between gap-2 px-3.5 py-2.5">
           <span className="text-slate-500">Masuk</span>
-          <div className="flex items-center gap-2">
-            <span className="font-semibold tabular-nums text-slate-900">
-              {isExcusedOrSick ? '-' : formatTimeId(log.check_in_at, timezone)}
+          {checkOutOnly ? (
+            <span className="text-xs font-medium text-rose-700">
+              Tidak Absen Masuk
             </span>
+          ) : isExcusedOrSick ? (
             <CheckInStatusBadge status={log.status} />
-          </div>
+          ) : (
+            <span className="font-semibold tabular-nums text-slate-900">
+              {formatTimeId(log.check_in_at, timezone)}
+            </span>
+          )}
         </div>
 
-        {!isExcusedOrSick && (
+        {!isExcusedOrSick && log.check_out_at && (
           <div className="flex items-center justify-between gap-2 px-3.5 py-2.5">
             <span className="text-slate-500">Pulang</span>
-            <div className="flex items-center gap-2">
-              {log.check_out_at ? (
-                <span className="font-semibold tabular-nums text-slate-900">
-                  {formatTimeId(log.check_out_at, timezone)}
-                </span>
-              ) : null}
-              <CheckOutStatusBadge status={log.check_out_status} />
-            </div>
+            <span className="font-semibold tabular-nums text-slate-900">
+              {formatTimeId(log.check_out_at, timezone)}
+            </span>
           </div>
         )}
 
@@ -153,22 +168,27 @@ export function AttendanceSuccessCard({
         )}
       </div>
 
-      {!isCompleted && !isExcusedOrSick && (
-        <p className="rounded-lg bg-blue-50 px-3 py-2.5 text-xs leading-relaxed text-blue-900">
-          Saat jam pulang tiba, buka kembali halaman ini dan masukkan nama Anda
-          untuk melakukan <strong>Absen Pulang</strong>.
-        </p>
+      {completion === 'check_in_only' && onStartCheckOut && (
+        <Button
+          type="button"
+          onClick={onStartCheckOut}
+          className="min-h-12 w-full bg-emerald-700 text-base font-semibold text-white hover:bg-emerald-800"
+        >
+          <LogOut className="mr-2 h-4 w-4" />
+          Absen Pulang
+        </Button>
       )}
 
-      <Button
-        type="button"
-        variant="outline"
-        onClick={onRefreshStatus}
-        className="min-h-11 w-full"
-      >
-        <RefreshCw className="mr-2 h-4 w-4" />
-        Perbarui Status
-      </Button>
+      {completion === 'check_out_only' && onStartCheckIn && (
+        <Button
+          type="button"
+          onClick={onStartCheckIn}
+          className="min-h-12 w-full bg-blue-700 text-base font-semibold text-white hover:bg-blue-800"
+        >
+          <LogIn className="mr-2 h-4 w-4" />
+          Absen Masuk
+        </Button>
+      )}
     </div>
   );
 }

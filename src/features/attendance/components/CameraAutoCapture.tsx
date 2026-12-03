@@ -112,6 +112,9 @@ export function CameraAutoCapture({
       if (submission.cameraLabel) {
         formData.append('cameraLabel', submission.cameraLabel);
       }
+      if (timezone) {
+        formData.append('clientTimezone', timezone);
+      }
       if (requirePin && pin.trim().length === 4) {
         formData.append('pin', pin.trim());
       }
@@ -163,6 +166,7 @@ export function CameraAutoCapture({
       pin,
       requirePin,
       startCamera,
+      timezone,
     ]
   );
 
@@ -219,6 +223,9 @@ export function CameraAutoCapture({
           fullName: normalizedName,
           position: normalizedPosition,
           actionType,
+          clientTimezone: timezone,
+          latitude: geo.latitude ?? undefined,
+          longitude: geo.longitude ?? undefined,
           ...(requirePin ? { pin: pin.trim() } : {}),
         }),
       });

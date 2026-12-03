@@ -1,12 +1,10 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { AlertCircle, CheckCircle2, LogIn, LogOut } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Clock, LogIn, LogOut } from 'lucide-react';
 import { InAppBrowserBanner } from '@/components/shared/InAppBrowserBanner';
 import { LiveClock } from '@/components/shared/LiveClock';
 import { LoadingSpinner } from '@/components/shared/LoadingSpinner';
-import { CheckInStatusBadge } from '@/components/shared/StatusBadge';
-import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { AttendanceSuccessCard } from '@/features/attendance/components/AttendanceSuccessCard';
@@ -16,6 +14,10 @@ import { useDeviceHash } from '@/features/attendance/hooks/useDeviceHash';
 import { useGeolocation } from '@/features/attendance/hooks/useGeolocation';
 import { LAST_IDENTITY_STORAGE_KEY } from '@/lib/constants';
 import { formatTimeId } from '@/lib/date/timeHelper';
+import {
+  detectBrowserIndonesianTimezone,
+  resolveIndonesianTimezone,
+} from '@/lib/date/timezoneHelper';
 import type {
   ApiResponse,
   AttendanceActionType,
@@ -27,6 +29,7 @@ import type {
 export function AttendanceFlow() {
   const [settings, setSettings] = useState<PublicOfficeSettings | null>(null);
   const [serverNow, setServerNow] = useState<string | null>(null);
+  const [browserTimezone, setBrowserTimezone] = useState<string | null>(null);
   const [initialLoading, setInitialLoading] = useState(true);
   const [initialError, setInitialError] = useState<string | null>(null);
 
@@ -46,46 +49,83 @@ export function AttendanceFlow() {
 
   const deviceHash = useDeviceHash();
 
-  const fetchStatusByName = useCallback(async (nameValue: string) => {
-    const cleanName = nameValue.trim().replace(/\s+/g, ' ');
-    if (cleanName.length < 2) {
-      setStatusData(null);
-      return;
-    }
+  const isCompletedOrExcused =
+    !justSubmitted &&
+    statusData !== null &&
+    (statusData.phase === 'completed' || statusData.phase === 'excused_or_sick');
 
-    setStatusLoading(true);
-    try {
-      const res = await fetch(
-        `/api/attendance/status?fullName=${encodeURIComponent(cleanName)}`,
-        { cache: 'no-store' }
-      );
-      const json = (await res.json()) as ApiResponse<AttendanceStatusResponse>;
-      if (!res.ok || !json.success || !json.data) {
+  const geo = useGeolocation(
+    !initialLoading && !initialError && !justSubmitted && !isCompletedOrExcused
+  );
+
+  // Zona waktu aktif mengikuti koordinat GPS perangkat -> zona browser (WIB/WITA/WIT) -> fallback server
+  const activeTimezone = resolveIndonesianTimezone({
+    latitude: geo.latitude,
+    longitude: geo.longitude,
+    clientTimezone: browserTimezone,
+    fallbackTimezone: settings?.timezone,
+  });
+
+  const fetchStatusByName = useCallback(
+    async (
+      nameValue: string,
+      tzValue: string,
+      latValue: number | null,
+      lngValue: number | null
+    ) => {
+      const cleanName = nameValue.trim().replace(/\s+/g, ' ');
+      if (cleanName.length < 2) {
         setStatusData(null);
         return;
       }
 
-      setStatusData(json.data);
-      setSettings(json.data.settings);
-      setServerNow(json.data.serverNow);
+      setStatusLoading(true);
+      try {
+        const params = new URLSearchParams({
+          fullName: cleanName,
+          tz: tzValue,
+        });
+        if (latValue !== null && lngValue !== null) {
+          params.set('lat', String(latValue));
+          params.set('lng', String(lngValue));
+        }
 
-      if (json.data.employee && json.data.employee.position) {
-        setPosition((prev) =>
-          prev.trim().length === 0 ? json.data!.employee!.position : prev
+        const res = await fetch(
+          `/api/attendance/status?${params.toString()}`,
+          { cache: 'no-store' }
         );
-      }
+        const json = (await res.json()) as ApiResponse<AttendanceStatusResponse>;
+        if (!res.ok || !json.success || !json.data) {
+          setStatusData(null);
+          return;
+        }
 
-      if (json.data.phase === 'needs_check_out') {
-        setActionType('check_out');
-      } else if (json.data.phase === 'needs_check_in') {
-        setActionType('check_in');
+        setStatusData(json.data);
+        setSettings(json.data.settings);
+        setServerNow(json.data.serverNow);
+
+        if (json.data.employee && json.data.employee.position) {
+          setPosition((prev) =>
+            prev.trim().length === 0 ? json.data!.employee!.position : prev
+          );
+        }
+
+        if (json.data.completionStatus === 'check_in_only') {
+          setActionType('check_out');
+        } else if (
+          json.data.completionStatus === 'check_out_only' ||
+          json.data.completionStatus === 'absent'
+        ) {
+          setActionType('check_in');
+        }
+      } catch {
+        // Abaikan error sementara saat mengetik
+      } finally {
+        setStatusLoading(false);
       }
-    } catch {
-      // Abaikan error sementara saat mengetik
-    } finally {
-      setStatusLoading(false);
-    }
-  }, []);
+    },
+    []
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -93,6 +133,12 @@ export function AttendanceFlow() {
     async function loadInitial() {
       setInitialLoading(true);
       setInitialError(null);
+
+      const detectedTz = detectBrowserIndonesianTimezone('Asia/Makassar');
+      if (!cancelled) {
+        setBrowserTimezone(detectedTz);
+      }
+
       try {
         const res = await fetch('/api/employees/public', {
           cache: 'no-store',
@@ -159,11 +205,23 @@ export function AttendanceFlow() {
     }
 
     const timer = window.setTimeout(() => {
-      void fetchStatusByName(cleanName);
+      void fetchStatusByName(
+        cleanName,
+        activeTimezone,
+        geo.latitude,
+        geo.longitude
+      );
     }, 450);
 
     return () => window.clearTimeout(timer);
-  }, [fetchStatusByName, fullName, justSubmitted]);
+  }, [
+    activeTimezone,
+    fetchStatusByName,
+    fullName,
+    geo.latitude,
+    geo.longitude,
+    justSubmitted,
+  ]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -177,29 +235,10 @@ export function AttendanceFlow() {
     }
   }, [fullName, position]);
 
-  const isCompletedOrExcused =
-    !justSubmitted &&
-    statusData !== null &&
-    (statusData.phase === 'completed' || statusData.phase === 'excused_or_sick');
-
-  const geo = useGeolocation(
-    !initialLoading && !initialError && !justSubmitted && !isCompletedOrExcused
-  );
-
-  const timezone = settings?.timezone ?? 'Asia/Makassar';
   const headerTitle =
     settings?.office_name && settings.office_name !== 'Lokasi Utama'
       ? settings.office_name
       : 'Absensi Karyawan';
-
-  const handleResetIdentity = () => {
-    setFullName('');
-    setPosition('');
-    setActionType('check_in');
-    setStatusData(null);
-    setJustSubmitted(null);
-    window.localStorage.removeItem(LAST_IDENTITY_STORAGE_KEY);
-  };
 
   return (
     <div className="flex min-h-screen flex-col bg-slate-100">
@@ -212,7 +251,7 @@ export function AttendanceFlow() {
           </p>
           <LiveClock
             serverNowIso={serverNow}
-            timezone={timezone}
+            timezone={activeTimezone}
             variant="hero"
           />
         </div>
@@ -236,48 +275,45 @@ export function AttendanceFlow() {
             </div>
           </div>
         ) : justSubmitted ? (
-          <div className="space-y-3">
-            <AttendanceSuccessCard
-              employee={justSubmitted.result.employee}
-              log={justSubmitted.result.log}
-              timezone={justSubmitted.result.timezone}
-              workDurationMinutes={justSubmitted.result.workDurationMinutes}
-              locationName={justSubmitted.result.locationName}
-              dmsCoords={justSubmitted.result.dmsCoords}
-              previewDataUrl={justSubmitted.previewDataUrl}
-              justSubmittedAction={justSubmitted.result.actionType}
-              onRefreshStatus={() => {
-                setJustSubmitted(null);
-                void fetchStatusByName(justSubmitted.result.employee.full_name);
-              }}
-            />
-            <Button
-              type="button"
-              variant="outline"
-              onClick={handleResetIdentity}
-              className="min-h-11 w-full bg-white text-xs font-semibold"
-            >
-              Isi Nama Lain
-            </Button>
-          </div>
+          <AttendanceSuccessCard
+            employee={justSubmitted.result.employee}
+            log={justSubmitted.result.log}
+            timezone={justSubmitted.result.timezone}
+            workDurationMinutes={justSubmitted.result.workDurationMinutes}
+            locationName={justSubmitted.result.locationName}
+            dmsCoords={justSubmitted.result.dmsCoords}
+            previewDataUrl={justSubmitted.previewDataUrl}
+            justSubmittedAction={justSubmitted.result.actionType}
+            onStartCheckOut={() => {
+              const targetName = justSubmitted.result.employee.full_name;
+              setJustSubmitted(null);
+              setActionType('check_out');
+              void fetchStatusByName(
+                targetName,
+                activeTimezone,
+                geo.latitude,
+                geo.longitude
+              );
+            }}
+            onStartCheckIn={() => {
+              const targetName = justSubmitted.result.employee.full_name;
+              setJustSubmitted(null);
+              setActionType('check_in');
+              void fetchStatusByName(
+                targetName,
+                activeTimezone,
+                geo.latitude,
+                geo.longitude
+              );
+            }}
+          />
         ) : isCompletedOrExcused && statusData?.todayLog && statusData.employee ? (
-          <div className="space-y-3">
-            <AttendanceSuccessCard
-              employee={statusData.employee}
-              log={statusData.todayLog}
-              timezone={statusData.settings.timezone}
-              workDurationMinutes={statusData.workDurationMinutes}
-              onRefreshStatus={() => void fetchStatusByName(fullName)}
-            />
-            <Button
-              type="button"
-              variant="outline"
-              onClick={handleResetIdentity}
-              className="min-h-11 w-full bg-white text-xs font-semibold"
-            >
-              Ganti Nama / Absen Anggota Lain
-            </Button>
-          </div>
+          <AttendanceSuccessCard
+            employee={statusData.employee}
+            log={statusData.todayLog}
+            timezone={statusData.effectiveTimezone}
+            workDurationMinutes={statusData.workDurationMinutes}
+          />
         ) : (
           <>
             <GpsStatusBanner geo={geo} />
@@ -362,22 +398,38 @@ export function AttendanceFlow() {
               )}
 
               {!statusLoading &&
-                statusData?.phase === 'needs_check_out' &&
+                statusData?.completionStatus === 'check_in_only' &&
                 statusData.todayLog && (
-                  <div className="flex items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-950">
-                    <div className="flex items-center gap-2">
-                      <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
-                      <span>
-                        Masuk pukul{' '}
-                        <strong className="tabular-nums">
-                          {formatTimeId(
-                            statusData.todayLog.check_in_at,
-                            statusData.settings.timezone
-                          )}
-                        </strong>
-                      </span>
-                    </div>
-                    <CheckInStatusBadge status={statusData.todayLog.status} />
+                  <div className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-950">
+                    <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
+                    <span>
+                      Sudah absen masuk pukul{' '}
+                      <strong className="tabular-nums">
+                        {formatTimeId(
+                          statusData.todayLog.check_in_at,
+                          statusData.effectiveTimezone
+                        )}
+                      </strong>
+                    </span>
+                  </div>
+                )}
+
+              {!statusLoading &&
+                statusData?.completionStatus === 'check_out_only' &&
+                statusData.todayLog &&
+                statusData.todayLog.check_out_at && (
+                  <div className="flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-950">
+                    <Clock className="h-4 w-4 shrink-0 text-amber-600" />
+                    <span>
+                      Absen pulang tercatat pukul{' '}
+                      <strong className="tabular-nums">
+                        {formatTimeId(
+                          statusData.todayLog.check_out_at,
+                          statusData.effectiveTimezone
+                        )}
+                      </strong>{' '}
+                      (belum ada absen masuk).
+                    </span>
                   </div>
                 )}
             </section>
@@ -388,7 +440,7 @@ export function AttendanceFlow() {
               actionType={actionType}
               geo={geo}
               deviceHash={deviceHash}
-              timezone={timezone}
+              timezone={activeTimezone}
               requirePin={settings?.require_pin ?? false}
               onSuccess={(result, previewDataUrl) => {
                 setJustSubmitted({ result, previewDataUrl });

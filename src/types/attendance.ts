@@ -1,3 +1,7 @@
+import type { DailyCompletionStatus } from '@/lib/attendance/dailyState';
+
+export type { DailyCompletionStatus };
+
 export type AttendanceActionType = 'check_in' | 'check_out';
 
 export type AttendanceStatus =
@@ -89,11 +93,22 @@ export interface AttendanceLogWithEmployee extends AttendanceLog {
   work_duration_minutes: number | null;
 }
 
+export interface DailyAttendanceRow {
+  employee: EmployeePublic;
+  attendance_date: string;
+  completion_status: DailyCompletionStatus;
+  log: AttendanceLogWithEmployee | null;
+  check_in_timezone: string | null;
+  check_out_timezone: string | null;
+}
+
 export interface AttendanceStatusResponse {
   found: boolean;
   employee: EmployeePublic | null;
   settings: PublicOfficeSettings;
   phase: DailyPhase;
+  completionStatus: DailyCompletionStatus;
+  effectiveTimezone: string;
   actionType: AttendanceActionType | null;
   canSubmit: boolean;
   blockReason: string | null;
@@ -114,12 +129,11 @@ export interface AttendanceSubmitResult {
 
 export interface AdminDailyStats {
   totalActiveEmployees: number;
-  presentOnTime: number;
-  late: number;
-  checkedOut: number;
-  notCheckedOut: number;
+  completeCount: number;
+  checkInOnlyCount: number;
+  checkOutOnlyCount: number;
   excusedOrSick: number;
-  notYetCheckedIn: number;
+  absentCount: number;
   anomalyCount: number;
 }
 

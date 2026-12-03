@@ -117,7 +117,7 @@ export function SettingsForm() {
         return;
       }
 
-      setSuccessMsg('Pengaturan lokasi dan jam absen berhasil disimpan.');
+      setSuccessMsg('Pengaturan instansi dan keamanan berhasil disimpan.');
     } catch {
       setError('Gagal terhubung ke server.');
     } finally {
@@ -140,11 +140,12 @@ export function SettingsForm() {
     <div className="space-y-5">
       <div>
         <h1 className="text-xl font-bold text-slate-900">
-          Pengaturan Instansi &amp; Jam Laporan
+          Pengaturan Instansi &amp; Sistem Absensi
         </h1>
         <p className="text-sm text-slate-500">
-          Atur nama instansi, zona waktu, dan standar jam laporan absensi. Lokasi
-          karyawan dideteksi otomatis dari GPS perangkat masing-masing.
+          Atur nama instansi, zona waktu default, dan keamanan absensi. Zona
+          waktu dan lokasi anggota tetap dideteksi otomatis dari GPS perangkat
+          masing-masing.
         </p>
       </div>
 
@@ -182,97 +183,17 @@ export function SettingsForm() {
         <Card className="border-slate-200 shadow-xs">
           <CardHeader>
             <CardTitle className="text-base">
-              Standar Jam Laporan (Penanda Tepat Waktu / Terlambat / Pulang Awal)
+              Zona Waktu Default &amp; Keamanan Absensi
             </CardTitle>
             <p className="text-xs text-slate-500">
-              Jam ini digunakan untuk memberi label status pada laporan Admin,
-              tanpa memblokir anggota saat melakukan absen masuk maupun pulang.
+              Zona waktu default digunakan sebagai cadangan jika koordinat GPS
+              atau zona waktu browser tidak terdeteksi.
             </p>
           </CardHeader>
           <CardContent className="space-y-4">
-            <div className="grid gap-4 sm:grid-cols-3">
+            <div className="grid gap-4 sm:grid-cols-2">
               <div className="space-y-1.5">
-                <Label htmlFor="open-time">Jam Buka Absen Masuk</Label>
-                <Input
-                  id="open-time"
-                  type="time"
-                  value={openTime}
-                  onChange={(e) => setOpenTime(e.target.value)}
-                  required
-                />
-              </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="work-start">Batas Masuk Tepat Waktu</Label>
-                <Input
-                  id="work-start"
-                  type="time"
-                  value={workStartTime}
-                  onChange={(e) => setWorkStartTime(e.target.value)}
-                  required
-                />
-              </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="late-tol">Toleransi Terlambat (menit)</Label>
-                <Input
-                  id="late-tol"
-                  type="number"
-                  min={0}
-                  max={180}
-                  value={lateTolerance}
-                  onChange={(e) => setLateTolerance(e.target.value)}
-                  required
-                />
-              </div>
-            </div>
-
-            <div className="grid gap-4 sm:grid-cols-4">
-              <div className="space-y-1.5">
-                <Label htmlFor="checkout-open">Jam Buka Absen Pulang</Label>
-                <Input
-                  id="checkout-open"
-                  type="time"
-                  value={checkoutOpenTime}
-                  onChange={(e) => setCheckoutOpenTime(e.target.value)}
-                  required
-                />
-              </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="work-end">Jam Pulang Standar</Label>
-                <Input
-                  id="work-end"
-                  type="time"
-                  value={workEndTime}
-                  onChange={(e) => setWorkEndTime(e.target.value)}
-                  required
-                />
-              </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="close-time">Jam Tutup Absen Harian</Label>
-                <Input
-                  id="close-time"
-                  type="time"
-                  value={closeTime}
-                  onChange={(e) => setCloseTime(e.target.value)}
-                  required
-                />
-              </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="min-checkout">Jeda Min Masuk→Pulang (mnt)</Label>
-                <Input
-                  id="min-checkout"
-                  type="number"
-                  min={0}
-                  max={720}
-                  value={minCheckoutMinutes}
-                  onChange={(e) => setMinCheckoutMinutes(e.target.value)}
-                  required
-                />
-              </div>
-            </div>
-
-            <div className="grid gap-4 pt-2 sm:grid-cols-2">
-              <div className="space-y-1.5">
-                <Label>Zona Waktu</Label>
+                <Label>Zona Waktu Default</Label>
                 <Select
                   value={timezone}
                   onValueChange={(val) => {

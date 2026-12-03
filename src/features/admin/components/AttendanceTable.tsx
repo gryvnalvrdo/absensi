@@ -1,6 +1,14 @@
 'use client';
 
-import { AlertTriangle, ExternalLink, Eye, LogOut, MapPin } from 'lucide-react';
+import {
+  AlertTriangle,
+  ExternalLink,
+  Eye,
+  LogIn,
+  LogOut,
+  MapPin,
+  Plus,
+} from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -13,17 +21,16 @@ import {
 } from '@/components/ui/table';
 import {
   CheckInStatusBadge,
-  CheckOutStatusBadge,
+  DailyCompletionBadge,
 } from '@/components/shared/StatusBadge';
 import { formatTimeId, formatWorkDurationId } from '@/lib/date/timeHelper';
 import type {
   AttendanceLogWithEmployee,
-  EmployeePublic,
+  DailyAttendanceRow,
 } from '@/types/attendance';
 
 interface AttendanceTableProps {
-  logs: AttendanceLogWithEmployee[];
-  absentEmployees: EmployeePublic[];
+  rows: DailyAttendanceRow[];
   timezone: string;
   onPreviewPhoto: (log: AttendanceLogWithEmployee) => void;
   onManualCheckOut: (employeeId: string) => void;
@@ -44,20 +51,19 @@ function LocationCell({
   lng: number | null;
 }) {
   if (lat === null || lng === null) {
-    return <span className="text-xs text-slate-400">-</span>;
+    return null;
   }
 
   return (
-    <div className="max-w-[220px] space-y-0.5 text-xs">
-      {label && (
-        <span className="font-semibold text-slate-500">{label}: </span>
-      )}
-      <p className="truncate font-medium text-slate-800" title={locationName ?? dms ?? ''}>
+    <div className="max-w-[230px] space-y-0.5 text-xs">
+      {label && <span className="font-semibold text-slate-500">{label}: </span>}
+      <p
+        className="truncate font-medium text-slate-800"
+        title={locationName ?? dms ?? ''}
+      >
         {locationName ?? dms}
       </p>
-      {dms && (
-        <p className="font-mono text-[10px] text-slate-500">{dms}</p>
-      )}
+      {dms && <p className="font-mono text-[10px] text-slate-500">{dms}</p>}
       <a
         href={`https://www.google.com/maps?q=${lat},${lng}`}
         target="_blank"
@@ -72,97 +78,144 @@ function LocationCell({
 }
 
 export function AttendanceTable({
-  logs,
-  absentEmployees,
+  rows,
   timezone,
   onPreviewPhoto,
   onManualCheckOut,
   onManualCheckIn,
 }: AttendanceTableProps) {
   return (
-    <div className="space-y-6">
-      {/* Tampilan Kartu Mobile */}
+    <div className="space-y-4">
+      {/* Tampilan Kartu Mobile (1 kartu per anggota per hari) */}
       <div className="space-y-3 md:hidden">
-        {logs.length === 0 ? (
+        {rows.length === 0 ? (
           <div className="rounded-xl border border-slate-200 bg-white p-6 text-center text-sm text-slate-500">
-            Belum ada catatan absensi untuk filter ini.
+            Tidak ada data anggota untuk filter ini.
           </div>
         ) : (
-          logs.map((log) => {
-            const isExcusedOrSick =
-              log.status === 'excused' || log.status === 'sick';
+          rows.map((row) => {
+            const { employee, completion_status: status, log } = row;
+            const isExcusedOrSick = status === 'excused' || status === 'sick';
+            const showLocalInZone =
+              row.check_in_timezone && row.check_in_timezone !== timezone;
+            const showLocalOutZone =
+              row.check_out_timezone && row.check_out_timezone !== timezone;
+
             return (
               <div
-                key={log.id}
+                key={employee.id}
                 className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 shadow-xs"
               >
                 <div className="flex items-start justify-between gap-2">
                   <div>
                     <p className="font-semibold text-slate-900">
-                      {log.employee.full_name}
+                      {employee.full_name}
                     </p>
-                    <p className="text-xs text-slate-500">
-                      {log.employee.position}
-                    </p>
+                    <p className="text-xs text-slate-500">{employee.position}</p>
                   </div>
-                  {log.anomaly_note && (
-                    <Badge className="bg-rose-100 text-rose-800 hover:bg-rose-100 border-rose-200">
-                      <AlertTriangle className="mr-1 h-3 w-3" />
-                      Anomali
-                    </Badge>
-                  )}
-                </div>
-
-                <div className="grid grid-cols-2 gap-2 rounded-lg bg-slate-50 p-2.5 text-xs">
-                  <div>
-                    <p className="text-slate-500">Masuk</p>
-                    <p className="mt-0.5 font-semibold tabular-nums text-slate-900">
-                      {isExcusedOrSick
-                        ? '-'
-                        : formatTimeId(log.check_in_at, timezone)}
-                    </p>
-                    <div className="mt-1">
-                      <CheckInStatusBadge status={log.status} />
-                    </div>
-                  </div>
-                  <div>
-                    <p className="text-slate-500">Pulang</p>
-                    <p className="mt-0.5 font-semibold tabular-nums text-slate-900">
-                      {log.check_out_at
-                        ? formatTimeId(log.check_out_at, timezone)
-                        : '-'}
-                    </p>
-                    <div className="mt-1">
-                      {isExcusedOrSick ? (
-                        <span className="text-slate-400">-</span>
-                      ) : (
-                        <CheckOutStatusBadge status={log.check_out_status} />
-                      )}
-                    </div>
+                  <div className="flex flex-wrap items-center justify-end gap-1.5">
+                    <DailyCompletionBadge status={status} />
+                    {log?.anomaly_note && (
+                      <Badge className="bg-rose-100 text-rose-800 hover:bg-rose-100 border-rose-200">
+                        <AlertTriangle className="mr-1 h-3 w-3" />
+                        Anomali
+                      </Badge>
+                    )}
                   </div>
                 </div>
 
-                {log.check_in_latitude !== null &&
-                  log.check_in_longitude !== null && (
-                    <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-2.5 text-xs">
-                      <p className="flex items-center gap-1 font-medium text-slate-700">
-                        <MapPin className="h-3.5 w-3.5 text-emerald-600" />
-                        {log.check_in_location_name ?? log.check_in_dms}
-                      </p>
-                      {log.check_in_dms && (
-                        <p className="mt-0.5 font-mono text-[10px] text-slate-500">
-                          {log.check_in_dms}
+                {log && (
+                  <div className="grid grid-cols-2 gap-2 rounded-lg bg-slate-50 p-2.5 text-xs">
+                    <div>
+                      <p className="text-slate-500">Masuk</p>
+                      {status === 'check_out_only' ? (
+                        <p className="mt-1 font-medium text-rose-700">
+                          Tidak Absen Masuk
                         </p>
+                      ) : isExcusedOrSick ? (
+                        <div className="mt-1">
+                          <CheckInStatusBadge status={log.status} />
+                        </div>
+                      ) : (
+                        <>
+                          <p className="mt-0.5 font-semibold tabular-nums text-slate-900">
+                            {formatTimeId(log.check_in_at, timezone)}
+                          </p>
+                          {showLocalInZone && (
+                            <p className="text-[10px] text-slate-500">
+                              Lokal:{' '}
+                              {formatTimeId(
+                                log.check_in_at,
+                                row.check_in_timezone!
+                              )}
+                            </p>
+                          )}
+                        </>
                       )}
-                      <a
-                        href={`https://www.google.com/maps?q=${log.check_in_latitude},${log.check_in_longitude}`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="mt-1 inline-flex items-center gap-1 text-[11px] font-medium text-blue-700 hover:underline"
-                      >
-                        Lihat di Google Maps
-                        <ExternalLink className="h-3 w-3" />
-                      </a>
+                    </div>
+
+                    <div>
+                      <p className="text-slate-500">Pulang</p>
+                      {isExcusedOrSick ? (
+                        <p className="mt-1 text-slate-400">-</p>
+                      ) : log.check_out_at ? (
+                        <>
+                          <p className="mt-0.5 font-semibold tabular-nums text-slate-900">
+                            {formatTimeId(log.check_out_at, timezone)}
+                          </p>
+                          {showLocalOutZone && (
+                            <p className="text-[10px] text-slate-500">
+                              Lokal:{' '}
+                              {formatTimeId(
+                                log.check_out_at,
+                                row.check_out_timezone!
+                              )}
+                            </p>
+                          )}
+                        </>
+                      ) : (
+                        <p className="mt-0.5 text-slate-400">Belum Pulang</p>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {log &&
+                  ((log.check_in_latitude !== null &&
+                    log.check_in_longitude !== null) ||
+                    (log.check_out_latitude !== null &&
+                      log.check_out_longitude !== null)) && (
+                    <div className="space-y-1.5 rounded-lg border border-slate-200 bg-slate-50/70 p-2.5 text-xs">
+                      {log.check_in_latitude !== null &&
+                        log.check_in_longitude !== null && (
+                          <div>
+                            <p className="flex items-center gap-1 font-medium text-slate-700">
+                              <MapPin className="h-3.5 w-3.5 text-emerald-600" />
+                              Masuk:{' '}
+                              {log.check_in_location_name ?? log.check_in_dms}
+                            </p>
+                            {log.check_in_dms && (
+                              <p className="pl-4 font-mono text-[10px] text-slate-500">
+                                {log.check_in_dms}
+                              </p>
+                            )}
+                          </div>
+                        )}
+                      {log.check_out_latitude !== null &&
+                        log.check_out_longitude !== null && (
+                          <div>
+                            <p className="flex items-center gap-1 font-medium text-slate-700">
+                              <MapPin className="h-3.5 w-3.5 text-blue-600" />
+                              Pulang:{' '}
+                              {log.check_out_location_name ?? log.check_out_dms}
+                            </p>
+                            {log.check_out_dms && (
+                              <p className="pl-4 font-mono text-[10px] text-slate-500">
+                                {log.check_out_dms}
+                              </p>
+                            )}
+                          </div>
+                        )}
                     </div>
                   )}
 
@@ -170,32 +223,56 @@ export function AttendanceTable({
                   <span>
                     Durasi:{' '}
                     <strong className="text-slate-800">
-                      {isExcusedOrSick
-                        ? '-'
-                        : formatWorkDurationId(log.work_duration_minutes)}
+                      {log && status === 'complete'
+                        ? formatWorkDurationId(log.work_duration_minutes)
+                        : '-'}
                     </strong>
                   </span>
-                  <div className="flex items-center gap-2">
-                    {!isExcusedOrSick && !log.check_out_at && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    {status === 'absent' && (
                       <Button
                         type="button"
                         variant="outline"
                         size="sm"
-                        onClick={() => onManualCheckOut(log.employee_id)}
+                        onClick={() => onManualCheckIn(employee.id)}
+                      >
+                        <Plus className="mr-1 h-3.5 w-3.5" />
+                        Catat Manual
+                      </Button>
+                    )}
+                    {status === 'check_in_only' && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => onManualCheckOut(employee.id)}
                       >
                         <LogOut className="mr-1 h-3.5 w-3.5" />
                         Catat Pulang
                       </Button>
                     )}
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={() => onPreviewPhoto(log)}
-                    >
-                      <Eye className="mr-1 h-3.5 w-3.5" />
-                      Lihat Detail
-                    </Button>
+                    {status === 'check_out_only' && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => onManualCheckIn(employee.id)}
+                      >
+                        <LogIn className="mr-1 h-3.5 w-3.5" />
+                        Catat Masuk
+                      </Button>
+                    )}
+                    {log && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => onPreviewPhoto(log)}
+                      >
+                        <Eye className="mr-1 h-3.5 w-3.5" />
+                        Lihat Foto
+                      </Button>
+                    )}
                   </div>
                 </div>
               </div>
@@ -204,130 +281,204 @@ export function AttendanceTable({
         )}
       </div>
 
-      {/* Tampilan Tabel Desktop */}
+      {/* Tampilan Tabel Desktop Tunggal (1 baris per anggota per hari) */}
       <div className="hidden overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs md:block">
         <Table>
           <TableHeader>
             <TableRow className="bg-slate-50/80">
               <TableHead>Nama &amp; Jabatan</TableHead>
+              <TableHead>Status Harian</TableHead>
               <TableHead>Absen Masuk</TableHead>
               <TableHead>Absen Pulang</TableHead>
               <TableHead>Durasi Kerja</TableHead>
               <TableHead>Lokasi Terdeteksi (Derajat)</TableHead>
-              <TableHead>Status Perangkat</TableHead>
               <TableHead className="text-right">Aksi</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
-            {logs.length === 0 ? (
+            {rows.length === 0 ? (
               <TableRow>
                 <TableCell
                   colSpan={7}
                   className="py-8 text-center text-sm text-slate-500"
                 >
-                  Belum ada catatan absensi untuk filter ini.
+                  Tidak ada data anggota untuk filter ini.
                 </TableCell>
               </TableRow>
             ) : (
-              logs.map((log) => {
+              rows.map((row) => {
+                const { employee, completion_status: status, log } = row;
                 const isExcusedOrSick =
-                  log.status === 'excused' || log.status === 'sick';
+                  status === 'excused' || status === 'sick';
+                const showLocalInZone =
+                  row.check_in_timezone && row.check_in_timezone !== timezone;
+                const showLocalOutZone =
+                  row.check_out_timezone && row.check_out_timezone !== timezone;
+
                 return (
-                  <TableRow key={log.id}>
+                  <TableRow
+                    key={employee.id}
+                    className={status === 'absent' ? 'bg-slate-50/40' : ''}
+                  >
                     <TableCell>
                       <p className="font-semibold text-slate-900">
-                        {log.employee.full_name}
+                        {employee.full_name}
                       </p>
                       <p className="text-xs text-slate-500">
-                        {log.employee.position}
+                        {employee.position}
                       </p>
                     </TableCell>
+
                     <TableCell>
-                      <div className="space-y-1">
-                        <p className="text-sm font-medium tabular-nums text-slate-900">
-                          {isExcusedOrSick
-                            ? '-'
-                            : formatTimeId(log.check_in_at, timezone)}
-                        </p>
-                        <CheckInStatusBadge status={log.status} />
+                      <div className="flex flex-col items-start gap-1">
+                        <DailyCompletionBadge status={status} />
+                        {log?.anomaly_note && (
+                          <span
+                            title={log.anomaly_note}
+                            className="inline-flex items-center gap-1 text-[11px] font-medium text-rose-700"
+                          >
+                            <AlertTriangle className="h-3 w-3" />
+                            Ada Catatan
+                          </span>
+                        )}
                       </div>
                     </TableCell>
+
                     <TableCell>
-                      {isExcusedOrSick ? (
+                      {!log ? (
                         <span className="text-xs text-slate-400">-</span>
+                      ) : status === 'check_out_only' ? (
+                        <span className="text-xs font-medium text-rose-700">
+                          Tidak Absen Masuk
+                        </span>
+                      ) : isExcusedOrSick ? (
+                        <CheckInStatusBadge status={log.status} />
                       ) : (
                         <div className="space-y-1">
                           <p className="text-sm font-medium tabular-nums text-slate-900">
-                            {log.check_out_at
-                              ? formatTimeId(log.check_out_at, timezone)
-                              : '-'}
+                            {formatTimeId(log.check_in_at, timezone)}
                           </p>
-                          <CheckOutStatusBadge status={log.check_out_status} />
+                          {showLocalInZone && (
+                            <p className="text-[11px] text-slate-500">
+                              Lokal:{' '}
+                              {formatTimeId(
+                                log.check_in_at,
+                                row.check_in_timezone!
+                              )}
+                            </p>
+                          )}
                         </div>
                       )}
                     </TableCell>
-                    <TableCell className="text-sm text-slate-700">
-                      {isExcusedOrSick
-                        ? '-'
-                        : formatWorkDurationId(log.work_duration_minutes)}
-                    </TableCell>
+
                     <TableCell>
-                      <div className="space-y-2">
-                        <LocationCell
-                          label={log.check_out_at ? 'Masuk' : undefined}
-                          locationName={log.check_in_location_name}
-                          dms={log.check_in_dms}
-                          lat={log.check_in_latitude}
-                          lng={log.check_in_longitude}
-                        />
-                        {log.check_out_at &&
-                          log.check_out_latitude !== null &&
-                          log.check_out_longitude !== null && (
-                            <LocationCell
-                              label="Pulang"
-                              locationName={log.check_out_location_name}
-                              dms={log.check_out_dms}
-                              lat={log.check_out_latitude}
-                              lng={log.check_out_longitude}
-                            />
+                      {!log || isExcusedOrSick ? (
+                        <span className="text-xs text-slate-400">-</span>
+                      ) : log.check_out_at ? (
+                        <div className="space-y-1">
+                          <p className="text-sm font-medium tabular-nums text-slate-900">
+                            {formatTimeId(log.check_out_at, timezone)}
+                          </p>
+                          {showLocalOutZone && (
+                            <p className="text-[11px] text-slate-500">
+                              Lokal:{' '}
+                              {formatTimeId(
+                                log.check_out_at,
+                                row.check_out_timezone!
+                              )}
+                            </p>
                           )}
-                      </div>
-                    </TableCell>
-                    <TableCell>
-                      {log.anomaly_note ? (
-                        <Badge
-                          title={log.anomaly_note}
-                          className="bg-rose-100 text-rose-800 hover:bg-rose-100 border-rose-200"
-                        >
-                          <AlertTriangle className="mr-1 h-3 w-3" />
-                          Perlu Cek
-                        </Badge>
+                        </div>
                       ) : (
-                        <span className="text-xs text-slate-400">Normal</span>
+                        <span className="text-xs text-slate-400">
+                          Belum Pulang
+                        </span>
                       )}
                     </TableCell>
+
+                    <TableCell className="text-sm text-slate-700">
+                      {log && status === 'complete'
+                        ? formatWorkDurationId(log.work_duration_minutes)
+                        : '-'}
+                    </TableCell>
+
+                    <TableCell>
+                      {!log ? (
+                        <span className="text-xs text-slate-400">-</span>
+                      ) : (
+                        <div className="space-y-2">
+                          <LocationCell
+                            label={
+                              status === 'complete' ? 'Masuk' : undefined
+                            }
+                            locationName={log.check_in_location_name}
+                            dms={log.check_in_dms}
+                            lat={log.check_in_latitude}
+                            lng={log.check_in_longitude}
+                          />
+                          <LocationCell
+                            label={
+                              status === 'complete' ? 'Pulang' : undefined
+                            }
+                            locationName={log.check_out_location_name}
+                            dms={log.check_out_dms}
+                            lat={log.check_out_latitude}
+                            lng={log.check_out_longitude}
+                          />
+                          {log.check_in_latitude === null &&
+                            log.check_out_latitude === null && (
+                              <span className="text-xs text-slate-400">-</span>
+                            )}
+                        </div>
+                      )}
+                    </TableCell>
+
                     <TableCell className="text-right">
                       <div className="inline-flex items-center gap-1.5">
-                        {!isExcusedOrSick && !log.check_out_at && (
+                        {status === 'absent' && (
                           <Button
                             type="button"
                             variant="outline"
                             size="sm"
-                            onClick={() => onManualCheckOut(log.employee_id)}
+                            onClick={() => onManualCheckIn(employee.id)}
+                          >
+                            <Plus className="mr-1 h-3.5 w-3.5" />
+                            Catat
+                          </Button>
+                        )}
+                        {status === 'check_in_only' && (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() => onManualCheckOut(employee.id)}
                           >
                             <LogOut className="mr-1 h-3.5 w-3.5" />
                             Pulang
                           </Button>
                         )}
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          onClick={() => onPreviewPhoto(log)}
-                        >
-                          <Eye className="mr-1 h-3.5 w-3.5" />
-                          Lihat Foto
-                        </Button>
+                        {status === 'check_out_only' && (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() => onManualCheckIn(employee.id)}
+                          >
+                            <LogIn className="mr-1 h-3.5 w-3.5" />
+                            Masuk
+                          </Button>
+                        )}
+                        {log && (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() => onPreviewPhoto(log)}
+                          >
+                            <Eye className="mr-1 h-3.5 w-3.5" />
+                            Lihat Foto
+                          </Button>
+                        )}
                       </div>
                     </TableCell>
                   </TableRow>
@@ -337,40 +488,6 @@ export function AttendanceTable({
           </TableBody>
         </Table>
       </div>
-
-      {absentEmployees.length > 0 && (
-        <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
-          <h3 className="text-sm font-semibold text-slate-900">
-            Belum Absen Masuk ({absentEmployees.length} orang)
-          </h3>
-          <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-            {absentEmployees.map((emp) => (
-              <div
-                key={emp.id}
-                className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2"
-              >
-                <div className="min-w-0">
-                  <p className="truncate text-sm font-medium text-slate-900">
-                    {emp.full_name}
-                  </p>
-                  <p className="truncate text-xs text-slate-500">
-                    {emp.position}
-                  </p>
-                </div>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => onManualCheckIn(emp.id)}
-                  className="shrink-0 bg-white text-xs"
-                >
-                  Catat
-                </Button>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
     </div>
   );
 }

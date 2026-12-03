@@ -2,25 +2,35 @@ import { metric } from '@vercel/functions';
 import { z } from 'zod';
 import { apiError, apiOk, getClientIp } from '@/lib/apiResponse';
 import {
+  hasActualCheckIn,
+  hasActualCheckOut,
+} from '@/lib/attendance/dailyState';
+import {
   RATE_LIMIT_WINDOW_MS,
   SESSION_RATE_LIMIT_MAX,
   SESSION_TOKEN_TTL_SECONDS,
 } from '@/lib/constants';
 import { getLocalDateTimeParts } from '@/lib/date/timeHelper';
+import { resolveIndonesianTimezone } from '@/lib/date/timezoneHelper';
 import { isSameOriginRequest } from '@/lib/security/originCheck';
 import { verifyPin } from '@/lib/security/pinHash';
 import { checkRateLimit } from '@/lib/security/rateLimit';
 import { createAdminSupabaseClient } from '@/lib/supabase/admin';
+import {
+  findEmployeeByNormalizedName,
+  normalizePersonText,
+} from '@/lib/supabase/employeeLookup';
 import { isSupabaseAdminConfigured } from '@/lib/supabase/env';
 import { fetchAppSettings } from '@/lib/supabase/settingsHelper';
-import type { EmployeePublic } from '@/types/attendance';
+import type { AttendanceLog, EmployeePublic } from '@/types/attendance';
 
 const sessionSchema = z.object({
   fullName: z
     .string()
     .trim()
     .min(2, 'Nama lengkap minimal 2 karakter.')
-    .max(120, 'Nama lengkap maksimal 120 karakter.'),
+    .max(120, 'Nama lengkap maksimal 120 karakter.')
+    .regex(/[a-zA-Z]/, 'Nama lengkap harus mengandung huruf yang valid.'),
   position: z
     .string()
     .trim()
@@ -34,11 +44,10 @@ const sessionSchema = z.object({
     .trim()
     .regex(/^\d{4}$/, 'PIN harus terdiri dari 4 digit angka.')
     .optional(),
+  clientTimezone: z.string().trim().max(64).optional(),
+  latitude: z.coerce.number().min(-90).max(90).optional(),
+  longitude: z.coerce.number().min(-180).max(180).optional(),
 });
-
-function normalizePersonText(raw: string): string {
-  return raw.trim().replace(/\s+/g, ' ');
-}
 
 export async function POST(request: Request) {
   if (!isSameOriginRequest(request)) {
@@ -90,12 +99,7 @@ export async function POST(request: Request) {
   try {
     const adminClient = createAdminSupabaseClient();
     const [existingResult, settings] = await Promise.all([
-      adminClient
-        .from('employees')
-        .select('id, full_name, position, is_active, pin_hash')
-        .ilike('full_name', normalizedName)
-        .limit(1)
-        .maybeSingle(),
+      findEmployeeByNormalizedName(adminClient, normalizedName),
       fetchAppSettings(),
     ]);
 
@@ -106,13 +110,6 @@ export async function POST(request: Request) {
     let employeeRecord = existingResult.data;
 
     if (!employeeRecord) {
-      if (parsed.data.actionType === 'check_out') {
-        return apiError(
-          'Data absen masuk atas nama tersebut belum ditemukan hari ini. Silakan lakukan Absen Masuk terlebih dahulu.',
-          400
-        );
-      }
-
       if (settings.require_pin) {
         return apiError(
           'Mode PIN wajib sedang aktif. Anggota baru perlu didaftarkan dan diberi PIN oleh Admin terlebih dahulu.',
@@ -133,15 +130,21 @@ export async function POST(request: Request) {
       if (createEmpErr || !createdEmp) {
         return apiError('Gagal mendaftarkan identitas anggota.', 500);
       }
-      employeeRecord = createdEmp;
+      employeeRecord = {
+        id: createdEmp.id as string,
+        full_name: createdEmp.full_name as string,
+        position: createdEmp.position as string,
+        is_active: createdEmp.is_active as boolean,
+        pin_hash: (createdEmp.pin_hash as string | null) ?? null,
+      };
     } else {
       if (!employeeRecord.is_active) {
         return apiError('Anggota sedang dinonaktifkan oleh Admin.', 403);
       }
 
       if (
-        typeof employeeRecord.position === 'string' &&
-        employeeRecord.position.toLowerCase() !== normalizedPosition.toLowerCase()
+        employeeRecord.position.toLowerCase() !==
+        normalizedPosition.toLowerCase()
       ) {
         await adminClient
           .from('employees')
@@ -151,27 +154,37 @@ export async function POST(request: Request) {
       }
 
       if (settings.require_pin) {
-        const pinHash = employeeRecord.pin_hash as string | null;
-        if (!pinHash) {
+        if (!employeeRecord.pin_hash) {
           return apiError(
             'PIN wajib aktif, tetapi PIN Anda belum diatur. Hubungi Admin.',
             403
           );
         }
-        if (!parsed.data.pin || !verifyPin(parsed.data.pin, pinHash)) {
+        if (
+          !parsed.data.pin ||
+          !verifyPin(parsed.data.pin, employeeRecord.pin_hash)
+        ) {
           return apiError('PIN 4 digit yang Anda masukkan salah.', 403);
         }
       }
     }
 
-    const employeeId = employeeRecord.id as string;
-    const now = new Date();
-    const { dateStr } = getLocalDateTimeParts(now, settings.timezone);
+    const effectiveTimezone = resolveIndonesianTimezone({
+      latitude: parsed.data.latitude,
+      longitude: parsed.data.longitude,
+      clientTimezone: parsed.data.clientTimezone,
+      fallbackTimezone: settings.timezone,
+    });
 
-    const { data: todayLog, error: logError } = await adminClient
+    const now = new Date();
+    const { dateStr } = getLocalDateTimeParts(now, effectiveTimezone);
+
+    const { data: todayLogRaw, error: logError } = await adminClient
       .from('attendance_logs')
-      .select('id, status, check_in_at, check_out_at')
-      .eq('employee_id', employeeId)
+      .select(
+        'id, status, check_in_at, check_in_photo_path, check_in_latitude, check_out_at, anomaly_note'
+      )
+      .eq('employee_id', employeeRecord.id)
       .eq('attendance_date', dateStr)
       .maybeSingle();
 
@@ -179,26 +192,21 @@ export async function POST(request: Request) {
       return apiError('Gagal memverifikasi status absensi harian.', 500);
     }
 
-    if (parsed.data.actionType === 'check_in') {
-      if (todayLog) {
-        return apiError('Anda sudah melakukan absen masuk hari ini.', 409);
-      }
-    } else {
-      if (!todayLog) {
-        return apiError(
-          'Anda belum melakukan absen masuk hari ini sehingga belum dapat absen pulang.',
-          400
-        );
-      }
-      if (todayLog.status === 'excused' || todayLog.status === 'sick') {
-        return apiError(
-          'Status Anda hari ini tercatat Izin/Sakit, tidak memerlukan absen pulang.',
-          400
-        );
-      }
-      if (todayLog.check_out_at) {
-        return apiError('Anda sudah melakukan absen pulang hari ini.', 409);
-      }
+    const todayLog = (todayLogRaw as AttendanceLog | null) ?? null;
+
+    if (todayLog && (todayLog.status === 'excused' || todayLog.status === 'sick')) {
+      return apiError(
+        'Status Anda hari ini tercatat Izin/Sakit oleh Admin.',
+        400
+      );
+    }
+
+    if (parsed.data.actionType === 'check_in' && hasActualCheckIn(todayLog)) {
+      return apiError('Anda sudah melakukan absen masuk hari ini.', 409);
+    }
+
+    if (parsed.data.actionType === 'check_out' && hasActualCheckOut(todayLog)) {
+      return apiError('Anda sudah melakukan absen pulang hari ini.', 409);
     }
 
     const expiresAt = new Date(
@@ -208,7 +216,7 @@ export async function POST(request: Request) {
     const { data: sessionRow, error: insertError } = await adminClient
       .from('attendance_sessions')
       .insert({
-        employee_id: employeeId,
+        employee_id: employeeRecord.id,
         action_type: parsed.data.actionType,
         expires_at: expiresAt,
       })
@@ -219,7 +227,9 @@ export async function POST(request: Request) {
       return apiError('Gagal membuat token sesi kamera live.', 500);
     }
 
-    const cleanupCutoff = new Date(now.getTime() - 24 * 60 * 60 * 1000).toISOString();
+    const cleanupCutoff = new Date(
+      now.getTime() - 24 * 60 * 60 * 1000
+    ).toISOString();
     await adminClient
       .from('attendance_sessions')
       .delete()
@@ -230,9 +240,9 @@ export async function POST(request: Request) {
     });
 
     const employeePublic: EmployeePublic = {
-      id: employeeId,
-      full_name: employeeRecord.full_name as string,
-      position: employeeRecord.position as string,
+      id: employeeRecord.id,
+      full_name: employeeRecord.full_name,
+      position: employeeRecord.position,
     };
 
     return apiOk({

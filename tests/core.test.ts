@@ -2,12 +2,22 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { generateAttendanceCsv } from '../src/features/admin/utils/csvExporter';
 import {
+  CHECK_OUT_ONLY_MARKER,
+  getDailyCompletionStatus,
+  isCheckOutOnlyLog,
+} from '../src/lib/attendance/dailyState';
+import {
   calculateWorkDurationMinutes,
   evaluateCheckInWindow,
   evaluateCheckOutWindow,
   formatWorkDurationId,
   getLocalDateTimeParts,
 } from '../src/lib/date/timeHelper';
+import {
+  inferIndonesianTimezoneFromCoords,
+  normalizeIndonesianTimezone,
+  resolveIndonesianTimezone,
+} from '../src/lib/date/timezoneHelper';
 import { formatDecimalToDms } from '../src/lib/geo/formatCoords';
 import { haversineDistanceMeters, isValidCoordinate } from '../src/lib/geo/haversine';
 import { validateUploadedImage } from '../src/lib/security/imageValidator';
@@ -53,11 +63,11 @@ test('timeHelper evaluates check-in and check-out windows in WITA', () => {
     status: 'present',
   });
 
-  // 08:20 WITA (past 08:00 + 15m tolerance) -> late
+  // 08:20 WITA -> tetap present tanpa label terlambat
   const morningLate = new Date('2026-12-03T00:20:00Z');
   assert.deepEqual(evaluateCheckInWindow(morningLate, sampleSettings), {
     allowed: true,
-    status: 'late',
+    status: 'present',
   });
 
   // 05:30 WITA -> tetap diizinkan (fleksibel 24 jam) dengan status present
@@ -67,7 +77,7 @@ test('timeHelper evaluates check-in and check-out windows in WITA', () => {
     status: 'present',
   });
 
-  // Check-out at 12:30 WITA after 08:00 check-in -> early_leave
+  // Check-out at 12:30 WITA -> tetap on_time tanpa label pulang awal
   const earlyCheckOut = new Date('2026-12-03T04:30:00Z');
   const earlyRes = evaluateCheckOutWindow(
     earlyCheckOut,
@@ -75,7 +85,7 @@ test('timeHelper evaluates check-in and check-out windows in WITA', () => {
     sampleSettings
   );
   assert.equal(earlyRes.allowed, true);
-  assert.equal(earlyRes.status, 'early_leave');
+  assert.equal(earlyRes.status, 'on_time');
 
   // Check-out at 17:05 WITA -> on_time
   const onTimeCheckOut = new Date('2026-12-03T09:05:00Z');
@@ -230,4 +240,136 @@ test('isSameOriginRequest allows same-origin and blocks cross-origin requests', 
     },
   });
   assert.equal(isSameOriginRequest(crossOriginReq), false);
+});
+
+test('dailyState classifies all 6 daily outcomes accurately', () => {
+  assert.equal(getDailyCompletionStatus(null), 'absent');
+  assert.equal(
+    getDailyCompletionStatus({
+      status: 'excused',
+      check_in_photo_path: null,
+      check_in_latitude: null,
+      check_out_at: null,
+      anomaly_note: null,
+    }),
+    'excused'
+  );
+  assert.equal(
+    getDailyCompletionStatus({
+      status: 'sick',
+      check_in_photo_path: null,
+      check_in_latitude: null,
+      check_out_at: null,
+      anomaly_note: null,
+    }),
+    'sick'
+  );
+  assert.equal(
+    getDailyCompletionStatus({
+      status: 'present',
+      check_in_photo_path: 'in.webp',
+      check_in_latitude: -5.14,
+      check_out_at: null,
+      anomaly_note: null,
+    }),
+    'check_in_only'
+  );
+  assert.equal(
+    getDailyCompletionStatus({
+      status: 'present',
+      check_in_photo_path: 'in.webp',
+      check_in_latitude: -5.14,
+      check_out_at: '2026-12-03T09:00:00Z',
+      anomaly_note: null,
+    }),
+    'complete'
+  );
+
+  const checkOutOnlyRow = {
+    status: 'manual_admin' as const,
+    check_in_photo_path: null,
+    check_in_latitude: null,
+    check_out_at: '2026-12-03T09:00:00Z',
+    anomaly_note: `${CHECK_OUT_ONLY_MARKER} Absen pulang tanpa catatan absen masuk`,
+  };
+  assert.equal(isCheckOutOnlyLog(checkOutOnlyRow), true);
+  assert.equal(getDailyCompletionStatus(checkOutOnlyRow), 'check_out_only');
+});
+
+test('timezoneHelper infers and resolves WIB, WITA, and WIT accurately', () => {
+  assert.equal(normalizeIndonesianTimezone('Asia/Pontianak'), 'Asia/Jakarta');
+  assert.equal(normalizeIndonesianTimezone('Asia/Ujung_Pandang'), 'Asia/Makassar');
+  assert.equal(normalizeIndonesianTimezone('Asia/Jayapura'), 'Asia/Jayapura');
+
+  // Jakarta (WIB), Makassar (WITA), Jayapura (WIT)
+  assert.equal(inferIndonesianTimezoneFromCoords(-6.2, 106.8), 'Asia/Jakarta');
+  assert.equal(inferIndonesianTimezoneFromCoords(-5.14, 119.43), 'Asia/Makassar');
+  assert.equal(inferIndonesianTimezoneFromCoords(-2.53, 140.71), 'Asia/Jayapura');
+
+  assert.equal(
+    resolveIndonesianTimezone({
+      latitude: -2.53,
+      longitude: 140.71,
+      clientTimezone: 'Asia/Makassar',
+      fallbackTimezone: 'Asia/Jakarta',
+    }),
+    'Asia/Jayapura'
+  );
+  assert.equal(
+    resolveIndonesianTimezone({
+      clientTimezone: 'Asia/Jakarta',
+      fallbackTimezone: 'Asia/Makassar',
+    }),
+    'Asia/Jakarta'
+  );
+});
+
+test('generateAttendanceCsv handles check_out_only rows cleanly', () => {
+  const outOnlyLog: AttendanceLog = {
+    id: 'log-2',
+    employee_id: 'emp-2',
+    attendance_date: '2026-12-03',
+    check_in_at: '2026-12-03T09:00:00Z',
+    check_in_photo_path: null,
+    status: 'manual_admin',
+    check_in_latitude: null,
+    check_in_longitude: null,
+    check_in_gps_accuracy: null,
+    check_in_distance_meters: null,
+    check_in_device_hash: null,
+    check_in_camera_label: null,
+    check_in_user_agent: null,
+    check_out_at: '2026-12-03T09:00:00Z',
+    check_out_photo_path: 'out.webp',
+    check_out_status: 'on_time',
+    check_out_latitude: -6.2,
+    check_out_longitude: 106.8,
+    check_out_gps_accuracy: 12,
+    check_out_distance_meters: null,
+    check_out_device_hash: 'xyz',
+    check_out_camera_label: 'Front Cam',
+    check_out_user_agent: null,
+    anomaly_note: `${CHECK_OUT_ONLY_MARKER} Absen pulang tanpa catatan absen masuk`,
+    admin_note: null,
+    created_at: '2026-12-03T09:00:00Z',
+    updated_at: '2026-12-03T09:00:00Z',
+  };
+
+  const csv = generateAttendanceCsv(
+    [
+      {
+        log: outOnlyLog,
+        employee: { id: 'emp-2', full_name: 'Sari', position: 'Admin' },
+        checkOutLocationName: 'Jakarta Pusat',
+      },
+    ],
+    'Asia/Jakarta'
+  );
+
+  assert.ok(csv.includes('"Pulang Saja (Tanpa Masuk)"'));
+  assert.ok(csv.includes('"\'-"'));
+  assert.ok(!csv.includes('"Status Masuk"'));
+  assert.ok(!csv.includes('"Status Pulang"'));
+  assert.ok(csv.includes('"16:00 WIB"'));
+  assert.ok(csv.includes('"Jakarta Pusat"'));
 });

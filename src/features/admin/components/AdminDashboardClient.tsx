@@ -1,12 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import {
-  Download,
-  Plus,
-  RefreshCw,
-  Search,
-} from 'lucide-react';
+import { Download, Plus, RefreshCw, Search } from 'lucide-react';
 import { LoadingSpinner } from '@/components/shared/LoadingSpinner';
 import { Button } from '@/components/ui/button';
 import {
@@ -30,10 +25,13 @@ import { AttendanceTable } from '@/features/admin/components/AttendanceTable';
 import { ManualAttendanceModal } from '@/features/admin/components/ManualAttendanceModal';
 import { PhotoPreviewModal } from '@/features/admin/components/PhotoPreviewModal';
 import { StatsCards } from '@/features/admin/components/StatsCards';
+import { SUPPORTED_TIMEZONES } from '@/lib/constants';
+import { detectBrowserIndonesianTimezone } from '@/lib/date/timezoneHelper';
 import type {
   AdminDailyStats,
   ApiResponse,
   AttendanceLogWithEmployee,
+  DailyAttendanceRow,
   EmployeePublic,
 } from '@/types/attendance';
 
@@ -41,27 +39,29 @@ interface LogsPayload {
   date: string;
   timezone: string;
   stats: AdminDailyStats;
-  logs: AttendanceLogWithEmployee[];
-  absentEmployees: EmployeePublic[];
+  rows: DailyAttendanceRow[];
   employees: EmployeePublic[];
 }
 
 const STATUS_OPTIONS = [
-  { value: 'all', label: 'Semua Status' },
-  { value: 'present', label: 'Tepat Waktu' },
-  { value: 'late', label: 'Terlambat' },
-  { value: 'checked_out', label: 'Sudah Pulang' },
-  { value: 'not_checked_out', label: 'Belum Pulang' },
-  { value: 'excused', label: 'Izin' },
-  { value: 'sick', label: 'Sakit' },
-  { value: 'manual_admin', label: 'Input Manual' },
-  { value: 'anomaly', label: 'Ada Anomali' },
+  { value: 'all', label: 'Semua Anggota' },
+  { value: 'complete', label: 'Lengkap (Masuk & Pulang)' },
+  { value: 'check_in_only', label: 'Masuk Saja (Belum Pulang)' },
+  { value: 'check_out_only', label: 'Pulang Saja (Tanpa Masuk)' },
+  { value: 'excused_or_sick', label: 'Izin / Sakit' },
+  { value: 'absent', label: 'Belum Absen' },
+  { value: 'anomaly', label: 'Ada Catatan Sistem' },
 ] as const;
 
 export function AdminDashboardClient() {
   const [selectedDate, setSelectedDate] = useState('');
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
+  const [timezoneFilter, setTimezoneFilter] = useState<string>(() =>
+    typeof window !== 'undefined'
+      ? detectBrowserIndonesianTimezone('Asia/Makassar')
+      : 'Asia/Makassar'
+  );
 
   const [data, setData] = useState<LogsPayload | null>(null);
   const [loading, setLoading] = useState(true);
@@ -80,7 +80,12 @@ export function AdminDashboardClient() {
   const [exportTo, setExportTo] = useState('');
 
   const fetchLogs = useCallback(
-    async (dateVal: string, searchVal: string, statusVal: string) => {
+    async (
+      dateVal: string,
+      searchVal: string,
+      statusVal: string,
+      tzVal: string
+    ) => {
       setLoading(true);
       setError(null);
       try {
@@ -88,6 +93,7 @@ export function AdminDashboardClient() {
         if (dateVal) params.set('date', dateVal);
         if (searchVal.trim()) params.set('search', searchVal.trim());
         if (statusVal) params.set('status', statusVal);
+        if (tzVal) params.set('tz', tzVal);
 
         const res = await fetch(`/api/admin/logs?${params.toString()}`, {
           cache: 'no-store',
@@ -116,15 +122,15 @@ export function AdminDashboardClient() {
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
-      void fetchLogs(selectedDate, search, statusFilter);
+      void fetchLogs(selectedDate, search, statusFilter, timezoneFilter);
     }, 200);
     return () => window.clearTimeout(timer);
-  }, [fetchLogs, selectedDate, search, statusFilter]);
+  }, [fetchLogs, selectedDate, search, statusFilter, timezoneFilter]);
 
   const handleDownloadCsv = () => {
     const from = exportFrom || selectedDate;
     const to = exportTo || from;
-    const url = `/api/admin/export?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`;
+    const url = `/api/admin/export?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}&tz=${encodeURIComponent(timezoneFilter)}`;
     const link = document.createElement('a');
     link.href = url;
     link.download = `rekap-absensi-${from}-sd-${to}.csv`;
@@ -136,18 +142,22 @@ export function AdminDashboardClient() {
 
   const selectedStatusLabel =
     STATUS_OPTIONS.find((opt) => opt.value === statusFilter)?.label ??
-    'Semua Status';
+    'Semua Anggota';
+
+  const selectedTzLabel =
+    SUPPORTED_TIMEZONES.find((tz) => tz.value === timezoneFilter)?.shortLabel ??
+    'WITA';
 
   return (
     <div className="space-y-6">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="text-xl font-bold text-slate-900">
-            Ringkasan &amp; Log Absensi Harian
+            Ringkasan &amp; Rekap Absensi Harian
           </h1>
           <p className="text-sm text-slate-500">
-            Pantau kehadiran masuk, absen pulang, bukti foto live, dan anomali
-            perangkat.
+            Seluruh anggota tampil dalam 1 tabel harian: Lengkap, Masuk Saja,
+            Pulang Saja, Izin/Sakit, atau Belum Absen.
           </p>
         </div>
 
@@ -174,7 +184,7 @@ export function AdminDashboardClient() {
                 mode: 'manual_check_in',
               })
             }
-            className="bg-indigo-600 text-white hover:bg-indigo-700"
+            className="bg-blue-700 text-white hover:bg-blue-800"
           >
             <Plus className="mr-1.5 h-4 w-4" />
             Catat Manual / Izin
@@ -182,9 +192,15 @@ export function AdminDashboardClient() {
         </div>
       </div>
 
-      {data && <StatsCards stats={data.stats} />}
+      {data && (
+        <StatsCards
+          stats={data.stats}
+          activeFilter={statusFilter}
+          onSelectFilter={setStatusFilter}
+        />
+      )}
 
-      <div className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white p-3.5 shadow-xs sm:flex-row sm:items-center">
+      <div className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white p-3.5 shadow-xs lg:flex-row lg:items-center">
         <div className="flex items-center gap-2">
           <Label htmlFor="filter-date" className="shrink-0 text-xs text-slate-500">
             Tanggal
@@ -209,14 +225,14 @@ export function AdminDashboardClient() {
           />
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Select
             value={statusFilter}
             onValueChange={(val) => {
               if (val) setStatusFilter(val);
             }}
           >
-            <SelectTrigger className="h-9 w-full sm:w-44">
+            <SelectTrigger className="h-9 w-full sm:w-52">
               <SelectValue>{selectedStatusLabel}</SelectValue>
             </SelectTrigger>
             <SelectContent>
@@ -228,11 +244,36 @@ export function AdminDashboardClient() {
             </SelectContent>
           </Select>
 
+          <Select
+            value={timezoneFilter}
+            onValueChange={(val) => {
+              if (val) setTimezoneFilter(val);
+            }}
+          >
+            <SelectTrigger className="h-9 w-28" aria-label="Zona waktu tampilan">
+              <SelectValue>{selectedTzLabel}</SelectValue>
+            </SelectTrigger>
+            <SelectContent>
+              {SUPPORTED_TIMEZONES.map((tz) => (
+                <SelectItem key={tz.value} value={tz.value}>
+                  {tz.shortLabel}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+
           <Button
             type="button"
             variant="outline"
             size="icon"
-            onClick={() => void fetchLogs(selectedDate, search, statusFilter)}
+            onClick={() =>
+              void fetchLogs(
+                selectedDate,
+                search,
+                statusFilter,
+                timezoneFilter
+              )
+            }
             title="Muat ulang data"
             aria-label="Muat ulang data"
             className="h-9 w-9 shrink-0"
@@ -254,8 +295,7 @@ export function AdminDashboardClient() {
         </div>
       ) : data ? (
         <AttendanceTable
-          logs={data.logs}
-          absentEmployees={data.absentEmployees}
+          rows={data.rows}
           timezone={data.timezone}
           onPreviewPhoto={(log) => setPreviewLog(log)}
           onManualCheckOut={(employeeId) =>
@@ -277,7 +317,7 @@ export function AdminDashboardClient() {
 
       <PhotoPreviewModal
         log={previewLog}
-        timezone={data?.timezone ?? 'Asia/Makassar'}
+        timezone={data?.timezone ?? timezoneFilter}
         open={Boolean(previewLog)}
         onOpenChange={(open) => {
           if (!open) setPreviewLog(null);
@@ -291,9 +331,12 @@ export function AdminDashboardClient() {
         }
         employees={data?.employees ?? []}
         defaultDate={selectedDate || data?.date || ''}
+        timezone={timezoneFilter}
         initialEmployeeId={manualModalState.employeeId}
         initialMode={manualModalState.mode}
-        onSaved={() => void fetchLogs(selectedDate, search, statusFilter)}
+        onSaved={() =>
+          void fetchLogs(selectedDate, search, statusFilter, timezoneFilter)
+        }
       />
 
       <Dialog open={exportOpen} onOpenChange={setExportOpen}>
@@ -301,7 +344,7 @@ export function AdminDashboardClient() {
           <DialogHeader>
             <DialogTitle>Unduh Rekap Absensi (CSV)</DialogTitle>
             <DialogDescription>
-              Pilih rentang tanggal laporan yang ingin diunduh. File siap dibuka
+              Pilih rentang tanggal laporan ({selectedTzLabel}). File siap dibuka
               di Microsoft Excel.
             </DialogDescription>
           </DialogHeader>
@@ -336,7 +379,7 @@ export function AdminDashboardClient() {
             <Button
               type="button"
               onClick={handleDownloadCsv}
-              className="bg-indigo-600 text-white hover:bg-indigo-700"
+              className="bg-blue-700 text-white hover:bg-blue-800"
             >
               <Download className="mr-1.5 h-4 w-4" />
               Unduh CSV

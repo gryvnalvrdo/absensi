@@ -2,6 +2,12 @@ import { metric } from '@vercel/functions';
 import { z } from 'zod';
 import { apiError, apiOk, getClientIp } from '@/lib/apiResponse';
 import {
+  CHECK_OUT_ONLY_MARKER,
+  hasActualCheckIn,
+  hasActualCheckOut,
+  isCheckOutOnlyLog,
+} from '@/lib/attendance/dailyState';
+import {
   GPS_LOW_ACCURACY_THRESHOLD_METERS,
   MIN_SESSION_AGE_MS,
   RATE_LIMIT_WINDOW_MS,
@@ -14,6 +20,7 @@ import {
   evaluateCheckOutWindow,
   getLocalDateTimeParts,
 } from '@/lib/date/timeHelper';
+import { resolveIndonesianTimezone } from '@/lib/date/timezoneHelper';
 import { formatDecimalToDms } from '@/lib/geo/formatCoords';
 import { isValidCoordinate } from '@/lib/geo/haversine';
 import { reverseGeocodeLocation } from '@/lib/geo/reverseGeocode';
@@ -48,6 +55,7 @@ const submitFieldsSchema = z.object({
   gpsAccuracy: z.coerce.number().min(0).max(50_000).optional(),
   deviceHash: z.string().trim().min(6).max(128).optional(),
   cameraLabel: z.string().trim().max(255).optional(),
+  clientTimezone: z.string().trim().max(64).optional(),
   pin: z
     .string()
     .trim()
@@ -114,6 +122,7 @@ export async function POST(request: Request) {
   const rawDeviceHash = formData.get('deviceHash');
   const rawCameraLabel = formData.get('cameraLabel');
   const rawGpsAccuracy = formData.get('gpsAccuracy');
+  const rawClientTimezone = formData.get('clientTimezone');
 
   const parsed = submitFieldsSchema.safeParse({
     sessionToken: formData.get('sessionToken'),
@@ -133,6 +142,11 @@ export async function POST(request: Request) {
       typeof rawCameraLabel === 'string' && rawCameraLabel.trim().length > 0
         ? rawCameraLabel
         : undefined,
+    clientTimezone:
+      typeof rawClientTimezone === 'string' &&
+      rawClientTimezone.trim().length > 0
+        ? rawClientTimezone
+        : undefined,
     pin:
       typeof rawPin === 'string' && rawPin.trim().length > 0
         ? rawPin
@@ -141,7 +155,8 @@ export async function POST(request: Request) {
 
   if (!parsed.success) {
     return apiError(
-      parsed.error.issues[0]?.message ?? 'Data absensi tidak lengkap atau tidak valid.',
+      parsed.error.issues[0]?.message ??
+        'Data absensi tidak lengkap atau tidak valid.',
       400
     );
   }
@@ -155,6 +170,7 @@ export async function POST(request: Request) {
     gpsAccuracy,
     deviceHash,
     cameraLabel,
+    clientTimezone,
     pin,
   } = parsed.data;
 
@@ -244,12 +260,20 @@ export async function POST(request: Request) {
       }
     }
 
-    // 3. Resolusi nama lokasi & format derajat DMS dari koordinat GPS terdeteksi
+    // 3. Resolusi zona waktu lokal (WIB/WITA/WIT) + nama lokasi & derajat DMS
+    const effectiveTimezone = resolveIndonesianTimezone({
+      latitude,
+      longitude,
+      clientTimezone,
+      fallbackTimezone: settings.timezone,
+    });
+    const effectiveSettings = { ...settings, timezone: effectiveTimezone };
+
     const dmsCoords = formatDecimalToDms(latitude, longitude);
     const locationName = await reverseGeocodeLocation(latitude, longitude);
 
-    // 4. Hitung tanggal absensi berdasar timezone server/app_settings & cek anomali
-    const { dateStr } = getLocalDateTimeParts(now, settings.timezone);
+    // 4. Hitung tanggal absensi berdasar zona waktu lokal & cek anomali
+    const { dateStr } = getLocalDateTimeParts(now, effectiveTimezone);
     const phaseTag = actionType === 'check_in' ? '[Masuk]' : '[Pulang]';
     const anomalyMessages: string[] = [];
 
@@ -289,27 +313,42 @@ export async function POST(request: Request) {
 
     const userAgent = request.headers.get('user-agent')?.slice(0, 500) ?? null;
 
-    // 5. Cabang Absen Masuk vs Absen Pulang
+    const { data: existingLogData, error: fetchLogErr } = await adminClient
+      .from('attendance_logs')
+      .select('*')
+      .eq('employee_id', employeeId)
+      .eq('attendance_date', dateStr)
+      .maybeSingle();
+
+    if (fetchLogErr) {
+      return apiError('Gagal memuat status absensi hari ini.', 500);
+    }
+
+    const existingLog = (existingLogData as AttendanceLog | null) ?? null;
+
+    if (
+      existingLog &&
+      (existingLog.status === 'excused' || existingLog.status === 'sick')
+    ) {
+      return apiError(
+        'Status Anda hari ini tercatat Izin/Sakit oleh Admin.',
+        400
+      );
+    }
+
+    const employeePublic: EmployeePublic = {
+      id: employeeResult.data.id as string,
+      full_name: employeeResult.data.full_name as string,
+      position: employeeResult.data.position as string,
+    };
+
+    // 5A. Cabang ABSEN MASUK
     if (actionType === 'check_in') {
-      const checkInEval = evaluateCheckInWindow(now, settings);
-      if (!checkInEval.allowed) {
-        return apiError(
-          checkInEval.reason ?? 'Absen masuk tidak dibuka saat ini.',
-          403
-        );
-      }
-
-      const { data: existingLog } = await adminClient
-        .from('attendance_logs')
-        .select('id')
-        .eq('employee_id', employeeId)
-        .eq('attendance_date', dateStr)
-        .maybeSingle();
-
-      if (existingLog) {
+      if (hasActualCheckIn(existingLog)) {
         return apiError('Anda sudah melakukan absen masuk hari ini.', 409);
       }
 
+      const checkInEval = evaluateCheckInWindow(now, effectiveSettings);
       const photoPath = `${dateStr}/${employeeId}/check-in-${Date.now()}.${imageValidation.extension}`;
       const { error: uploadErr } = await adminClient.storage
         .from(STORAGE_BUCKET_NAME)
@@ -321,6 +360,76 @@ export async function POST(request: Request) {
       if (uploadErr) {
         console.error('Upload check-in photo error:', uploadErr);
         return apiError('Gagal menyimpan foto absensi ke penyimpanan.', 500);
+      }
+
+      // Kasus khusus: sebelumnya sudah Pulang Saja, kini melengkapi Absen Masuk di baris yang sama
+      if (existingLog && isCheckOutOnlyLog(existingLog)) {
+        if (
+          deviceHash &&
+          existingLog.check_out_device_hash &&
+          existingLog.check_out_device_hash !== deviceHash
+        ) {
+          anomalyMessages.push(
+            '[Masuk] Perangkat berbeda dari perangkat saat absen pulang'
+          );
+        }
+        anomalyMessages.push('[Masuk] Absen masuk dicatat setelah absen pulang');
+
+        const { data: updatedRow, error: updateErr } = await adminClient
+          .from('attendance_logs')
+          .update({
+            check_in_at: nowIso,
+            check_in_photo_path: photoPath,
+            status: checkInEval.status,
+            check_in_latitude: latitude,
+            check_in_longitude: longitude,
+            check_in_gps_accuracy: gpsAccuracy ?? null,
+            check_in_distance_meters: null,
+            check_in_device_hash: deviceHash ?? null,
+            check_in_camera_label: cameraLabel ?? null,
+            check_in_user_agent: userAgent,
+            anomaly_note: mergeAnomalyNotes(
+              existingLog.anomaly_note,
+              anomalyMessages
+            ),
+          })
+          .eq('id', existingLog.id)
+          .is('check_in_photo_path', null)
+          .select('*')
+          .maybeSingle();
+
+        if (updateErr || !updatedRow) {
+          await adminClient.storage
+            .from(STORAGE_BUCKET_NAME)
+            .remove([photoPath]);
+          if (!updateErr && !updatedRow) {
+            return apiError('Anda sudah melakukan absen masuk hari ini.', 409);
+          }
+          return apiError('Gagal menyimpan data absen masuk.', 500);
+        }
+
+        const mergedLog = updatedRow as AttendanceLog;
+        metric('attendance.submitted', 1, {
+          action: 'check_in',
+          outcome: 'success',
+          status: checkInEval.status,
+        });
+
+        return apiOk(
+          {
+            actionType: 'check_in',
+            employee: employeePublic,
+            log: mergedLog,
+            locationName,
+            dmsCoords,
+            workDurationMinutes: calculateWorkDurationMinutes(
+              mergedLog.check_in_at,
+              mergedLog.check_out_at
+            ),
+            timezone: effectiveTimezone,
+          } satisfies AttendanceSubmitResult,
+          200
+        );
       }
 
       const { data: insertedRow, error: insertErr } = await adminClient
@@ -344,7 +453,6 @@ export async function POST(request: Request) {
         .single();
 
       if (insertErr) {
-        // Hapus foto orphan bila gagal insert (misal race condition unique constraint 23505)
         await adminClient.storage.from(STORAGE_BUCKET_NAME).remove([photoPath]);
 
         if (insertErr.code === '23505') {
@@ -362,76 +470,30 @@ export async function POST(request: Request) {
         status: checkInEval.status,
       });
 
-      const result: AttendanceSubmitResult = {
-        actionType: 'check_in',
-        employee: {
-          id: employeeResult.data.id as string,
-          full_name: employeeResult.data.full_name as string,
-          position: employeeResult.data.position as string,
-        } satisfies EmployeePublic,
-        log,
-        locationName,
-        dmsCoords,
-        workDurationMinutes: null,
-        timezone: settings.timezone,
-      };
-
-      return apiOk(result, 201);
-    }
-
-    // === ABSEN PULANG (CHECK-OUT) ===
-    const { data: existingLogData, error: fetchLogErr } = await adminClient
-      .from('attendance_logs')
-      .select('*')
-      .eq('employee_id', employeeId)
-      .eq('attendance_date', dateStr)
-      .maybeSingle();
-
-    if (fetchLogErr) {
-      return apiError('Gagal memuat data absen masuk hari ini.', 500);
-    }
-
-    if (!existingLogData) {
-      return apiError(
-        'Anda belum melakukan absen masuk hari ini sehingga belum dapat absen pulang.',
-        400
+      return apiOk(
+        {
+          actionType: 'check_in',
+          employee: employeePublic,
+          log,
+          locationName,
+          dmsCoords,
+          workDurationMinutes: null,
+          timezone: effectiveTimezone,
+        } satisfies AttendanceSubmitResult,
+        201
       );
     }
 
-    const existingLog = existingLogData as AttendanceLog;
-
-    if (existingLog.status === 'excused' || existingLog.status === 'sick') {
-      return apiError(
-        'Status Anda hari ini tercatat Izin/Sakit, tidak memerlukan absen pulang.',
-        400
-      );
-    }
-
-    if (existingLog.check_out_at) {
+    // 5B. Cabang ABSEN PULANG
+    if (hasActualCheckOut(existingLog)) {
       return apiError('Anda sudah melakukan absen pulang hari ini.', 409);
     }
 
     const checkOutEval = evaluateCheckOutWindow(
       now,
-      existingLog.check_in_at,
-      settings
+      existingLog?.check_in_at ?? nowIso,
+      effectiveSettings
     );
-    if (!checkOutEval.allowed) {
-      return apiError(
-        checkOutEval.reason ?? 'Absen pulang tidak dibuka saat ini.',
-        403
-      );
-    }
-
-    if (
-      deviceHash &&
-      existingLog.check_in_device_hash &&
-      existingLog.check_in_device_hash !== deviceHash
-    ) {
-      anomalyMessages.push(
-        '[Pulang] Perangkat berbeda dari perangkat saat absen masuk'
-      );
-    }
 
     const checkOutPhotoPath = `${dateStr}/${employeeId}/check-out-${Date.now()}.${imageValidation.extension}`;
     const { error: checkOutUploadErr } = await adminClient.storage
@@ -444,6 +506,84 @@ export async function POST(request: Request) {
     if (checkOutUploadErr) {
       console.error('Upload check-out photo error:', checkOutUploadErr);
       return apiError('Gagal menyimpan foto absen pulang ke penyimpanan.', 500);
+    }
+
+    // Jika belum pernah Absen Masuk hari ini -> buat 1 baris status Pulang Saja
+    if (!existingLog) {
+      anomalyMessages.push(
+        `${CHECK_OUT_ONLY_MARKER} Absen pulang tanpa catatan absen masuk`
+      );
+
+      const { data: insertedOutRow, error: insertOutErr } = await adminClient
+        .from('attendance_logs')
+        .insert({
+          employee_id: employeeId,
+          attendance_date: dateStr,
+          check_in_at: nowIso,
+          check_in_photo_path: null,
+          status: 'manual_admin',
+          check_in_latitude: null,
+          check_in_longitude: null,
+          check_in_gps_accuracy: null,
+          check_in_distance_meters: null,
+          check_out_at: nowIso,
+          check_out_photo_path: checkOutPhotoPath,
+          check_out_status: checkOutEval.status,
+          check_out_latitude: latitude,
+          check_out_longitude: longitude,
+          check_out_gps_accuracy: gpsAccuracy ?? null,
+          check_out_distance_meters: null,
+          check_out_device_hash: deviceHash ?? null,
+          check_out_camera_label: cameraLabel ?? null,
+          check_out_user_agent: userAgent,
+          anomaly_note: mergeAnomalyNotes(null, anomalyMessages),
+        })
+        .select('*')
+        .single();
+
+      if (insertOutErr) {
+        await adminClient.storage
+          .from(STORAGE_BUCKET_NAME)
+          .remove([checkOutPhotoPath]);
+
+        if (insertOutErr.code === '23505') {
+          return apiError('Anda sudah memiliki catatan absen pulang hari ini.', 409);
+        }
+
+        console.error('Insert check-out-only attendance_logs error:', insertOutErr);
+        return apiError('Gagal menyimpan data absen pulang.', 500);
+      }
+
+      const outOnlyLog = insertedOutRow as AttendanceLog;
+      metric('attendance.submitted', 1, {
+        action: 'check_out',
+        outcome: 'success_without_check_in',
+        status: checkOutEval.status,
+      });
+
+      return apiOk(
+        {
+          actionType: 'check_out',
+          employee: employeePublic,
+          log: outOnlyLog,
+          locationName,
+          dmsCoords,
+          workDurationMinutes: null,
+          timezone: effectiveTimezone,
+        } satisfies AttendanceSubmitResult,
+        201
+      );
+    }
+
+    // Jika sudah Absen Masuk -> perbarui baris yang sama agar menjadi Lengkap
+    if (
+      deviceHash &&
+      existingLog.check_in_device_hash &&
+      existingLog.check_in_device_hash !== deviceHash
+    ) {
+      anomalyMessages.push(
+        '[Pulang] Perangkat berbeda dari perangkat saat absen masuk'
+      );
     }
 
     const { data: updatedRow, error: updateErr } = await adminClient
@@ -489,24 +629,21 @@ export async function POST(request: Request) {
       status: checkOutEval.status,
     });
 
-    const result: AttendanceSubmitResult = {
-      actionType: 'check_out',
-      employee: {
-        id: employeeResult.data.id as string,
-        full_name: employeeResult.data.full_name as string,
-        position: employeeResult.data.position as string,
-      } satisfies EmployeePublic,
-      log: updatedLog,
-      locationName,
-      dmsCoords,
-      workDurationMinutes: calculateWorkDurationMinutes(
-        updatedLog.check_in_at,
-        updatedLog.check_out_at
-      ),
-      timezone: settings.timezone,
-    };
-
-    return apiOk(result, 200);
+    return apiOk(
+      {
+        actionType: 'check_out',
+        employee: employeePublic,
+        log: updatedLog,
+        locationName,
+        dmsCoords,
+        workDurationMinutes: calculateWorkDurationMinutes(
+          updatedLog.check_in_at,
+          updatedLog.check_out_at
+        ),
+        timezone: effectiveTimezone,
+      } satisfies AttendanceSubmitResult,
+      200
+    );
   } catch (err) {
     console.error('POST /api/attendance/submit error:', err);
     metric('attendance.submitted', 1, {

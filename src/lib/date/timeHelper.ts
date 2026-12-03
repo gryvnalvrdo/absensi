@@ -96,34 +96,32 @@ export function getLocalDateTimeParts(
 }
 
 export function evaluateCheckInWindow(
-  now: Date,
-  settings: TimeWindowSettings
+  _now: Date,
+  _settings: TimeWindowSettings
 ): { allowed: boolean; reason?: string; status: 'present' | 'late' } {
-  const { timeSeconds } = getLocalDateTimeParts(now, settings.timezone);
-  const workStartSec = timeStringToSeconds(settings.work_start_time);
-  const lateLimitSec = workStartSec + settings.late_tolerance_minutes * 60;
-
+  void _now;
+  void _settings;
   return {
     allowed: true,
-    status: timeSeconds > lateLimitSec ? 'late' : 'present',
+    status: 'present',
   };
 }
 
 export function evaluateCheckOutWindow(
-  now: Date,
+  _now: Date,
   _checkInAtIso: string,
-  settings: TimeWindowSettings
+  _settings: TimeWindowSettings
 ): {
   allowed: boolean;
   reason?: string;
   status: 'on_time' | 'early_leave';
 } {
-  const { timeSeconds } = getLocalDateTimeParts(now, settings.timezone);
-  const workEndSec = timeStringToSeconds(settings.work_end_time);
-
+  void _now;
+  void _checkInAtIso;
+  void _settings;
   return {
     allowed: true,
-    status: timeSeconds < workEndSec ? 'early_leave' : 'on_time',
+    status: 'on_time',
   };
 }
 

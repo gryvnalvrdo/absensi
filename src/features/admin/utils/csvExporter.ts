@@ -1,15 +1,15 @@
 import {
+  getDailyCompletionStatus,
+  isCheckOutOnlyLog,
+  type DailyCompletionStatus,
+} from '@/lib/attendance/dailyState';
+import {
   calculateWorkDurationMinutes,
   formatTimeId,
   formatWorkDurationId,
 } from '@/lib/date/timeHelper';
 import { formatDecimalToDms } from '@/lib/geo/formatCoords';
-import type {
-  AttendanceLog,
-  AttendanceStatus,
-  CheckOutStatus,
-  EmployeePublic,
-} from '@/types/attendance';
+import type { AttendanceLog, EmployeePublic } from '@/types/attendance';
 
 export interface CsvExportRow {
   log: AttendanceLog;
@@ -32,30 +32,20 @@ function sanitizeCsvCell(raw: string): string {
   return `"${escaped}"`;
 }
 
-function translateStatus(status: AttendanceStatus): string {
+function translateCompletionStatus(status: DailyCompletionStatus): string {
   switch (status) {
-    case 'present':
-      return 'Tepat Waktu';
-    case 'late':
-      return 'Terlambat';
+    case 'complete':
+      return 'Lengkap (Masuk & Pulang)';
+    case 'check_in_only':
+      return 'Masuk Saja (Belum Pulang)';
+    case 'check_out_only':
+      return 'Pulang Saja (Tanpa Masuk)';
     case 'excused':
       return 'Izin';
     case 'sick':
       return 'Sakit';
-    case 'manual_admin':
-      return 'Input Manual';
-  }
-}
-
-function translateCheckOutStatus(status: CheckOutStatus | null): string {
-  if (!status) return 'Belum Pulang';
-  switch (status) {
-    case 'on_time':
-      return 'Pulang Tepat Waktu';
-    case 'early_leave':
-      return 'Pulang Awal';
-    case 'manual_admin':
-      return 'Pulang Manual';
+    case 'absent':
+      return 'Belum Absen';
   }
 }
 
@@ -67,12 +57,11 @@ export function generateAttendanceCsv(
     'Tanggal',
     'Nama',
     'Jabatan',
+    'Status Harian',
     'Jam Masuk',
-    'Status Masuk',
     'Lokasi Masuk',
     'Koordinat Masuk (Derajat)',
     'Jam Pulang',
-    'Status Pulang',
     'Lokasi Pulang',
     'Koordinat Pulang (Derajat)',
     'Durasi Kerja',
@@ -83,17 +72,21 @@ export function generateAttendanceCsv(
   const lines: string[] = [headers.map(sanitizeCsvCell).join(',')];
 
   for (const { log, employee, checkInLocationName, checkOutLocationName } of rows) {
-    const isExcusedOrSick = log.status === 'excused' || log.status === 'sick';
-    const checkInTime = isExcusedOrSick
-      ? '-'
-      : formatTimeId(log.check_in_at, timezone, false);
+    const completion = getDailyCompletionStatus(log);
+    const isExcusedOrSick = completion === 'excused' || completion === 'sick';
+    const checkOutOnly = isCheckOutOnlyLog(log);
+
+    const checkInTime =
+      isExcusedOrSick || checkOutOnly
+        ? '-'
+        : formatTimeId(log.check_in_at, timezone, true);
     const checkOutTime = log.check_out_at
-      ? formatTimeId(log.check_out_at, timezone, false)
+      ? formatTimeId(log.check_out_at, timezone, true)
       : '-';
-    const durationMin = calculateWorkDurationMinutes(
-      log.check_in_at,
-      log.check_out_at
-    );
+    const durationMin =
+      completion === 'complete'
+        ? calculateWorkDurationMinutes(log.check_in_at, log.check_out_at)
+        : null;
 
     const checkInDms =
       log.check_in_latitude !== null && log.check_in_longitude !== null
@@ -108,15 +101,14 @@ export function generateAttendanceCsv(
       log.attendance_date,
       employee.full_name,
       employee.position,
+      translateCompletionStatus(completion),
       checkInTime,
-      translateStatus(log.status),
       checkInLocationName ?? (checkInDms !== '-' ? checkInDms : '-'),
       checkInDms,
       checkOutTime,
-      isExcusedOrSick ? '-' : translateCheckOutStatus(log.check_out_status),
       checkOutLocationName ?? (checkOutDms !== '-' ? checkOutDms : '-'),
       checkOutDms,
-      isExcusedOrSick ? '-' : formatWorkDurationId(durationMin),
+      completion === 'complete' ? formatWorkDurationId(durationMin) : '-',
       log.anomaly_note ?? '',
       log.admin_note ?? '',
     ];

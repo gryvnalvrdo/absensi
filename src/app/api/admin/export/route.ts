@@ -2,6 +2,7 @@ import { metric } from '@vercel/functions';
 import { NextResponse } from 'next/server';
 import { apiError } from '@/lib/apiResponse';
 import { getLocalDateTimeParts } from '@/lib/date/timeHelper';
+import { resolveIndonesianTimezone } from '@/lib/date/timezoneHelper';
 import { reverseGeocodeLocation } from '@/lib/geo/reverseGeocode';
 import { requireAdmin } from '@/lib/security/authGuard';
 import { createAdminSupabaseClient } from '@/lib/supabase/admin';
@@ -17,8 +18,12 @@ export async function GET(request: Request) {
 
   try {
     const settings = await fetchAppSettings();
-    const todayStr = getLocalDateTimeParts(new Date(), settings.timezone).dateStr;
     const { searchParams } = new URL(request.url);
+    const exportTimezone = resolveIndonesianTimezone({
+      clientTimezone: searchParams.get('tz'),
+      fallbackTimezone: settings.timezone,
+    });
+    const todayStr = getLocalDateTimeParts(new Date(), exportTimezone).dateStr;
 
     const rawFrom = searchParams.get('from');
     const rawTo = searchParams.get('to');
@@ -85,7 +90,7 @@ export async function GET(request: Request) {
       })
     );
 
-    const csvContent = generateAttendanceCsv(rows, settings.timezone);
+    const csvContent = generateAttendanceCsv(rows, exportTimezone);
     metric('admin.export_csv', 1);
 
     return new NextResponse(csvContent, {
