@@ -1,0 +1,176 @@
+'use client';
+
+import { AlertTriangle, Camera, MapPin, Smartphone } from 'lucide-react';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import {
+  CheckInStatusBadge,
+  CheckOutStatusBadge,
+} from '@/components/shared/StatusBadge';
+import {
+  formatShortDateId,
+  formatTimeId,
+  formatWorkDurationId,
+} from '@/lib/date/timeHelper';
+import type { AttendanceLogWithEmployee } from '@/types/attendance';
+
+interface PhotoPreviewModalProps {
+  log: AttendanceLogWithEmployee | null;
+  timezone: string;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}
+
+export function PhotoPreviewModal({
+  log,
+  timezone,
+  open,
+  onOpenChange,
+}: PhotoPreviewModalProps) {
+  if (!log) return null;
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-lg">
+        <DialogHeader>
+          <DialogTitle>{log.employee.full_name}</DialogTitle>
+          <DialogDescription>
+            {log.employee.position} • {formatShortDateId(log.attendance_date)} •
+            Durasi Kerja: {formatWorkDurationId(log.work_duration_minutes)}
+          </DialogDescription>
+        </DialogHeader>
+
+        {log.anomaly_note && (
+          <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+            <div>
+              <p className="font-semibold">Peringatan Anomali Terdeteksi</p>
+              <p className="mt-0.5">{log.anomaly_note}</p>
+            </div>
+          </div>
+        )}
+
+        {log.admin_note && (
+          <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700">
+            <span className="font-semibold">Catatan Admin:</span>{' '}
+            {log.admin_note}
+          </div>
+        )}
+
+        <Tabs defaultValue="check_in" className="w-full">
+          <TabsList className="grid w-full grid-cols-2">
+            <TabsTrigger value="check_in">Foto Masuk</TabsTrigger>
+            <TabsTrigger value="check_out">Foto Pulang</TabsTrigger>
+          </TabsList>
+
+          <TabsContent value="check_in" className="mt-3 space-y-3">
+            <div className="flex items-center justify-between text-xs">
+              <span className="text-slate-500">
+                Jam Masuk: <strong className="text-slate-900">{formatTimeId(log.check_in_at, timezone)}</strong>
+              </span>
+              <CheckInStatusBadge status={log.status} />
+            </div>
+
+            {log.check_in_photo_url ? (
+              /* eslint-disable-next-line @next/next/no-img-element */
+              <img
+                src={log.check_in_photo_url}
+                alt={`Foto masuk ${log.employee.full_name}`}
+                className="mx-auto aspect-[3/4] w-full max-w-[300px] rounded-xl border border-slate-200 object-cover"
+              />
+            ) : (
+              <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 p-6 text-center text-xs text-slate-500">
+                Tidak ada foto masuk (dicatat manual/izin/sakit oleh Admin).
+              </div>
+            )}
+
+            <div className="space-y-1 rounded-lg bg-slate-50 p-3 text-xs text-slate-600">
+              <p className="flex items-center gap-1.5">
+                <MapPin className="h-3.5 w-3.5 text-slate-400" />
+                Jarak:{' '}
+                {log.check_in_distance_meters !== null
+                  ? `${Math.round(log.check_in_distance_meters)}m`
+                  : '-'}
+                {log.check_in_gps_accuracy !== null
+                  ? ` (akurasi ±${Math.round(log.check_in_gps_accuracy)}m)`
+                  : ''}
+              </p>
+              <p className="flex items-center gap-1.5">
+                <Camera className="h-3.5 w-3.5 text-slate-400" />
+                Kamera: {log.check_in_camera_label ?? '-'}
+              </p>
+              <p className="flex items-center gap-1.5">
+                <Smartphone className="h-3.5 w-3.5 text-slate-400" />
+                ID Perangkat:{' '}
+                {log.check_in_device_hash
+                  ? log.check_in_device_hash.slice(0, 12)
+                  : '-'}
+              </p>
+            </div>
+          </TabsContent>
+
+          <TabsContent value="check_out" className="mt-3 space-y-3">
+            <div className="flex items-center justify-between text-xs">
+              <span className="text-slate-500">
+                Jam Pulang:{' '}
+                <strong className="text-slate-900">
+                  {log.check_out_at
+                    ? formatTimeId(log.check_out_at, timezone)
+                    : '-'}
+                </strong>
+              </span>
+              <CheckOutStatusBadge status={log.check_out_status} />
+            </div>
+
+            {log.check_out_photo_url ? (
+              /* eslint-disable-next-line @next/next/no-img-element */
+              <img
+                src={log.check_out_photo_url}
+                alt={`Foto pulang ${log.employee.full_name}`}
+                className="mx-auto aspect-[3/4] w-full max-w-[300px] rounded-xl border border-slate-200 object-cover"
+              />
+            ) : (
+              <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 p-6 text-center text-xs text-slate-500">
+                {log.check_out_at
+                  ? 'Tidak ada foto pulang (dicatat manual oleh Admin).'
+                  : 'Anggota belum melakukan absen pulang.'}
+              </div>
+            )}
+
+            {log.check_out_at && (
+              <div className="space-y-1 rounded-lg bg-slate-50 p-3 text-xs text-slate-600">
+                <p className="flex items-center gap-1.5">
+                  <MapPin className="h-3.5 w-3.5 text-slate-400" />
+                  Jarak:{' '}
+                  {log.check_out_distance_meters !== null
+                    ? `${Math.round(log.check_out_distance_meters)}m`
+                    : '-'}
+                  {log.check_out_gps_accuracy !== null
+                    ? ` (akurasi ±${Math.round(log.check_out_gps_accuracy)}m)`
+                    : ''}
+                </p>
+                <p className="flex items-center gap-1.5">
+                  <Camera className="h-3.5 w-3.5 text-slate-400" />
+                  Kamera: {log.check_out_camera_label ?? '-'}
+                </p>
+                <p className="flex items-center gap-1.5">
+                  <Smartphone className="h-3.5 w-3.5 text-slate-400" />
+                  ID Perangkat:{' '}
+                  {log.check_out_device_hash
+                    ? log.check_out_device_hash.slice(0, 12)
+                    : '-'}
+                </p>
+              </div>
+            )}
+          </TabsContent>
+        </Tabs>
+      </DialogContent>
+    </Dialog>
+  );
+}

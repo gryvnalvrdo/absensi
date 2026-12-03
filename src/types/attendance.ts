@@ -1,0 +1,123 @@
+export type AttendanceActionType = 'check_in' | 'check_out';
+
+export type AttendanceStatus =
+  | 'present'
+  | 'late'
+  | 'excused'
+  | 'sick'
+  | 'manual_admin';
+
+export type CheckOutStatus = 'on_time' | 'early_leave' | 'manual_admin';
+
+export type DailyPhase =
+  | 'needs_check_in'
+  | 'needs_check_out'
+  | 'completed'
+  | 'excused_or_sick';
+
+export interface EmployeePublic {
+  id: string;
+  full_name: string;
+  position: string;
+}
+
+export interface EmployeeAdmin extends EmployeePublic {
+  is_active: boolean;
+  has_pin: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AppSettings {
+  id: number;
+  office_name: string;
+  office_lat: number;
+  office_lng: number;
+  radius_meters: number;
+  open_time: string;
+  work_start_time: string;
+  late_tolerance_minutes: number;
+  checkout_open_time: string;
+  work_end_time: string;
+  close_time: string;
+  min_checkout_minutes: number;
+  timezone: string;
+  require_pin: boolean;
+  updated_at: string;
+}
+
+export type PublicOfficeSettings = Omit<AppSettings, 'id' | 'updated_at'>;
+
+export interface AttendanceLog {
+  id: string;
+  employee_id: string;
+  attendance_date: string;
+  check_in_at: string;
+  check_in_photo_path: string | null;
+  status: AttendanceStatus;
+  check_in_latitude: number | null;
+  check_in_longitude: number | null;
+  check_in_gps_accuracy: number | null;
+  check_in_distance_meters: number | null;
+  check_in_device_hash: string | null;
+  check_in_camera_label: string | null;
+  check_in_user_agent: string | null;
+  check_out_at: string | null;
+  check_out_photo_path: string | null;
+  check_out_status: CheckOutStatus | null;
+  check_out_latitude: number | null;
+  check_out_longitude: number | null;
+  check_out_gps_accuracy: number | null;
+  check_out_distance_meters: number | null;
+  check_out_device_hash: string | null;
+  check_out_camera_label: string | null;
+  check_out_user_agent: string | null;
+  anomaly_note: string | null;
+  admin_note: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AttendanceLogWithEmployee extends AttendanceLog {
+  employee: EmployeePublic;
+  check_in_photo_url: string | null;
+  check_out_photo_url: string | null;
+  work_duration_minutes: number | null;
+}
+
+export interface AttendanceStatusResponse {
+  employee: EmployeePublic;
+  settings: PublicOfficeSettings;
+  phase: DailyPhase;
+  actionType: AttendanceActionType | null;
+  canSubmit: boolean;
+  blockReason: string | null;
+  todayLog: AttendanceLog | null;
+  workDurationMinutes: number | null;
+  serverNow: string;
+}
+
+export interface AttendanceSubmitResult {
+  actionType: AttendanceActionType;
+  employee: EmployeePublic;
+  log: AttendanceLog;
+  workDurationMinutes: number | null;
+  timezone: string;
+}
+
+export interface AdminDailyStats {
+  totalActiveEmployees: number;
+  presentOnTime: number;
+  late: number;
+  checkedOut: number;
+  notCheckedOut: number;
+  excusedOrSick: number;
+  notYetCheckedIn: number;
+  anomalyCount: number;
+}
+
+export interface ApiResponse<T> {
+  success: boolean;
+  data?: T;
+  error?: string;
+}
