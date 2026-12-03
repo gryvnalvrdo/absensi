@@ -32,6 +32,7 @@ interface CameraAutoCaptureProps {
   geo: GeolocationResult;
   deviceHash: string;
   timezone: string;
+  statusBlockReason?: string | null;
   onSuccess: (result: AttendanceSubmitResult, previewDataUrl: string) => void;
   onConflictRefresh?: () => void;
 }
@@ -53,6 +54,7 @@ export function CameraAutoCapture({
   geo,
   deviceHash,
   timezone,
+  statusBlockReason,
   onSuccess,
   onConflictRefresh,
 }: CameraAutoCaptureProps) {
@@ -176,25 +178,32 @@ export function CameraAutoCapture({
     geo.state === 'ready' &&
     geo.latitude !== null &&
     geo.longitude !== null;
+  const isDeviceReady = deviceHash.trim().length >= 12;
   const isCameraReady = isCameraRequested && cameraState === 'live';
 
-  const missingRequirementMessage = !isNameValid
-    ? 'Isi Nama Lengkap terlebih dahulu.'
-    : !isPositionValid
-      ? 'Isi Jabatan terlebih dahulu.'
-      : !isGpsValid
-        ? 'Lokasi belum tercatat — wajib deteksi GPS agar bisa dikirim.'
-        : !isCameraRequested
-          ? 'Ketuk "Buka Kamera" untuk mengambil foto langsung.'
-          : cameraState !== 'live'
-            ? 'Menunggu kamera siap...'
-            : null;
+  const missingRequirementMessage = statusBlockReason
+    ? statusBlockReason
+    : !isNameValid
+      ? 'Isi Nama Lengkap terlebih dahulu.'
+      : !isPositionValid
+        ? 'Isi Jabatan terlebih dahulu.'
+        : !isGpsValid
+          ? 'Lokasi belum tercatat — wajib deteksi GPS agar bisa dikirim.'
+          : !isDeviceReady
+            ? 'Menyiapkan identitas perangkat...'
+            : !isCameraRequested
+              ? 'Ketuk "Buka Kamera" untuk mengambil foto langsung.'
+              : cameraState !== 'live'
+                ? 'Menunggu kamera siap...'
+                : null;
 
   const canPressSubmit =
     phase === 'ready' &&
+    !statusBlockReason &&
     isNameValid &&
     isPositionValid &&
     isGpsValid &&
+    isDeviceReady &&
     isCameraReady;
 
   const handleStartCapture = async () => {
@@ -217,6 +226,7 @@ export function CameraAutoCapture({
           fullName: normalizedName,
           position: normalizedPosition,
           actionType,
+          deviceHash: deviceHash.trim(),
           clientTimezone: timezone,
           latitude: geo.latitude!,
           longitude: geo.longitude!,

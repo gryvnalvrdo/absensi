@@ -12,6 +12,13 @@ import {
   inferIndonesianTimezoneFromCoords,
   resolveIndonesianTimezone,
 } from '@/lib/date/timezoneHelper';
+import {
+  attachDeviceCookie,
+  hasOtherEmployeeDeviceConflict,
+  isSameDeviceToken,
+  normalizeClientDeviceHash,
+  resolveOrCreateDeviceCookie,
+} from '@/lib/security/deviceBinding';
 import { createAdminSupabaseClient } from '@/lib/supabase/admin';
 import { findEmployeeByNormalizedName } from '@/lib/supabase/employeeLookup';
 import { isSupabaseAdminConfigured } from '@/lib/supabase/env';
@@ -39,6 +46,7 @@ const querySchema = z
     tz: z.string().trim().max(64).optional(),
     lat: z.coerce.number().min(-90).max(90).optional(),
     lng: z.coerce.number().min(-180).max(180).optional(),
+    deviceHash: z.string().trim().max(128).optional(),
   })
   .refine((v) => Boolean(v.employeeId || v.fullName), {
     message: 'Parameter fullName atau employeeId wajib diisi.',
@@ -58,6 +66,7 @@ export async function GET(request: Request) {
   const rawTz = searchParams.get('tz')?.trim();
   const rawLat = searchParams.get('lat')?.trim();
   const rawLng = searchParams.get('lng')?.trim();
+  const rawDeviceHash = searchParams.get('deviceHash')?.trim();
 
   const parsed = querySchema.safeParse({
     employeeId: rawEmployeeId || undefined,
@@ -65,6 +74,7 @@ export async function GET(request: Request) {
     tz: rawTz || undefined,
     lat: rawLat || undefined,
     lng: rawLng || undefined,
+    deviceHash: rawDeviceHash || undefined,
   });
 
   if (!parsed.success) {
@@ -78,6 +88,9 @@ export async function GET(request: Request) {
     const adminClient = createAdminSupabaseClient();
     const settings = await fetchAppSettings();
     const now = new Date();
+    const { cookieId, isNew } = resolveOrCreateDeviceCookie(request);
+    const clientHash = normalizeClientDeviceHash(parsed.data.deviceHash);
+    const cookieToCheck = isNew ? null : cookieId;
 
     const effectiveTimezone = resolveIndonesianTimezone({
       latitude: parsed.data.lat,
@@ -85,6 +98,7 @@ export async function GET(request: Request) {
       clientTimezone: parsed.data.tz,
       fallbackTimezone: settings.timezone,
     });
+    const { dateStr } = getLocalDateTimeParts(now, effectiveTimezone);
 
     const employeeLookup = parsed.data.employeeId
       ? await adminClient
@@ -101,6 +115,17 @@ export async function GET(request: Request) {
     const employeeRow = employeeLookup.data;
 
     if (!employeeRow) {
+      const deviceUsedByOther =
+        clientHash || cookieToCheck
+          ? await hasOtherEmployeeDeviceConflict(
+              adminClient,
+              dateStr,
+              null,
+              clientHash,
+              cookieToCheck
+            )
+          : false;
+
       const payload: AttendanceStatusResponse = {
         found: false,
         employee: null,
@@ -109,13 +134,16 @@ export async function GET(request: Request) {
         completionStatus: 'absent',
         effectiveTimezone,
         actionType: 'check_in',
-        canSubmit: true,
-        blockReason: null,
+        canSubmit: !deviceUsedByOther,
+        blockReason: deviceUsedByOther
+          ? 'Perangkat ini sudah digunakan untuk absensi anggota lain hari ini. Satu perangkat hanya dapat digunakan oleh 1 anggota per hari untuk mencegah titip absen.'
+          : null,
         todayLog: null,
         workDurationMinutes: null,
         serverNow: now.toISOString(),
       };
-      return apiOk(payload);
+      const res = apiOk(payload);
+      return isNew ? attachDeviceCookie(res, cookieId) : res;
     }
 
     if (!employeeRow.is_active) {
@@ -125,12 +153,10 @@ export async function GET(request: Request) {
       );
     }
 
-    const { dateStr } = getLocalDateTimeParts(now, effectiveTimezone);
-
     const { data: logData, error: logError } = await adminClient
       .from('attendance_logs')
       .select(
-        'id, attendance_date, check_in_at, check_in_photo_path, check_in_latitude, check_in_longitude, status, check_out_at, check_out_latitude, check_out_longitude, anomaly_note'
+        'id, attendance_date, check_in_at, check_in_photo_path, check_in_latitude, check_in_longitude, check_in_device_hash, status, check_out_at, check_out_latitude, check_out_longitude, check_out_device_hash, anomaly_note'
       )
       .eq('employee_id', employeeRow.id)
       .eq('attendance_date', dateStr)
@@ -146,6 +172,7 @@ export async function GET(request: Request) {
     let phase: DailyPhase = 'needs_check_in';
     let actionType: AttendanceStatusResponse['actionType'] = 'check_in';
     let canSubmit = true;
+    let blockReason: string | null = null;
 
     switch (completionStatus) {
       case 'complete':
@@ -164,6 +191,46 @@ export async function GET(request: Request) {
         actionType = 'check_in';
         canSubmit = true;
         break;
+    }
+
+    if (canSubmit && (clientHash || cookieToCheck)) {
+      const deviceUsedByOther = await hasOtherEmployeeDeviceConflict(
+        adminClient,
+        dateStr,
+        employeeRow.id as string,
+        clientHash,
+        cookieToCheck
+      );
+
+      if (deviceUsedByOther) {
+        canSubmit = false;
+        blockReason =
+          'Perangkat ini sudah digunakan untuk absensi anggota lain hari ini. Satu perangkat hanya dapat digunakan oleh 1 anggota per hari untuk mencegah titip absen.';
+      } else if (
+        completionStatus === 'check_in_only' &&
+        rawLog?.check_in_device_hash &&
+        !isSameDeviceToken(
+          rawLog.check_in_device_hash,
+          clientHash,
+          cookieToCheck
+        )
+      ) {
+        canSubmit = false;
+        blockReason =
+          'Absen pulang harus menggunakan perangkat dan browser yang sama dengan saat absen masuk hari ini.';
+      } else if (
+        completionStatus === 'check_out_only' &&
+        rawLog?.check_out_device_hash &&
+        !isSameDeviceToken(
+          rawLog.check_out_device_hash,
+          clientHash,
+          cookieToCheck
+        )
+      ) {
+        canSubmit = false;
+        blockReason =
+          'Absen masuk harus menggunakan perangkat dan browser yang sama dengan saat absen pulang hari ini.';
+      }
     }
 
     const checkOutOnly = rawLog ? isCheckOutOnlyLog(rawLog) : false;
@@ -210,13 +277,14 @@ export async function GET(request: Request) {
       effectiveTimezone,
       actionType,
       canSubmit,
-      blockReason: null,
+      blockReason,
       todayLog: todayLogSummary,
       workDurationMinutes,
       serverNow: now.toISOString(),
     };
 
-    return apiOk(payload);
+    const res = apiOk(payload);
+    return isNew ? attachDeviceCookie(res, cookieId) : res;
   } catch (err) {
     console.error('GET /api/attendance/status error:', err);
     return apiError('Terjadi kesalahan saat memeriksa status absensi.', 500);

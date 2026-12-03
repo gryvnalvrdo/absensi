@@ -23,6 +23,13 @@ import {
   isValidCoordinate,
 } from '@/lib/geo/formatCoords';
 import { reverseGeocodeLocation } from '@/lib/geo/reverseGeocode';
+import {
+  buildStoredDeviceToken,
+  getDeviceCookieFromRequest,
+  hasOtherEmployeeDeviceConflict,
+  isSameDeviceToken,
+  normalizeClientDeviceHash,
+} from '@/lib/security/deviceBinding';
 import { validateUploadedImage } from '@/lib/security/imageValidator';
 import { isSameOriginRequest } from '@/lib/security/originCheck';
 import { checkRateLimit } from '@/lib/security/rateLimit';
@@ -51,7 +58,11 @@ const submitFieldsSchema = z.object({
     .min(-180)
     .max(180),
   gpsAccuracy: z.coerce.number().min(0).max(50_000).optional(),
-  deviceHash: z.string().trim().min(6).max(128).optional(),
+  deviceHash: z
+    .string({ error: 'Identitas perangkat tidak valid.' })
+    .trim()
+    .min(12, 'Identitas perangkat tidak valid.')
+    .max(128),
   cameraLabel: z.string().trim().max(255).optional(),
   clientTimezone: z.string().trim().max(64).optional(),
 });
@@ -165,6 +176,16 @@ export async function POST(request: Request) {
     return apiError('Koordinat GPS tidak valid.', 400);
   }
 
+  const normalizedDeviceHash = normalizeClientDeviceHash(deviceHash);
+  if (!normalizedDeviceHash) {
+    return apiError('Identitas perangkat tidak valid.', 400);
+  }
+  const cookieId = getDeviceCookieFromRequest(request);
+  const storedDeviceToken = buildStoredDeviceToken(
+    normalizedDeviceHash,
+    cookieId
+  );
+
   const photoEntry = formData.get('photo');
   if (!(photoEntry instanceof File)) {
     return apiError('Bukti foto live kamera wajib disertakan.', 400);
@@ -263,22 +284,18 @@ export async function POST(request: Request) {
       );
     }
 
-    if (deviceHash) {
-      const { data: sharedDeviceRows } = await adminClient
-        .from('attendance_logs')
-        .select('employee_id')
-        .eq('attendance_date', dateStr)
-        .neq('employee_id', employeeId)
-        .or(
-          `check_in_device_hash.eq.${deviceHash},check_out_device_hash.eq.${deviceHash}`
-        )
-        .limit(1);
-
-      if (sharedDeviceRows && sharedDeviceRows.length > 0) {
-        anomalyMessages.push(
-          `${phaseTag} Perangkat sama dipakai >1 nama hari ini`
-        );
-      }
+    const deviceUsedByOther = await hasOtherEmployeeDeviceConflict(
+      adminClient,
+      dateStr,
+      employeeId,
+      normalizedDeviceHash,
+      cookieId
+    );
+    if (deviceUsedByOther) {
+      return apiError(
+        'Perangkat ini sudah digunakan untuk absensi anggota lain hari ini. Satu perangkat hanya dapat digunakan oleh 1 anggota per hari untuk mencegah titip absen.',
+        403
+      );
     }
 
     const userAgent = request.headers.get('user-agent')?.slice(0, 500) ?? null;
@@ -308,6 +325,22 @@ export async function POST(request: Request) {
         return apiError('Anda sudah melakukan absen masuk hari ini.', 409);
       }
 
+      if (
+        existingLog &&
+        isCheckOutOnlyLog(existingLog) &&
+        existingLog.check_out_device_hash &&
+        !isSameDeviceToken(
+          existingLog.check_out_device_hash,
+          normalizedDeviceHash,
+          cookieId
+        )
+      ) {
+        return apiError(
+          'Absen masuk ditolak. Anda harus menggunakan perangkat dan browser yang sama dengan saat absen pulang hari ini.',
+          403
+        );
+      }
+
       const photoPath = `${dateStr}/${employeeId}/check-in-${Date.now()}.${imageValidation.extension}`;
       const { error: uploadErr } = await adminClient.storage
         .from(STORAGE_BUCKET_NAME)
@@ -323,15 +356,6 @@ export async function POST(request: Request) {
 
       // Kasus khusus: sebelumnya sudah Pulang Saja, kini melengkapi Absen Masuk di baris yang sama
       if (existingLog && isCheckOutOnlyLog(existingLog)) {
-        if (
-          deviceHash &&
-          existingLog.check_out_device_hash &&
-          existingLog.check_out_device_hash !== deviceHash
-        ) {
-          anomalyMessages.push(
-            '[Masuk] Perangkat berbeda dari perangkat saat absen pulang'
-          );
-        }
         anomalyMessages.push('[Masuk] Absen masuk dicatat setelah absen pulang');
 
         const cleanedExistingNote =
@@ -350,7 +374,7 @@ export async function POST(request: Request) {
             check_in_longitude: longitude,
             check_in_gps_accuracy: gpsAccuracy ?? null,
             check_in_distance_meters: null,
-            check_in_device_hash: deviceHash ?? null,
+            check_in_device_hash: storedDeviceToken,
             check_in_camera_label: cameraLabel ?? null,
             check_in_user_agent: userAgent,
             anomaly_note: mergeAnomalyNotes(
@@ -409,7 +433,7 @@ export async function POST(request: Request) {
           check_in_longitude: longitude,
           check_in_gps_accuracy: gpsAccuracy ?? null,
           check_in_distance_meters: null,
-          check_in_device_hash: deviceHash ?? null,
+          check_in_device_hash: storedDeviceToken,
           check_in_camera_label: cameraLabel ?? null,
           check_in_user_agent: userAgent,
           anomaly_note: mergeAnomalyNotes(null, anomalyMessages),
@@ -454,6 +478,20 @@ export async function POST(request: Request) {
       return apiError('Anda sudah melakukan absen pulang hari ini.', 409);
     }
 
+    if (
+      existingLog?.check_in_device_hash &&
+      !isSameDeviceToken(
+        existingLog.check_in_device_hash,
+        normalizedDeviceHash,
+        cookieId
+      )
+    ) {
+      return apiError(
+        'Absen pulang ditolak. Anda harus absen pulang menggunakan perangkat dan browser yang sama dengan saat absen masuk hari ini.',
+        403
+      );
+    }
+
     const checkOutPhotoPath = `${dateStr}/${employeeId}/check-out-${Date.now()}.${imageValidation.extension}`;
     const { error: checkOutUploadErr } = await adminClient.storage
       .from(STORAGE_BUCKET_NAME)
@@ -492,7 +530,7 @@ export async function POST(request: Request) {
           check_out_longitude: longitude,
           check_out_gps_accuracy: gpsAccuracy ?? null,
           check_out_distance_meters: null,
-          check_out_device_hash: deviceHash ?? null,
+          check_out_device_hash: storedDeviceToken,
           check_out_camera_label: cameraLabel ?? null,
           check_out_user_agent: userAgent,
           anomaly_note: mergeAnomalyNotes(null, anomalyMessages),
@@ -535,16 +573,6 @@ export async function POST(request: Request) {
     }
 
     // Jika sudah Absen Masuk -> perbarui baris yang sama agar menjadi Lengkap
-    if (
-      deviceHash &&
-      existingLog.check_in_device_hash &&
-      existingLog.check_in_device_hash !== deviceHash
-    ) {
-      anomalyMessages.push(
-        '[Pulang] Perangkat berbeda dari perangkat saat absen masuk'
-      );
-    }
-
     const { data: updatedRow, error: updateErr } = await adminClient
       .from('attendance_logs')
       .update({
@@ -555,7 +583,7 @@ export async function POST(request: Request) {
         check_out_longitude: longitude,
         check_out_gps_accuracy: gpsAccuracy ?? null,
         check_out_distance_meters: null,
-        check_out_device_hash: deviceHash ?? null,
+        check_out_device_hash: storedDeviceToken,
         check_out_camera_label: cameraLabel ?? null,
         check_out_user_agent: userAgent,
         anomaly_note: mergeAnomalyNotes(

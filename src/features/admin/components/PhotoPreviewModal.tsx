@@ -27,6 +27,7 @@ import {
   formatTimeId,
   formatWorkDurationId,
 } from '@/lib/date/timeHelper';
+import { formatDeviceShortLabel } from '@/lib/security/deviceToken';
 import type { AttendanceLogWithEmployee } from '@/types/attendance';
 
 interface PhotoPreviewModalProps {
@@ -186,9 +187,7 @@ export function PhotoPreviewModal({
                   <p className="flex items-center gap-1.5">
                     <Smartphone className="h-3.5 w-3.5 text-stone-400" />
                     ID Perangkat:{' '}
-                    {log.check_in_device_hash
-                      ? log.check_in_device_hash.slice(0, 12)
-                      : '-'}
+                    {formatDeviceShortLabel(log.check_in_device_hash)}
                   </p>
                 </div>
               </>
@@ -254,9 +253,7 @@ export function PhotoPreviewModal({
                 <p className="flex items-center gap-1.5">
                   <Smartphone className="h-3.5 w-3.5 text-stone-400" />
                   ID Perangkat:{' '}
-                  {log.check_out_device_hash
-                    ? log.check_out_device_hash.slice(0, 12)
-                    : '-'}
+                  {formatDeviceShortLabel(log.check_out_device_hash)}
                 </p>
               </div>
             )}

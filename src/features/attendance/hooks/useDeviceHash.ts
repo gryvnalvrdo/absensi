@@ -40,11 +40,14 @@ export function useDeviceHash(): string {
           window.localStorage.setItem(DEVICE_ID_STORAGE_KEY, seed);
         }
 
+        const w = window.screen?.width ?? 0;
+        const h = window.screen?.height ?? 0;
+        const normalizedScreen = `${Math.min(w, h)}x${Math.max(w, h)}`;
+
         const rawFingerprint = [
           seed,
           navigator.platform ?? '',
-          `${window.screen?.width ?? 0}x${window.screen?.height ?? 0}`,
-          Intl.DateTimeFormat().resolvedOptions().timeZone ?? '',
+          normalizedScreen,
         ].join('|');
 
         if (typeof crypto !== 'undefined' && crypto.subtle) {

@@ -1,7 +1,14 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { AlertCircle, CheckCircle2, Clock, LogIn, LogOut } from 'lucide-react';
+import {
+  AlertCircle,
+  CheckCircle2,
+  Clock,
+  LogIn,
+  LogOut,
+  ShieldAlert,
+} from 'lucide-react';
 import { InAppBrowserBanner } from '@/components/shared/InAppBrowserBanner';
 import { LiveClock } from '@/components/shared/LiveClock';
 import { LoadingSpinner } from '@/components/shared/LoadingSpinner';
@@ -71,7 +78,8 @@ export function AttendanceFlow() {
       nameValue: string,
       tzValue: string,
       latValue: number | null,
-      lngValue: number | null
+      lngValue: number | null,
+      deviceHashValue?: string
     ) => {
       const cleanName = nameValue.trim().replace(/\s+/g, ' ');
       if (cleanName.length < 2) {
@@ -88,6 +96,9 @@ export function AttendanceFlow() {
         if (latValue !== null && lngValue !== null) {
           params.set('lat', String(latValue));
           params.set('lng', String(lngValue));
+        }
+        if (deviceHashValue && deviceHashValue.trim().length >= 12) {
+          params.set('deviceHash', deviceHashValue.trim());
         }
 
         const res = await fetch(
@@ -209,13 +220,15 @@ export function AttendanceFlow() {
         cleanName,
         activeTimezone,
         geo.latitude,
-        geo.longitude
+        geo.longitude,
+        deviceHash
       );
     }, 450);
 
     return () => window.clearTimeout(timer);
   }, [
     activeTimezone,
+    deviceHash,
     fetchStatusByName,
     fullName,
     geo.latitude,
@@ -300,7 +313,8 @@ export function AttendanceFlow() {
                 targetName,
                 activeTimezone,
                 geo.latitude,
-                geo.longitude
+                geo.longitude,
+                deviceHash
               );
             }}
             onStartCheckIn={() => {
@@ -311,7 +325,8 @@ export function AttendanceFlow() {
                 targetName,
                 activeTimezone,
                 geo.latitude,
-                geo.longitude
+                geo.longitude,
+                deviceHash
               );
             }}
           />
@@ -448,6 +463,19 @@ export function AttendanceFlow() {
                     </span>
                   </div>
                 )}
+
+              {!statusLoading &&
+                statusData &&
+                !statusData.canSubmit &&
+                statusData.blockReason && (
+                  <div
+                    role="alert"
+                    className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2.5 text-xs leading-relaxed text-red-900"
+                  >
+                    <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-red-600" />
+                    <span>{statusData.blockReason}</span>
+                  </div>
+                )}
             </section>
 
             <CameraAutoCapture
@@ -457,6 +485,11 @@ export function AttendanceFlow() {
               geo={geo}
               deviceHash={deviceHash}
               timezone={activeTimezone}
+              statusBlockReason={
+                statusData && !statusData.canSubmit
+                  ? (statusData.blockReason ?? null)
+                  : null
+              }
               onSuccess={(result, previewDataUrl) => {
                 setJustSubmitted({ result, previewDataUrl });
               }}
@@ -465,7 +498,8 @@ export function AttendanceFlow() {
                   fullName,
                   activeTimezone,
                   geo.latitude,
-                  geo.longitude
+                  geo.longitude,
+                  deviceHash
                 )
               }
             />

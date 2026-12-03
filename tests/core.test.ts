@@ -21,6 +21,13 @@ import {
   formatDecimalToDms,
   isValidCoordinate,
 } from '../src/lib/geo/formatCoords';
+import {
+  buildStoredDeviceToken,
+  doesStoredTokenMatchDevice,
+  isSameDeviceToken,
+  parseStoredDeviceToken,
+} from '../src/lib/security/deviceBinding';
+import { formatDeviceShortLabel } from '../src/lib/security/deviceToken';
 import { validateUploadedImage } from '../src/lib/security/imageValidator';
 import { isSameOriginRequest } from '../src/lib/security/originCheck';
 import { checkRateLimit, resetRateLimitStore } from '../src/lib/security/rateLimit';
@@ -312,4 +319,37 @@ test('generateAttendanceCsv handles check_out_only rows cleanly', () => {
   assert.ok(!csv.includes('"Status Pulang"'));
   assert.ok(csv.includes('"16:00 WIB"'));
   assert.ok(csv.includes('"Jakarta Pusat"'));
+});
+
+test('deviceBinding enforces same-device check-out and 1-device-1-person matching', () => {
+  const cookieA = 'cookie-uuid-1111-aaaa-bbbb';
+  const cookieB = 'cookie-uuid-2222-cccc-dddd';
+  const stored = buildStoredDeviceToken('clienthash123456', cookieA);
+
+  assert.equal(formatDeviceShortLabel(stored), 'clienthash12');
+  const parsed = parseStoredDeviceToken(stored);
+  assert.equal(parsed.clientToken, 'clienthash123456');
+  assert.ok(parsed.cookieToken && parsed.cookieToken.length === 24);
+
+  // Same device (both client hash + cookie match) -> true
+  assert.equal(isSameDeviceToken(stored, 'clienthash123456', cookieA), true);
+
+  // Spoofed/different client hash OR different cookie -> false for check-out
+  assert.equal(isSameDeviceToken(stored, 'differenthash999', cookieA), false);
+  assert.equal(isSameDeviceToken(stored, 'clienthash123456', cookieB), false);
+  assert.equal(isSameDeviceToken(stored, 'clienthash123456', null), false);
+
+  // Conflict matching (catches user clearing localStorage OR clearing cookies)
+  assert.equal(
+    doesStoredTokenMatchDevice(stored, 'newclienthash888', cookieA),
+    true
+  );
+  assert.equal(
+    doesStoredTokenMatchDevice(stored, 'clienthash123456', cookieB),
+    true
+  );
+  assert.equal(
+    doesStoredTokenMatchDevice(stored, 'brandnewhash7777', cookieB),
+    false
+  );
 });
