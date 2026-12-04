@@ -1,9 +1,9 @@
 export const MAX_PHOTO_SIZE_BYTES = 500 * 1024;
-export const MAX_PHOTO_WIDTH_PX = 720;
-export const PHOTO_COMPRESSION_QUALITY = 0.75;
+export const MAX_PHOTO_WIDTH_PX = 640;
+export const PHOTO_COMPRESSION_QUALITY = 0.72;
 
 export const SESSION_TOKEN_TTL_SECONDS = 60;
-export const MIN_SESSION_AGE_MS = 2_000;
+export const MIN_SESSION_AGE_MS = 1_200;
 export const ADMIN_USERNAME_DOMAIN = 'absensi.id';
 export const ADMIN_PORTAL_PATH = '/hrgaho-panel-84k2';
 export const LOGIN_RATE_LIMIT_MAX = 5;
@@ -15,7 +15,7 @@ export const SUBMIT_RATE_LIMIT_MAX = 10;
 export const SESSION_RATE_LIMIT_MAX = 20;
 export const RATE_LIMIT_WINDOW_MS = 60_000;
 
-export const COUNTDOWN_SECONDS = 3;
+export const COUNTDOWN_SECONDS = 2;
 export const STORAGE_BUCKET_NAME = 'attendance-photos';
 
 export const ALLOWED_IMAGE_MIMES = ['image/webp', 'image/jpeg'] as const;

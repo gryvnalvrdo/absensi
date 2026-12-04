@@ -70,9 +70,9 @@ export async function captureAndCompressFrame(
 
   ctx.drawImage(videoElement, 0, 0, targetWidth, targetHeight);
 
-  const stripHeight = Math.max(82, Math.round(targetHeight * 0.16));
+  const stripHeight = Math.max(76, Math.round(targetHeight * 0.16));
   const yStart = targetHeight - stripHeight;
-  ctx.fillStyle = 'rgba(15, 23, 42, 0.76)';
+  ctx.fillStyle = 'rgba(24, 23, 21, 0.78)';
   ctx.fillRect(0, yStart, targetWidth, stripHeight);
 
   const now = new Date();
@@ -100,7 +100,7 @@ export async function captureAndCompressFrame(
   const metaFontSize = Math.max(11, Math.round(targetWidth * 0.019));
 
   ctx.textBaseline = 'top';
-  ctx.fillStyle = actionType === 'check_in' ? '#93c5fd' : '#6ee7b7';
+  ctx.fillStyle = actionType === 'check_in' ? '#F5F3EE' : '#6ee7b7';
   ctx.font = `700 ${metaFontSize}px sans-serif`;
   ctx.fillText(`${actionLabel} • ${dateText} ${timeText} ${tzLabel}`, padX, yStart + 8);
 
@@ -136,7 +136,7 @@ export async function captureAndCompressFrame(
     throw new Error('Gagal mengompresi foto hasil tangkapan kamera.');
   }
 
-  const previewDataUrl = canvas.toDataURL(mimeType, PHOTO_COMPRESSION_QUALITY);
+  const previewDataUrl = URL.createObjectURL(blob);
   return {
     blob,
     mimeType,

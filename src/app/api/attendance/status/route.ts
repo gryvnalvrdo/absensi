@@ -1,9 +1,11 @@
 import { z } from 'zod';
-import { apiError, apiOk } from '@/lib/apiResponse';
+import { apiError, apiOk, getClientIp } from '@/lib/apiResponse';
 import {
   getDailyCompletionStatus,
   isCheckOutOnlyLog,
 } from '@/lib/attendance/dailyState';
+import { getScheduleWindowSnapshot } from '@/lib/attendance/scheduleWindow';
+import { RATE_LIMIT_WINDOW_MS } from '@/lib/constants';
 import {
   calculateWorkDurationMinutes,
   getLocalDateTimeParts,
@@ -19,6 +21,7 @@ import {
   normalizeClientDeviceHash,
   resolveOrCreateDeviceCookie,
 } from '@/lib/security/deviceBinding';
+import { checkRateLimit } from '@/lib/security/rateLimit';
 import { createAdminSupabaseClient } from '@/lib/supabase/admin';
 import { findEmployeeByNormalizedName } from '@/lib/supabase/employeeLookup';
 import { isSupabaseAdminConfigured } from '@/lib/supabase/env';
@@ -57,6 +60,16 @@ export async function GET(request: Request) {
     return apiError(
       'Konfigurasi Supabase belum diatur. Silakan tambahkan environment variables terlebih dahulu.',
       503
+    );
+  }
+
+  const ip = getClientIp(request);
+  const rate = checkRateLimit(`status:${ip}`, 60, RATE_LIMIT_WINDOW_MS);
+  if (!rate.allowed) {
+    return apiError(
+      'Terlalu banyak permintaan pengecekan status. Tunggu sebentar lalu coba lagi.',
+      429,
+      { 'Retry-After': String(rate.retryAfterSeconds) }
     );
   }
 
@@ -99,6 +112,7 @@ export async function GET(request: Request) {
       fallbackTimezone: settings.timezone,
     });
     const { dateStr } = getLocalDateTimeParts(now, effectiveTimezone);
+    const schedule = getScheduleWindowSnapshot(now, effectiveTimezone);
 
     const employeeLookup = parsed.data.employeeId
       ? await adminClient
@@ -126,6 +140,13 @@ export async function GET(request: Request) {
             )
           : false;
 
+      const newEmpCanSubmit = !deviceUsedByOther && schedule.checkInOpen;
+      const newEmpBlockReason = deviceUsedByOther
+        ? 'Perangkat ini sudah digunakan untuk absensi anggota lain hari ini. Satu perangkat hanya dapat digunakan oleh 1 anggota per hari untuk mencegah titip absen.'
+        : !schedule.checkInOpen
+          ? schedule.checkInReason
+          : null;
+
       const payload: AttendanceStatusResponse = {
         found: false,
         employee: null,
@@ -134,10 +155,14 @@ export async function GET(request: Request) {
         completionStatus: 'absent',
         effectiveTimezone,
         actionType: 'check_in',
-        canSubmit: !deviceUsedByOther,
-        blockReason: deviceUsedByOther
-          ? 'Perangkat ini sudah digunakan untuk absensi anggota lain hari ini. Satu perangkat hanya dapat digunakan oleh 1 anggota per hari untuk mencegah titip absen.'
-          : null,
+        canSubmit: newEmpCanSubmit,
+        blockReason: newEmpBlockReason,
+        schedule: {
+          checkInOpen: schedule.checkInOpen,
+          checkOutOpen: schedule.checkOutOpen,
+          checkInReason: schedule.checkInReason,
+          checkOutReason: schedule.checkOutReason,
+        },
         todayLog: null,
         workDurationMinutes: null,
         serverNow: now.toISOString(),
@@ -233,6 +258,14 @@ export async function GET(request: Request) {
       }
     }
 
+    if (canSubmit && actionType === 'check_in' && !schedule.checkInOpen) {
+      canSubmit = false;
+      blockReason = schedule.checkInReason;
+    } else if (canSubmit && actionType === 'check_out' && !schedule.checkOutOpen) {
+      canSubmit = false;
+      blockReason = schedule.checkOutReason;
+    }
+
     const checkOutOnly = rawLog ? isCheckOutOnlyLog(rawLog) : false;
     const checkInTz = rawLog
       ? inferIndonesianTimezoneFromCoords(
@@ -278,6 +311,12 @@ export async function GET(request: Request) {
       actionType,
       canSubmit,
       blockReason,
+      schedule: {
+        checkInOpen: schedule.checkInOpen,
+        checkOutOpen: schedule.checkOutOpen,
+        checkInReason: schedule.checkInReason,
+        checkOutReason: schedule.checkOutReason,
+      },
       todayLog: todayLogSummary,
       workDurationMinutes,
       serverNow: now.toISOString(),

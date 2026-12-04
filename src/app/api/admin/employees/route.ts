@@ -1,7 +1,12 @@
 import { z } from 'zod';
 import { apiError, apiOk } from '@/lib/apiResponse';
 import { requireAdmin } from '@/lib/security/authGuard';
+import { isSameOriginRequest } from '@/lib/security/originCheck';
 import { createAdminSupabaseClient } from '@/lib/supabase/admin';
+import {
+  findEmployeeByNormalizedName,
+  normalizePersonText,
+} from '@/lib/supabase/employeeLookup';
 import type { EmployeeAdmin } from '@/types/attendance';
 
 const createEmployeeSchema = z.object({
@@ -84,6 +89,13 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
+  if (!isSameOriginRequest(request)) {
+    return apiError(
+      'Permintaan tidak berasal dari domain aplikasi yang sah.',
+      403
+    );
+  }
+
   const auth = await requireAdmin();
   if (!auth.authorized) {
     return auth.response;
@@ -104,13 +116,24 @@ export async function POST(request: Request) {
     );
   }
 
+  const cleanName = normalizePersonText(parsed.data.fullName);
+  const cleanPosition = normalizePersonText(parsed.data.position);
+
   try {
     const adminClient = createAdminSupabaseClient();
+    const existing = await findEmployeeByNormalizedName(adminClient, cleanName);
+    if (existing.data) {
+      return apiError(
+        `Anggota dengan nama "${existing.data.full_name}" sudah terdaftar.`,
+        409
+      );
+    }
+
     const { data, error } = await adminClient
       .from('employees')
       .insert({
-        full_name: parsed.data.fullName,
-        position: parsed.data.position,
+        full_name: cleanName,
+        position: cleanPosition,
       })
       .select('id, full_name, position, is_active, created_at, updated_at')
       .single();
@@ -127,6 +150,13 @@ export async function POST(request: Request) {
 }
 
 export async function PATCH(request: Request) {
+  if (!isSameOriginRequest(request)) {
+    return apiError(
+      'Permintaan tidak berasal dari domain aplikasi yang sah.',
+      403
+    );
+  }
+
   const auth = await requireAdmin();
   if (!auth.authorized) {
     return auth.response;
@@ -187,6 +217,13 @@ export async function PATCH(request: Request) {
 }
 
 export async function DELETE(request: Request) {
+  if (!isSameOriginRequest(request)) {
+    return apiError(
+      'Permintaan tidak berasal dari domain aplikasi yang sah.',
+      403
+    );
+  }
+
   const auth = await requireAdmin();
   if (!auth.authorized) {
     return auth.response;

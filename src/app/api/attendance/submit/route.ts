@@ -7,6 +7,7 @@ import {
   hasActualCheckOut,
   isCheckOutOnlyLog,
 } from '@/lib/attendance/dailyState';
+import { evaluateAttendanceScheduleWindow } from '@/lib/attendance/scheduleWindow';
 import {
   MIN_SESSION_AGE_MS,
   RATE_LIMIT_WINDOW_MS,
@@ -230,8 +231,8 @@ export async function POST(request: Request) {
       );
     }
 
-    const sessionAgeMs =
-      now.getTime() - new Date(consumedSession.created_at as string).getTime();
+    const sessionCreatedAt = new Date(consumedSession.created_at as string);
+    const sessionAgeMs = now.getTime() - sessionCreatedAt.getTime();
     if (!Number.isFinite(sessionAgeMs) || sessionAgeMs < MIN_SESSION_AGE_MS) {
       metric('attendance.submitted', 1, {
         action: actionType,
@@ -261,7 +262,7 @@ export async function POST(request: Request) {
       return apiError('Anggota sedang dinonaktifkan oleh Admin.', 403);
     }
 
-    // 3. Resolusi zona waktu lokal per koordinat GPS + nama lokasi & derajat DMS
+    // 3. Resolusi zona waktu lokal per koordinat GPS + validasi jam absensi ketat
     const effectiveTimezone = resolveIndonesianTimezone({
       latitude,
       longitude,
@@ -269,8 +270,28 @@ export async function POST(request: Request) {
       fallbackTimezone: settings.timezone,
     });
 
+    const allowCheckInSubmitGrace =
+      actionType === 'check_in' &&
+      evaluateAttendanceScheduleWindow(
+        sessionCreatedAt,
+        'check_in',
+        effectiveTimezone
+      ).allowed;
+    const scheduleEval = evaluateAttendanceScheduleWindow(
+      now,
+      actionType,
+      effectiveTimezone,
+      { allowCheckInSubmitGrace }
+    );
+    if (!scheduleEval.allowed) {
+      return apiError(
+        scheduleEval.reason ?? 'Di luar jam absensi yang ditentukan.',
+        403
+      );
+    }
+
     const dmsCoords = formatDecimalToDms(latitude, longitude);
-    const locationName = await reverseGeocodeLocation(latitude, longitude);
+    const locationPromise = reverseGeocodeLocation(latitude, longitude);
 
     // 4. Hitung tanggal absensi berdasar zona waktu lokal & cek anomali
     const { dateStr } = getLocalDateTimeParts(now, effectiveTimezone);
@@ -342,12 +363,15 @@ export async function POST(request: Request) {
       }
 
       const photoPath = `${dateStr}/${employeeId}/check-in-${Date.now()}.${imageValidation.extension}`;
-      const { error: uploadErr } = await adminClient.storage
-        .from(STORAGE_BUCKET_NAME)
-        .upload(photoPath, photoBytes, {
-          contentType: imageValidation.mime,
-          upsert: false,
-        });
+      const [{ error: uploadErr }, locationName] = await Promise.all([
+        adminClient.storage
+          .from(STORAGE_BUCKET_NAME)
+          .upload(photoPath, photoBytes, {
+            contentType: imageValidation.mime,
+            upsert: false,
+          }),
+        locationPromise,
+      ]);
 
       if (uploadErr) {
         console.error('Upload check-in photo error:', uploadErr);
@@ -493,12 +517,15 @@ export async function POST(request: Request) {
     }
 
     const checkOutPhotoPath = `${dateStr}/${employeeId}/check-out-${Date.now()}.${imageValidation.extension}`;
-    const { error: checkOutUploadErr } = await adminClient.storage
-      .from(STORAGE_BUCKET_NAME)
-      .upload(checkOutPhotoPath, photoBytes, {
-        contentType: imageValidation.mime,
-        upsert: false,
-      });
+    const [{ error: checkOutUploadErr }, locationName] = await Promise.all([
+      adminClient.storage
+        .from(STORAGE_BUCKET_NAME)
+        .upload(checkOutPhotoPath, photoBytes, {
+          contentType: imageValidation.mime,
+          upsert: false,
+        }),
+      locationPromise,
+    ]);
 
     if (checkOutUploadErr) {
       console.error('Upload check-out photo error:', checkOutUploadErr);

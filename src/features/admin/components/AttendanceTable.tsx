@@ -22,6 +22,38 @@ interface AttendanceTableProps {
   ) => void;
 }
 
+const AVATAR_TONES = [
+  'bg-stone-200/80 text-stone-800 border-stone-300/70',
+  'bg-emerald-100/80 text-emerald-900 border-emerald-200/80',
+  'bg-amber-100/80 text-amber-900 border-amber-200/80',
+  'bg-orange-100/80 text-orange-900 border-orange-200/80',
+] as const;
+
+function getAvatarTone(seed: string): string {
+  let hash = 0;
+  for (let i = 0; i < seed.length; i += 1) {
+    hash = (hash * 31 + seed.charCodeAt(i)) >>> 0;
+  }
+  return AVATAR_TONES[hash % AVATAR_TONES.length]!;
+}
+
+function getInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return '??';
+  if (parts.length === 1) return parts[0]!.slice(0, 2).toUpperCase();
+  return `${parts[0]![0] ?? ''}${parts[parts.length - 1]![0] ?? ''}`.toUpperCase();
+}
+
+function PersonAvatar({ id, name }: { id: string; name: string }) {
+  return (
+    <div
+      className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full border font-mono text-xs font-semibold ${getAvatarTone(id)}`}
+    >
+      {getInitials(name)}
+    </div>
+  );
+}
+
 function LocationCell({
   label,
   locationName,
@@ -84,10 +116,16 @@ function PhotoThumbnail({
       title={`Klik untuk perbesar foto ${caption.toLowerCase()}`}
       className="group relative flex flex-col items-center gap-1 focus:outline-none"
     >
-      <div className="relative h-12 w-10 overflow-hidden rounded-lg border border-[#DCD6CA] bg-stone-100 shadow-xs transition-transform group-hover:scale-105 group-hover:border-stone-500">
+      <div className="relative h-12 w-10 overflow-hidden rounded-lg border border-[#DCD6CA] bg-stone-100 shadow-xs transition-all duration-150 group-hover:scale-105 group-hover:border-stone-500 group-hover:shadow-sm">
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={url} alt={alt} className="h-full w-full object-cover" />
-        <div className="absolute inset-0 flex items-center justify-center bg-black/35 opacity-0 transition-opacity group-hover:opacity-100">
+        <img
+          src={url}
+          alt={alt}
+          loading="lazy"
+          decoding="async"
+          className="h-full w-full object-cover"
+        />
+        <div className="absolute inset-0 flex items-center justify-center bg-black/40 opacity-0 transition-opacity group-hover:opacity-100">
           <ZoomIn className="h-4 w-4 text-white" />
         </div>
       </div>
@@ -108,7 +146,7 @@ export function AttendanceTable({
       {/* Tampilan Kartu Mobile */}
       <div className="space-y-3 md:hidden">
         {rows.length === 0 ? (
-          <div className="rounded-2xl border border-[#E5E0D5] bg-white p-6 text-center text-sm text-stone-500">
+          <div className="rounded-2xl border border-[#E5E0D5] bg-white p-8 text-center text-sm text-stone-500">
             Tidak ada data anggota untuk filter ini.
           </div>
         ) : (
@@ -123,11 +161,16 @@ export function AttendanceTable({
                 className="space-y-3 rounded-2xl border border-[#E5E0D5] bg-white p-4 shadow-xs"
               >
                 <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <p className="font-semibold text-stone-900">
-                      {employee.full_name}
-                    </p>
-                    <p className="text-xs text-stone-500">{employee.position}</p>
+                  <div className="flex items-center gap-2.5">
+                    <PersonAvatar id={employee.id} name={employee.full_name} />
+                    <div>
+                      <p className="font-semibold text-stone-900">
+                        {employee.full_name}
+                      </p>
+                      <p className="text-xs text-stone-500">
+                        {employee.position}
+                      </p>
+                    </div>
                   </div>
                   <DailyCompletionBadge status={status} />
                 </div>
@@ -141,7 +184,8 @@ export function AttendanceTable({
                           Tidak Absen Masuk
                         </p>
                       ) : (
-                        <p className="mt-0.5 font-semibold tabular-nums text-stone-900">
+                        <p className="mt-0.5 flex items-center gap-1.5 font-semibold tabular-nums text-stone-900">
+                          <span className="h-1.5 w-1.5 rounded-full bg-emerald-600" />
                           {formatTimeId(log.check_in_at, checkInTz)}
                         </p>
                       )}
@@ -150,7 +194,8 @@ export function AttendanceTable({
                     <div>
                       <p className="text-stone-500">Pulang</p>
                       {log.check_out_at ? (
-                        <p className="mt-0.5 font-semibold tabular-nums text-stone-900">
+                        <p className="mt-0.5 flex items-center gap-1.5 font-semibold tabular-nums text-stone-900">
+                          <span className="h-1.5 w-1.5 rounded-full bg-stone-700" />
                           {formatTimeId(log.check_out_at, checkOutTz)}
                         </p>
                       ) : (
@@ -200,9 +245,9 @@ export function AttendanceTable({
                   )}
 
                 <div className="flex items-center justify-between gap-2 pt-0.5 text-xs text-stone-500">
-                  <span>
+                  <span className="inline-flex items-center rounded-full border border-[#E5E0D5] bg-[#FAF8F4] px-2.5 py-0.5 font-medium text-stone-800">
                     Durasi:{' '}
-                    <strong className="text-stone-900">
+                    <strong className="ml-1">
                       {log && status === 'complete'
                         ? formatWorkDurationId(log.work_duration_minutes)
                         : '-'}
@@ -237,7 +282,7 @@ export function AttendanceTable({
           <TableHeader>
             <TableRow className="border-b border-[#E5E0D5] bg-[#FAF8F4] hover:bg-[#FAF8F4]">
               <TableHead className="text-xs font-semibold text-stone-600">
-                Nama &amp; Jabatan
+                Anggota
               </TableHead>
               <TableHead className="text-xs font-semibold text-stone-600">
                 Status
@@ -283,12 +328,20 @@ export function AttendanceTable({
                     }`}
                   >
                     <TableCell>
-                      <p className="font-semibold text-stone-900">
-                        {employee.full_name}
-                      </p>
-                      <p className="text-xs text-stone-500">
-                        {employee.position}
-                      </p>
+                      <div className="flex items-center gap-3">
+                        <PersonAvatar
+                          id={employee.id}
+                          name={employee.full_name}
+                        />
+                        <div>
+                          <p className="font-semibold text-stone-900">
+                            {employee.full_name}
+                          </p>
+                          <p className="text-xs text-stone-500">
+                            {employee.position}
+                          </p>
+                        </div>
+                      </div>
                     </TableCell>
 
                     <TableCell>
@@ -303,7 +356,8 @@ export function AttendanceTable({
                           Tidak Absen Masuk
                         </span>
                       ) : (
-                        <p className="text-sm font-medium tabular-nums text-stone-900">
+                        <p className="inline-flex items-center gap-1.5 text-sm font-medium tabular-nums text-stone-900">
+                          <span className="h-1.5 w-1.5 rounded-full bg-emerald-600" />
                           {formatTimeId(log.check_in_at, checkInTz)}
                         </p>
                       )}
@@ -313,7 +367,8 @@ export function AttendanceTable({
                       {!log ? (
                         <span className="text-xs text-stone-400">-</span>
                       ) : log.check_out_at ? (
-                        <p className="text-sm font-medium tabular-nums text-stone-900">
+                        <p className="inline-flex items-center gap-1.5 text-sm font-medium tabular-nums text-stone-900">
+                          <span className="h-1.5 w-1.5 rounded-full bg-stone-700" />
                           {formatTimeId(log.check_out_at, checkOutTz)}
                         </p>
                       ) : (
@@ -323,10 +378,14 @@ export function AttendanceTable({
                       )}
                     </TableCell>
 
-                    <TableCell className="text-sm text-stone-700">
-                      {log && status === 'complete'
-                        ? formatWorkDurationId(log.work_duration_minutes)
-                        : '-'}
+                    <TableCell>
+                      {log && status === 'complete' ? (
+                        <span className="inline-flex items-center rounded-full border border-[#E5E0D5] bg-[#FAF8F4] px-2.5 py-0.5 text-xs font-medium text-stone-800">
+                          {formatWorkDurationId(log.work_duration_minutes)}
+                        </span>
+                      ) : (
+                        <span className="text-xs text-stone-400">-</span>
+                      )}
                     </TableCell>
 
                     <TableCell>

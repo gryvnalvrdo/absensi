@@ -19,6 +19,7 @@ import { CameraAutoCapture } from '@/features/attendance/components/CameraAutoCa
 import { GpsStatusBanner } from '@/features/attendance/components/GpsStatusBanner';
 import { useDeviceHash } from '@/features/attendance/hooks/useDeviceHash';
 import { useGeolocation } from '@/features/attendance/hooks/useGeolocation';
+import { getScheduleWindowSnapshot } from '@/lib/attendance/scheduleWindow';
 import { LAST_IDENTITY_STORAGE_KEY } from '@/lib/constants';
 import { formatTimeId } from '@/lib/date/timeHelper';
 import {
@@ -36,6 +37,7 @@ import type {
 export function AttendanceFlow() {
   const [settings, setSettings] = useState<PublicOfficeSettings | null>(null);
   const [serverNow, setServerNow] = useState<string | null>(null);
+  const [liveClockMs, setLiveClockMs] = useState<number | null>(null);
   const [browserTimezone, setBrowserTimezone] = useState<string | null>(null);
   const [initialLoading, setInitialLoading] = useState(true);
   const [initialError, setInitialError] = useState<string | null>(null);
@@ -237,6 +239,19 @@ export function AttendanceFlow() {
   ]);
 
   useEffect(() => {
+    if (!serverNow) return;
+    const baseMs = new Date(serverNow).getTime();
+    if (!Number.isFinite(baseMs)) return;
+    const syncedAtMs = Date.now();
+    const updateTick = () => {
+      setLiveClockMs(baseMs + (Date.now() - syncedAtMs));
+    };
+    updateTick();
+    const interval = window.setInterval(updateTick, 15_000);
+    return () => window.clearInterval(interval);
+  }, [serverNow]);
+
+  useEffect(() => {
     if (typeof window === 'undefined') return;
     const cleanName = fullName.trim();
     const cleanPos = position.trim();
@@ -261,12 +276,30 @@ export function AttendanceFlow() {
       ? 'check_in'
       : actionType;
 
+  const liveSchedule =
+    liveClockMs !== null
+      ? getScheduleWindowSnapshot(new Date(liveClockMs), activeTimezone)
+      : null;
+  const effectiveSchedule = statusData?.schedule ?? liveSchedule;
+
+  const activeBlockReason =
+    statusData && !statusData.canSubmit && statusData.blockReason
+      ? statusData.blockReason
+      : effectiveSchedule
+        ? effectiveActionType === 'check_in' && !effectiveSchedule.checkInOpen
+          ? effectiveSchedule.checkInReason
+          : effectiveActionType === 'check_out' &&
+              !effectiveSchedule.checkOutOpen
+            ? effectiveSchedule.checkOutReason
+            : null
+        : null;
+
   return (
     <div className="flex min-h-screen flex-col bg-[#F5F3EE]">
       <InAppBrowserBanner />
 
-      <header className="bg-[#181715] px-4 pt-5 pb-7 text-stone-100 shadow-sm">
-        <div className="mx-auto max-w-md space-y-2 text-center">
+      <header className="bg-[#181715] px-4 pt-5 pb-8 text-stone-100 shadow-sm">
+        <div className="mx-auto max-w-md space-y-3 text-center">
           <p className="text-xs font-semibold tracking-wider text-stone-400 uppercase">
             {headerTitle}
           </p>
@@ -275,6 +308,40 @@ export function AttendanceFlow() {
             timezone={activeTimezone}
             variant="hero"
           />
+          <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+            <span
+              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium ${
+                effectiveSchedule?.checkInOpen
+                  ? 'border-emerald-500/40 bg-emerald-950/60 text-emerald-200'
+                  : 'border-stone-700 bg-stone-900/70 text-stone-400'
+              }`}
+            >
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  effectiveSchedule?.checkInOpen
+                    ? 'animate-pulse bg-emerald-400'
+                    : 'bg-stone-500'
+                }`}
+              />
+              Masuk 08:30–09:00
+            </span>
+            <span
+              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium ${
+                effectiveSchedule?.checkOutOpen
+                  ? 'border-emerald-500/40 bg-emerald-950/60 text-emerald-200'
+                  : 'border-stone-700 bg-stone-900/70 text-stone-400'
+              }`}
+            >
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  effectiveSchedule?.checkOutOpen
+                    ? 'animate-pulse bg-emerald-400'
+                    : 'bg-stone-500'
+                }`}
+              />
+              Pulang ≥ 17:00
+            </span>
+          </div>
         </div>
       </header>
 
@@ -464,18 +531,15 @@ export function AttendanceFlow() {
                   </div>
                 )}
 
-              {!statusLoading &&
-                statusData &&
-                !statusData.canSubmit &&
-                statusData.blockReason && (
-                  <div
-                    role="alert"
-                    className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2.5 text-xs leading-relaxed text-red-900"
-                  >
-                    <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-red-600" />
-                    <span>{statusData.blockReason}</span>
-                  </div>
-                )}
+              {!statusLoading && activeBlockReason && (
+                <div
+                  role="alert"
+                  className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2.5 text-xs leading-relaxed text-red-900"
+                >
+                  <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-red-600" />
+                  <span>{activeBlockReason}</span>
+                </div>
+              )}
             </section>
 
             <CameraAutoCapture
@@ -485,11 +549,7 @@ export function AttendanceFlow() {
               geo={geo}
               deviceHash={deviceHash}
               timezone={activeTimezone}
-              statusBlockReason={
-                statusData && !statusData.canSubmit
-                  ? (statusData.blockReason ?? null)
-                  : null
-              }
+              statusBlockReason={activeBlockReason}
               onSuccess={(result, previewDataUrl) => {
                 setJustSubmitted({ result, previewDataUrl });
               }}

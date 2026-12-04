@@ -71,8 +71,8 @@ export function useCameraStream(enabled: boolean): CameraStreamResult {
       const stream = await navigator.mediaDevices.getUserMedia({
         video: {
           facingMode: { ideal: 'user' },
-          width: { ideal: 720 },
-          height: { ideal: 960 },
+          width: { ideal: 640 },
+          height: { ideal: 480 },
         },
         audio: false,
       });
@@ -86,7 +86,17 @@ export function useCameraStream(enabled: boolean): CameraStreamResult {
         videoEl.srcObject = stream;
         videoEl.playsInline = true;
         videoEl.muted = true;
-        await videoEl.play();
+        if (videoEl.readyState < 1) {
+          await new Promise<void>((resolve) => {
+            const onReady = () => {
+              videoEl.removeEventListener('loadedmetadata', onReady);
+              resolve();
+            };
+            videoEl.addEventListener('loadedmetadata', onReady, { once: true });
+            window.setTimeout(onReady, 500);
+          });
+        }
+        await videoEl.play().catch(() => undefined);
       }
 
       setState('live');

@@ -57,11 +57,11 @@ function PhotoStage({ url, alt }: { url: string; alt: string }) {
           <img
             src={url}
             alt={alt}
-            className={
+            className={`transition-transform duration-200 ease-out ${
               zoomed
                 ? 'mx-auto w-full max-w-none rounded-lg object-contain'
-                : 'mx-auto max-h-[55vh] w-auto max-w-full rounded-lg object-contain'
-            }
+                : 'mx-auto max-h-[55vh] w-auto max-w-full rounded-lg object-contain hover:scale-[1.01]'
+            }`}
           />
         </button>
       </div>
@@ -152,43 +152,69 @@ export function PhotoPreviewModal({
                   </div>
                 )}
 
-                <div className="space-y-1.5 rounded-xl border border-[#EBE6DC] bg-[#FAF8F4] p-3 text-xs text-stone-600">
-                  {log.check_in_location_name && (
-                    <p className="flex items-start gap-1.5 font-medium text-stone-900">
-                      <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-700" />
-                      <span>{log.check_in_location_name}</span>
+                <div className="grid grid-cols-1 gap-2.5 rounded-xl border border-[#EBE6DC] bg-[#FAF8F4] p-3.5 text-xs text-stone-600 sm:grid-cols-2">
+                  <div>
+                    <p className="text-[11px] font-medium text-stone-400 uppercase">
+                      Jam Masuk
                     </p>
-                  )}
-                  {log.check_in_latitude !== null &&
-                    log.check_in_longitude !== null && (
-                      <p className="flex flex-wrap items-center gap-2 pl-5">
-                        <span className="font-mono text-[11px] text-stone-700">
-                          {log.check_in_dms ??
-                            `${log.check_in_latitude.toFixed(6)}, ${log.check_in_longitude.toFixed(6)}`}
-                          {log.check_in_gps_accuracy !== null
-                            ? ` (±${Math.round(log.check_in_gps_accuracy)}m)`
-                            : ''}
-                        </span>
-                        <a
-                          href={`https://www.google.com/maps?q=${log.check_in_latitude},${log.check_in_longitude}`}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 font-medium text-stone-800 underline decoration-stone-300 underline-offset-2 hover:text-stone-950"
-                        >
-                          Buka di Google Maps
-                          <ExternalLink className="h-3 w-3" />
-                        </a>
+                    <p className="mt-0.5 font-semibold text-stone-900 tabular-nums">
+                      {formatTimeId(log.check_in_at, checkInTimezone)}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-[11px] font-medium text-stone-400 uppercase">
+                      ID Perangkat
+                    </p>
+                    <p className="mt-0.5 flex items-center gap-1.5 font-medium text-stone-800">
+                      <Smartphone className="h-3.5 w-3.5 text-stone-400" />
+                      {formatDeviceShortLabel(log.check_in_device_hash)}
+                    </p>
+                  </div>
+                  <div className="sm:col-span-2">
+                    <p className="text-[11px] font-medium text-stone-400 uppercase">
+                      Kamera
+                    </p>
+                    <p className="mt-0.5 flex items-center gap-1.5 font-medium text-stone-800">
+                      <Camera className="h-3.5 w-3.5 shrink-0 text-stone-400" />
+                      <span>{log.check_in_camera_label ?? '-'}</span>
+                    </p>
+                  </div>
+                  {(log.check_in_location_name ||
+                    (log.check_in_latitude !== null &&
+                      log.check_in_longitude !== null)) && (
+                    <div className="border-t border-[#EBE6DC] pt-2.5 sm:col-span-2">
+                      <p className="text-[11px] font-medium text-stone-400 uppercase">
+                        Lokasi GPS Tercatat
                       </p>
-                    )}
-                  <p className="flex items-center gap-1.5">
-                    <Camera className="h-3.5 w-3.5 text-stone-400" />
-                    Kamera: {log.check_in_camera_label ?? '-'}
-                  </p>
-                  <p className="flex items-center gap-1.5">
-                    <Smartphone className="h-3.5 w-3.5 text-stone-400" />
-                    ID Perangkat:{' '}
-                    {formatDeviceShortLabel(log.check_in_device_hash)}
-                  </p>
+                      {log.check_in_location_name && (
+                        <p className="mt-0.5 flex items-start gap-1.5 font-medium text-stone-900">
+                          <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-700" />
+                          <span>{log.check_in_location_name}</span>
+                        </p>
+                      )}
+                      {log.check_in_latitude !== null &&
+                        log.check_in_longitude !== null && (
+                          <p className="mt-1 flex flex-wrap items-center gap-2 pl-5">
+                            <span className="font-mono text-[11px] text-stone-700">
+                              {log.check_in_dms ??
+                                `${log.check_in_latitude.toFixed(6)}, ${log.check_in_longitude.toFixed(6)}`}
+                              {log.check_in_gps_accuracy !== null
+                                ? ` (±${Math.round(log.check_in_gps_accuracy)}m)`
+                                : ''}
+                            </span>
+                            <a
+                              href={`https://www.google.com/maps?q=${log.check_in_latitude},${log.check_in_longitude}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 font-medium text-stone-800 underline decoration-stone-300 underline-offset-2 hover:text-stone-950"
+                            >
+                              Buka di Google Maps
+                              <ExternalLink className="h-3 w-3" />
+                            </a>
+                          </p>
+                        )}
+                    </div>
+                  )}
                 </div>
               </>
             )}
@@ -218,43 +244,69 @@ export function PhotoPreviewModal({
             )}
 
             {log.check_out_at && (
-              <div className="space-y-1.5 rounded-xl border border-[#EBE6DC] bg-[#FAF8F4] p-3 text-xs text-stone-600">
-                {log.check_out_location_name && (
-                  <p className="flex items-start gap-1.5 font-medium text-stone-900">
-                    <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-700" />
-                    <span>{log.check_out_location_name}</span>
+              <div className="grid grid-cols-1 gap-2.5 rounded-xl border border-[#EBE6DC] bg-[#FAF8F4] p-3.5 text-xs text-stone-600 sm:grid-cols-2">
+                <div>
+                  <p className="text-[11px] font-medium text-stone-400 uppercase">
+                    Jam Pulang
                   </p>
-                )}
-                {log.check_out_latitude !== null &&
-                  log.check_out_longitude !== null && (
-                    <p className="flex flex-wrap items-center gap-2 pl-5">
-                      <span className="font-mono text-[11px] text-stone-700">
-                        {log.check_out_dms ??
-                          `${log.check_out_latitude.toFixed(6)}, ${log.check_out_longitude.toFixed(6)}`}
-                        {log.check_out_gps_accuracy !== null
-                          ? ` (±${Math.round(log.check_out_gps_accuracy)}m)`
-                          : ''}
-                      </span>
-                      <a
-                        href={`https://www.google.com/maps?q=${log.check_out_latitude},${log.check_out_longitude}`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 font-medium text-stone-800 underline decoration-stone-300 underline-offset-2 hover:text-stone-950"
-                      >
-                        Buka di Google Maps
-                        <ExternalLink className="h-3 w-3" />
-                      </a>
+                  <p className="mt-0.5 font-semibold text-stone-900 tabular-nums">
+                    {formatTimeId(log.check_out_at, checkOutTimezone)}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-[11px] font-medium text-stone-400 uppercase">
+                    ID Perangkat
+                  </p>
+                  <p className="mt-0.5 flex items-center gap-1.5 font-medium text-stone-800">
+                    <Smartphone className="h-3.5 w-3.5 text-stone-400" />
+                    {formatDeviceShortLabel(log.check_out_device_hash)}
+                  </p>
+                </div>
+                <div className="sm:col-span-2">
+                  <p className="text-[11px] font-medium text-stone-400 uppercase">
+                    Kamera
+                  </p>
+                  <p className="mt-0.5 flex items-center gap-1.5 font-medium text-stone-800">
+                    <Camera className="h-3.5 w-3.5 shrink-0 text-stone-400" />
+                    <span>{log.check_out_camera_label ?? '-'}</span>
+                  </p>
+                </div>
+                {(log.check_out_location_name ||
+                  (log.check_out_latitude !== null &&
+                    log.check_out_longitude !== null)) && (
+                  <div className="border-t border-[#EBE6DC] pt-2.5 sm:col-span-2">
+                    <p className="text-[11px] font-medium text-stone-400 uppercase">
+                      Lokasi GPS Tercatat
                     </p>
-                  )}
-                <p className="flex items-center gap-1.5">
-                  <Camera className="h-3.5 w-3.5 text-stone-400" />
-                  Kamera: {log.check_out_camera_label ?? '-'}
-                </p>
-                <p className="flex items-center gap-1.5">
-                  <Smartphone className="h-3.5 w-3.5 text-stone-400" />
-                  ID Perangkat:{' '}
-                  {formatDeviceShortLabel(log.check_out_device_hash)}
-                </p>
+                    {log.check_out_location_name && (
+                      <p className="mt-0.5 flex items-start gap-1.5 font-medium text-stone-900">
+                        <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-700" />
+                        <span>{log.check_out_location_name}</span>
+                      </p>
+                    )}
+                    {log.check_out_latitude !== null &&
+                      log.check_out_longitude !== null && (
+                        <p className="mt-1 flex flex-wrap items-center gap-2 pl-5">
+                          <span className="font-mono text-[11px] text-stone-700">
+                            {log.check_out_dms ??
+                              `${log.check_out_latitude.toFixed(6)}, ${log.check_out_longitude.toFixed(6)}`}
+                            {log.check_out_gps_accuracy !== null
+                              ? ` (±${Math.round(log.check_out_gps_accuracy)}m)`
+                              : ''}
+                          </span>
+                          <a
+                            href={`https://www.google.com/maps?q=${log.check_out_latitude},${log.check_out_longitude}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 font-medium text-stone-800 underline decoration-stone-300 underline-offset-2 hover:text-stone-950"
+                          >
+                            Buka di Google Maps
+                            <ExternalLink className="h-3 w-3" />
+                          </a>
+                        </p>
+                      )}
+                  </div>
+                )}
               </div>
             )}
           </TabsContent>

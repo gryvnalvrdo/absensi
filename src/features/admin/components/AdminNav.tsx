@@ -8,9 +8,16 @@ import { Button } from '@/components/ui/button';
 import { ADMIN_PORTAL_PATH } from '@/lib/constants';
 
 const NAV_ITEMS = [
-  { href: '/admin', label: 'Rekap Absensi', icon: ClipboardList },
+  { href: '/admin', label: 'Rekap Harian', icon: ClipboardList },
   { href: '/admin/anggota', label: 'Data Anggota', icon: Users },
 ] as const;
+
+function getAdminInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return 'AD';
+  if (parts.length === 1) return parts[0]!.slice(0, 2).toUpperCase();
+  return `${parts[0]![0] ?? ''}${parts[1]![0] ?? ''}`.toUpperCase();
+}
 
 export function AdminNav({ adminName }: { adminName: string }) {
   const pathname = usePathname();
@@ -28,18 +35,20 @@ export function AdminNav({ adminName }: { adminName: string }) {
   };
 
   return (
-    <header className="border-b border-stone-800 bg-[#181715] text-stone-100">
-      <div className="mx-auto flex max-w-6xl flex-col gap-3 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between">
+    <header className="sticky top-0 z-30 border-b border-stone-800/90 bg-[#161513]/95 text-stone-100 backdrop-blur-md">
+      <div className="mx-auto flex max-w-6xl flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-stone-700 bg-stone-900 font-mono text-xs font-bold tracking-wider text-stone-100">
+            <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-stone-700/80 bg-gradient-to-br from-stone-800 to-stone-950 font-mono text-xs font-bold tracking-wider text-stone-100 shadow-xs">
               HR
             </div>
             <div>
               <p className="text-sm font-semibold tracking-tight text-stone-100">
                 Panel Admin Absensi
               </p>
-              <p className="text-xs text-stone-400">Masuk sebagai {adminName}</p>
+              <p className="text-[11px] text-stone-400">
+                Pemantauan Kehadiran Live
+              </p>
             </div>
           </div>
 
@@ -50,12 +59,13 @@ export function AdminNav({ adminName }: { adminName: string }) {
             disabled={signingOut}
             onClick={() => void handleLogout()}
             className="border-stone-700 bg-transparent text-stone-200 hover:bg-stone-800 hover:text-white sm:hidden"
+            aria-label="Keluar"
           >
             <LogOut className="h-3.5 w-3.5" />
           </Button>
         </div>
 
-        <nav className="flex items-center gap-1 rounded-lg bg-stone-900/90 p-1 ring-1 ring-stone-800">
+        <nav className="flex items-center gap-1 rounded-xl bg-stone-900/90 p-1 ring-1 ring-stone-800">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const isActive =
@@ -67,9 +77,9 @@ export function AdminNav({ adminName }: { adminName: string }) {
               <Link
                 key={item.href}
                 href={item.href}
-                className={`inline-flex h-8 flex-1 items-center justify-center gap-1.5 rounded-md px-3 text-xs font-medium transition-colors sm:flex-none sm:text-sm ${
+                className={`inline-flex h-8 flex-1 items-center justify-center gap-1.5 rounded-lg px-3.5 text-xs font-medium transition-all sm:flex-none sm:text-sm ${
                   isActive
-                    ? 'bg-stone-100 text-stone-900 shadow-xs'
+                    ? 'bg-[#F5F3EE] text-stone-900 shadow-xs'
                     : 'text-stone-400 hover:text-stone-100'
                 }`}
               >
@@ -80,7 +90,15 @@ export function AdminNav({ adminName }: { adminName: string }) {
           })}
         </nav>
 
-        <div className="hidden items-center gap-2 sm:flex">
+        <div className="hidden items-center gap-3 sm:flex">
+          <div className="flex items-center gap-2 rounded-full border border-stone-800 bg-stone-900/80 py-1 pr-3 pl-1.5">
+            <span className="flex h-6 w-6 items-center justify-center rounded-full bg-stone-700 font-mono text-[10px] font-semibold text-stone-100">
+              {getAdminInitials(adminName)}
+            </span>
+            <span className="text-xs font-medium text-stone-300">
+              {adminName}
+            </span>
+          </div>
           <Button
             type="button"
             variant="outline"

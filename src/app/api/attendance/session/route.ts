@@ -6,6 +6,7 @@ import {
   hasActualCheckOut,
   isCheckOutOnlyLog,
 } from '@/lib/attendance/dailyState';
+import { evaluateAttendanceScheduleWindow } from '@/lib/attendance/scheduleWindow';
 import {
   RATE_LIMIT_WINDOW_MS,
   SESSION_RATE_LIMIT_MAX,
@@ -136,6 +137,44 @@ export async function POST(request: Request) {
       return apiError('Gagal memeriksa data anggota.', 500);
     }
 
+    const effectiveTimezone = resolveIndonesianTimezone({
+      latitude: parsed.data.latitude,
+      longitude: parsed.data.longitude,
+      clientTimezone: parsed.data.clientTimezone,
+      fallbackTimezone: settings.timezone,
+    });
+
+    const now = new Date();
+    const { dateStr } = getLocalDateTimeParts(now, effectiveTimezone);
+
+    // 1. Penegakan jam absensi ketat sebelum membuat entitas/sesi baru
+    const scheduleEval = evaluateAttendanceScheduleWindow(
+      now,
+      parsed.data.actionType,
+      effectiveTimezone
+    );
+    if (!scheduleEval.allowed) {
+      return apiError(
+        scheduleEval.reason ?? 'Di luar jam absensi yang ditentukan.',
+        403
+      );
+    }
+
+    // 2. Cek konflik perangkat (1 perangkat = 1 orang/hari) SEBELUM mendaftarkan anggota baru
+    const deviceUsedByOther = await hasOtherEmployeeDeviceConflict(
+      adminClient,
+      dateStr,
+      existingResult.data?.id ?? null,
+      normalizedDeviceHash,
+      existingCookieId
+    );
+    if (deviceUsedByOther) {
+      return apiError(
+        'Perangkat ini sudah digunakan untuk absensi anggota lain hari ini. Satu perangkat hanya dapat digunakan oleh 1 anggota per hari untuk mencegah titip absen.',
+        403
+      );
+    }
+
     let employeeRecord = existingResult.data;
 
     if (!employeeRecord) {
@@ -146,7 +185,7 @@ export async function POST(request: Request) {
           position: normalizedPosition,
           is_active: true,
         })
-        .select('id, full_name, position, is_active, pin_hash')
+        .select('id, full_name, position, is_active')
         .single();
 
       if (createEmpErr || !createdEmp) {
@@ -162,16 +201,6 @@ export async function POST(request: Request) {
     } else if (!employeeRecord.is_active) {
       return apiError('Anggota sedang dinonaktifkan oleh Admin.', 403);
     }
-
-    const effectiveTimezone = resolveIndonesianTimezone({
-      latitude: parsed.data.latitude,
-      longitude: parsed.data.longitude,
-      clientTimezone: parsed.data.clientTimezone,
-      fallbackTimezone: settings.timezone,
-    });
-
-    const now = new Date();
-    const { dateStr } = getLocalDateTimeParts(now, effectiveTimezone);
 
     const { data: todayLogRaw, error: logError } = await adminClient
       .from('attendance_logs')
@@ -194,20 +223,6 @@ export async function POST(request: Request) {
 
     if (parsed.data.actionType === 'check_out' && hasActualCheckOut(todayLog)) {
       return apiError('Anda sudah melakukan absen pulang hari ini.', 409);
-    }
-
-    const deviceUsedByOther = await hasOtherEmployeeDeviceConflict(
-      adminClient,
-      dateStr,
-      employeeRecord.id,
-      normalizedDeviceHash,
-      existingCookieId
-    );
-    if (deviceUsedByOther) {
-      return apiError(
-        'Perangkat ini sudah digunakan untuk absensi anggota lain hari ini. Satu perangkat hanya dapat digunakan oleh 1 anggota per hari untuk mencegah titip absen.',
-        403
-      );
     }
 
     if (

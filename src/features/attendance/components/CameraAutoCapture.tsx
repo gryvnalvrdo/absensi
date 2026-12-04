@@ -60,9 +60,9 @@ export function CameraAutoCapture({
 }: CameraAutoCaptureProps) {
   const [isCameraRequested, setIsCameraRequested] = useState(false);
   const [countdown, setCountdown] = useState<number | null>(null);
-  const [phase, setPhase] = useState<
-    'ready' | 'requesting_session' | 'counting' | 'submitting'
-  >('ready');
+  const [phase, setPhase] = useState<'ready' | 'counting' | 'submitting'>(
+    'ready'
+  );
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isNetworkError, setIsNetworkError] = useState(false);
   const [pendingRetry, setPendingRetry] = useState<PendingSubmission | null>(
@@ -216,123 +216,154 @@ export function CameraAutoCapture({
 
     setErrorMessage(null);
     setIsNetworkError(false);
-    setPhase('requesting_session');
+    cameraFrameRef.current?.scrollIntoView({
+      behavior: 'smooth',
+      block: 'center',
+    });
 
-    try {
-      const sessionRes = await fetch('/api/attendance/session', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          fullName: normalizedName,
-          position: normalizedPosition,
-          actionType,
-          deviceHash: deviceHash.trim(),
-          clientTimezone: timezone,
-          latitude: geo.latitude!,
-          longitude: geo.longitude!,
-        }),
-      });
+    setPhase('counting');
+    setCountdown(COUNTDOWN_SECONDS);
 
+    let aborted = false;
+
+    const sessionPromise = fetch('/api/attendance/session', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        fullName: normalizedName,
+        position: normalizedPosition,
+        actionType,
+        deviceHash: deviceHash.trim(),
+        clientTimezone: timezone,
+        latitude: geo.latitude!,
+        longitude: geo.longitude!,
+      }),
+    }).then(async (sessionRes) => {
       const sessionJson = (await sessionRes.json()) as ApiResponse<{
         sessionToken: string;
         expiresAt: string;
         employee: EmployeePublic;
       }>;
+      return { sessionRes, sessionJson };
+    });
 
-      if (!sessionRes.ok || !sessionJson.success || !sessionJson.data) {
-        setPhase('ready');
-        setErrorMessage(
-          sessionJson.error ?? 'Gagal memulai sesi absensi kamera.'
-        );
-        if (sessionRes.status === 409) {
-          stopCamera();
-          setIsCameraRequested(false);
-          onConflictRefresh?.();
-        }
-        return;
-      }
-
-      const { sessionToken, employee } = sessionJson.data;
-      cameraFrameRef.current?.scrollIntoView({
-        behavior: 'smooth',
-        block: 'center',
-      });
-
-      setPhase('counting');
-      setCountdown(COUNTDOWN_SECONDS);
-
-      let remaining = COUNTDOWN_SECONDS;
+    const handleSessionFailure = (status: number, message?: string) => {
+      if (aborted) return;
+      aborted = true;
       if (countdownTimerRef.current !== null) {
         window.clearInterval(countdownTimerRef.current);
+        countdownTimerRef.current = null;
       }
+      setCountdown(null);
+      setPhase('ready');
+      setErrorMessage(message ?? 'Gagal memulai sesi absensi kamera.');
+      if (status === 409 || status === 403) {
+        stopCamera();
+        setIsCameraRequested(false);
+        onConflictRefresh?.();
+      }
+    };
 
-      countdownTimerRef.current = window.setInterval(() => {
-        remaining -= 1;
-        if (remaining > 0) {
-          setCountdown(remaining);
-          return;
+    sessionPromise.then(
+      ({ sessionRes, sessionJson }) => {
+        if (!sessionRes.ok || !sessionJson.success || !sessionJson.data) {
+          handleSessionFailure(sessionRes.status, sessionJson.error);
         }
-
+      },
+      () => {
+        if (aborted) return;
+        aborted = true;
         if (countdownTimerRef.current !== null) {
           window.clearInterval(countdownTimerRef.current);
           countdownTimerRef.current = null;
         }
         setCountdown(null);
+        setPhase('ready');
+        setErrorMessage(
+          'Koneksi internet terganggu saat menghubungi server. Periksa sinyal Anda lalu coba lagi.'
+        );
+      }
+    );
 
-        const videoEl = videoRef.current;
-        if (
-          !videoEl ||
-          videoEl.readyState < 2 ||
-          geo.latitude === null ||
-          geo.longitude === null
-        ) {
-          setPhase('ready');
-          setErrorMessage(
-            'Stream kamera terputus sebelum gambar diambil. Silakan coba lagi.'
-          );
-          return;
-        }
+    let remaining = COUNTDOWN_SECONDS;
+    if (countdownTimerRef.current !== null) {
+      window.clearInterval(countdownTimerRef.current);
+    }
 
-        void (async () => {
-          try {
-            const dms = geo.dmsText ?? `${geo.latitude!.toFixed(5)}, ${geo.longitude!.toFixed(5)}`;
-            const captured = await captureAndCompressFrame({
-              videoElement: videoEl,
-              employeeName: employee.full_name,
-              position: employee.position,
-              actionType,
-              locationText: geo.address ?? dms,
-              dmsCoords: dms,
-              timezone,
-            });
-            const capturedCameraLabel = cameraLabel;
-            stopCamera();
+    countdownTimerRef.current = window.setInterval(() => {
+      if (aborted) return;
+      remaining -= 1;
+      if (remaining > 0) {
+        setCountdown(remaining);
+        return;
+      }
 
-            await submitPayload({
-              sessionToken,
-              employee,
-              photo: captured,
-              latitude: geo.latitude!,
-              longitude: geo.longitude!,
-              accuracy: geo.accuracy,
-              cameraLabel: capturedCameraLabel,
-            });
-          } catch (captureErr) {
+      if (countdownTimerRef.current !== null) {
+        window.clearInterval(countdownTimerRef.current);
+        countdownTimerRef.current = null;
+      }
+      setCountdown(null);
+
+      void (async () => {
+        try {
+          const { sessionRes, sessionJson } = await sessionPromise;
+          if (aborted) return;
+
+          if (!sessionRes.ok || !sessionJson.success || !sessionJson.data) {
+            handleSessionFailure(sessionRes.status, sessionJson.error);
+            return;
+          }
+
+          const { sessionToken, employee } = sessionJson.data;
+          const videoEl = videoRef.current;
+          if (
+            !videoEl ||
+            videoEl.readyState < 2 ||
+            geo.latitude === null ||
+            geo.longitude === null
+          ) {
             setPhase('ready');
             setErrorMessage(
-              captureErr instanceof Error
-                ? captureErr.message
-                : 'Gagal mengambil foto dari kamera live.'
+              'Stream kamera terputus sebelum gambar diambil. Silakan coba lagi.'
             );
+            return;
           }
-        })();
-      }, 1000);
-    } catch {
-      setPhase('ready');
-      setErrorMessage(
-        'Koneksi internet terganggu saat menghubungi server. Periksa sinyal Anda lalu coba lagi.'
-      );
-    }
+
+          const dms =
+            geo.dmsText ??
+            `${geo.latitude.toFixed(5)}, ${geo.longitude.toFixed(5)}`;
+          const captured = await captureAndCompressFrame({
+            videoElement: videoEl,
+            employeeName: employee.full_name,
+            position: employee.position,
+            actionType,
+            locationText: geo.address ?? dms,
+            dmsCoords: dms,
+            timezone,
+          });
+          const capturedCameraLabel = cameraLabel;
+          stopCamera();
+
+          await submitPayload({
+            sessionToken,
+            employee,
+            photo: captured,
+            latitude: geo.latitude,
+            longitude: geo.longitude,
+            accuracy: geo.accuracy,
+            cameraLabel: capturedCameraLabel,
+          });
+        } catch (captureErr) {
+          if (aborted) return;
+          setPhase('ready');
+          setErrorMessage(
+            captureErr instanceof Error
+              ? captureErr.message
+              : 'Gagal mengambil foto dari kamera live.'
+          );
+        }
+      })();
+    }, 1000);
   };
 
   const isCheckIn = actionType === 'check_in';
@@ -412,6 +443,9 @@ export function CameraAutoCapture({
                   variant="outline"
                   disabled={phase === 'submitting'}
                   onClick={() => {
+                    if (pendingRetry.photo.previewDataUrl.startsWith('blob:')) {
+                      URL.revokeObjectURL(pendingRetry.photo.previewDataUrl);
+                    }
                     setPendingRetry(null);
                     setErrorMessage(null);
                     setIsCameraRequested(true);
@@ -540,15 +574,10 @@ export function CameraAutoCapture({
                 : 'bg-emerald-800 hover:bg-emerald-900'
             }`}
           >
-            {phase === 'requesting_session' ? (
+            {phase === 'counting' ? (
               <>
-                <Loader2 className="mr-2 h-5 w-5 animate-spin" />
-                Menyiapkan...
-              </>
-            ) : phase === 'counting' ? (
-              <>
-                <Camera className="mr-2 h-5 w-5" />
-                Mengambil Foto ({countdown ?? 1})...
+                <span className="mr-2 h-2.5 w-2.5 animate-pulse rounded-full bg-emerald-400" />
+                Mengambil Foto ({countdown ?? 1}s)...
               </>
             ) : phase === 'submitting' ? (
               <>

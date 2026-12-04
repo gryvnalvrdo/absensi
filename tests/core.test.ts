@@ -7,6 +7,10 @@ import {
   isCheckOutOnlyLog,
 } from '../src/lib/attendance/dailyState';
 import {
+  evaluateAttendanceScheduleWindow,
+  getScheduleWindowSnapshot,
+} from '../src/lib/attendance/scheduleWindow';
+import {
   calculateWorkDurationMinutes,
   formatTimeId,
   formatWorkDurationId,
@@ -32,6 +36,10 @@ import { validateUploadedImage } from '../src/lib/security/imageValidator';
 import { isSameOriginRequest } from '../src/lib/security/originCheck';
 import { checkRateLimit, resetRateLimitStore } from '../src/lib/security/rateLimit';
 import { detectVirtualCamera } from '../src/lib/security/virtualCamera';
+import {
+  escapeTelegramHtml,
+  isValidSecretToken,
+} from '../src/lib/telegram/security';
 import type { AttendanceLog } from '../src/types/attendance';
 
 test('isValidCoordinate accepts valid coords and rejects out-of-range or (0,0)', () => {
@@ -352,4 +360,117 @@ test('deviceBinding enforces same-device check-out and 1-device-1-person matchin
     doesStoredTokenMatchDevice(stored, 'brandnewhash7777', cookieB),
     false
   );
+});
+
+test('evaluateAttendanceScheduleWindow enforces 08:30-09:00 check-in and >= 17:00 check-out across Indonesian timezones', () => {
+  // WITA = UTC+8:
+  // 08:29:59 WITA = 00:29:59Z -> closed
+  assert.equal(
+    evaluateAttendanceScheduleWindow(
+      new Date('2026-12-04T00:29:59Z'),
+      'check_in',
+      'Asia/Makassar'
+    ).allowed,
+    false
+  );
+  // 08:30:00 WITA = 00:30:00Z -> open
+  assert.equal(
+    evaluateAttendanceScheduleWindow(
+      new Date('2026-12-04T00:30:00Z'),
+      'check_in',
+      'Asia/Makassar'
+    ).allowed,
+    true
+  );
+  // 09:00:59 WITA = 01:00:59Z -> still open
+  assert.equal(
+    evaluateAttendanceScheduleWindow(
+      new Date('2026-12-04T01:00:59Z'),
+      'check_in',
+      'Asia/Makassar'
+    ).allowed,
+    true
+  );
+  // 09:01:00 WITA = 01:01:00Z -> closed without submit grace, open with submit grace
+  assert.equal(
+    evaluateAttendanceScheduleWindow(
+      new Date('2026-12-04T01:01:00Z'),
+      'check_in',
+      'Asia/Makassar'
+    ).allowed,
+    false
+  );
+  assert.equal(
+    evaluateAttendanceScheduleWindow(
+      new Date('2026-12-04T01:01:30Z'),
+      'check_in',
+      'Asia/Makassar',
+      { allowCheckInSubmitGrace: true }
+    ).allowed,
+    true
+  );
+  assert.equal(
+    evaluateAttendanceScheduleWindow(
+      new Date('2026-12-04T01:02:30Z'),
+      'check_in',
+      'Asia/Makassar',
+      { allowCheckInSubmitGrace: true }
+    ).allowed,
+    false
+  );
+
+  // Check-out at 16:59:59 WITA = 08:59:59Z -> closed; 17:00:00 WITA = 09:00:00Z -> open
+  assert.equal(
+    evaluateAttendanceScheduleWindow(
+      new Date('2026-12-04T08:59:59Z'),
+      'check_out',
+      'Asia/Makassar'
+    ).allowed,
+    false
+  );
+  assert.equal(
+    evaluateAttendanceScheduleWindow(
+      new Date('2026-12-04T09:00:00Z'),
+      'check_out',
+      'Asia/Makassar'
+    ).allowed,
+    true
+  );
+
+  // At 01:00:00Z: WITA is 09:00 (check-in open), WIB is 08:00 (too early), WIT is 10:00 (closed)
+  const snapWita = getScheduleWindowSnapshot(
+    new Date('2026-12-04T01:00:00Z'),
+    'Asia/Makassar'
+  );
+  const snapWib = getScheduleWindowSnapshot(
+    new Date('2026-12-04T01:00:00Z'),
+    'Asia/Jakarta'
+  );
+  const snapWit = getScheduleWindowSnapshot(
+    new Date('2026-12-04T01:00:00Z'),
+    'Asia/Jayapura'
+  );
+  assert.equal(snapWita.checkInOpen, true);
+  assert.equal(snapWib.checkInOpen, false);
+  assert.equal(snapWit.checkInOpen, false);
+  assert.equal(snapWita.checkOutOpen, false);
+});
+
+test('Telegram helpers sanitize HTML and verify secret tokens safely', () => {
+  assert.equal(
+    escapeTelegramHtml('<script>alert("x")</script> & A > B'),
+    '&lt;script&gt;alert("x")&lt;/script&gt; &amp; A &gt; B'
+  );
+
+  assert.equal(
+    isValidSecretToken('super-secret-token-123', 'super-secret-token-123'),
+    true
+  );
+  assert.equal(
+    isValidSecretToken('wrong-secret-token-123', 'super-secret-token-123'),
+    false
+  );
+  assert.equal(isValidSecretToken('short', 'short'), false);
+  assert.equal(isValidSecretToken(null, 'super-secret-token-123'), false);
+  assert.equal(isValidSecretToken('super-secret-token-123', undefined), false);
 });

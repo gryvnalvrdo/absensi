@@ -1,0 +1,11 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "schedules": {
+    "daily-telegram-summary": {
+      "schedule": "0 18 * * *",
+      "timezone": "Asia/Makassar",
+      "path": "/api/telegram/daily-summary",
+      "requestMethod": "GET"
+    }
+  }
+}

@@ -123,6 +123,12 @@ export interface AttendanceStatusResponse {
   actionType: AttendanceActionType | null;
   canSubmit: boolean;
   blockReason: string | null;
+  schedule: {
+    checkInOpen: boolean;
+    checkOutOpen: boolean;
+    checkInReason: string | null;
+    checkOutReason: string | null;
+  };
   todayLog: PublicTodayLogSummary | null;
   workDurationMinutes: number | null;
   serverNow: string;

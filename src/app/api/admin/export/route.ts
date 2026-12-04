@@ -37,6 +37,16 @@ export async function GET(request: Request) {
       );
     }
 
+    const fromMs = new Date(`${fromDate}T00:00:00Z`).getTime();
+    const toMs = new Date(`${toDate}T00:00:00Z`).getTime();
+    const rangeDays = Math.round((toMs - fromMs) / 86_400_000) + 1;
+    if (!Number.isFinite(rangeDays) || rangeDays > 93) {
+      return apiError(
+        'Rentang tanggal ekspor maksimal 93 hari per unduhan.',
+        400
+      );
+    }
+
     const adminClient = createAdminSupabaseClient();
     const [employeesResult, logsResult] = await Promise.all([
       adminClient.from('employees').select('id, full_name, position'),
