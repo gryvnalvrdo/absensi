@@ -1,4 +1,9 @@
 import {
+  DEFAULT_ATTENDANCE_POLICY,
+  parseClockToSeconds,
+  type PublicSchedulePolicy,
+} from '@/lib/attendance/policyConfig';
+import {
   getLocalDateTimeParts,
   getTimezoneShortLabel,
 } from '@/lib/date/timeHelper';
@@ -45,27 +50,81 @@ export function formatWaitDurationId(remainingSeconds: number): string {
   return `${minutes} menit lagi`;
 }
 
+function resolveScheduleBounds(policy?: Partial<PublicSchedulePolicy>) {
+  const enforce = policy?.enforceSchedule ?? DEFAULT_ATTENDANCE_POLICY.enforceSchedule;
+  const checkInStartTime =
+    policy?.checkInStartTime &&
+    parseClockToSeconds(policy.checkInStartTime) !== null
+      ? policy.checkInStartTime
+      : DEFAULT_ATTENDANCE_POLICY.checkInStartTime;
+  const checkInEndTime =
+    policy?.checkInEndTime && parseClockToSeconds(policy.checkInEndTime) !== null
+      ? policy.checkInEndTime
+      : DEFAULT_ATTENDANCE_POLICY.checkInEndTime;
+  const checkOutStartTime =
+    policy?.checkOutStartTime &&
+    parseClockToSeconds(policy.checkOutStartTime) !== null
+      ? policy.checkOutStartTime
+      : DEFAULT_ATTENDANCE_POLICY.checkOutStartTime;
+
+  const checkInStartSec =
+    parseClockToSeconds(checkInStartTime) ?? CHECK_IN_START_SECONDS;
+  const checkInEndBaseSec =
+    parseClockToSeconds(checkInEndTime) ?? 9 * 3600;
+  const checkInEndSec = checkInEndBaseSec + 59;
+  const checkInGraceEndSec = checkInEndBaseSec + 149;
+  const checkOutStartSec =
+    parseClockToSeconds(checkOutStartTime) ?? CHECK_OUT_START_SECONDS;
+
+  return {
+    enforce,
+    checkInStartTime,
+    checkInEndTime,
+    checkOutStartTime,
+    checkInStartSec,
+    checkInEndSec,
+    checkInGraceEndSec,
+    checkOutStartSec,
+  };
+}
+
 export function evaluateAttendanceScheduleWindow(
   now: Date,
   actionType: AttendanceActionType,
   timezone: string,
-  options?: { allowCheckInSubmitGrace?: boolean }
+  options?: {
+    allowCheckInSubmitGrace?: boolean;
+    policy?: Partial<PublicSchedulePolicy>;
+  }
 ): ScheduleEvaluationResult {
+  const bounds = resolveScheduleBounds(options?.policy);
+
+  if (!bounds.enforce) {
+    return {
+      allowed: true,
+      reason: null,
+      windowLabel: 'Fleksibel',
+      opensInSeconds: null,
+      waitText: null,
+    };
+  }
+
   const { timeSeconds } = getLocalDateTimeParts(now, timezone);
   const tzLabel = getTimezoneShortLabel(timezone);
 
   if (actionType === 'check_in') {
+    const windowLabel = `${bounds.checkInStartTime} – ${bounds.checkInEndTime}`;
     const endLimit = options?.allowCheckInSubmitGrace
-      ? CHECK_IN_GRACE_END_SECONDS
-      : CHECK_IN_END_SECONDS;
+      ? bounds.checkInGraceEndSec
+      : bounds.checkInEndSec;
 
-    if (timeSeconds < CHECK_IN_START_SECONDS) {
-      const remaining = CHECK_IN_START_SECONDS - timeSeconds;
+    if (timeSeconds < bounds.checkInStartSec) {
+      const remaining = bounds.checkInStartSec - timeSeconds;
       const waitText = formatWaitDurationId(remaining);
       return {
         allowed: false,
-        reason: `Absen masuk dibuka pukul 08:30 – 09:00 ${tzLabel} (terbuka dalam ${waitText}).`,
-        windowLabel: '08:30 – 09:00',
+        reason: `Absen masuk dibuka pukul ${windowLabel} ${tzLabel} (terbuka dalam ${waitText}).`,
+        windowLabel,
         opensInSeconds: remaining,
         waitText,
       };
@@ -74,8 +133,8 @@ export function evaluateAttendanceScheduleWindow(
     if (timeSeconds > endLimit) {
       return {
         allowed: false,
-        reason: `Batas waktu absen masuk hari ini (08:30 – 09:00 ${tzLabel}) telah berakhir.`,
-        windowLabel: '08:30 – 09:00',
+        reason: `Batas waktu absen masuk hari ini (${windowLabel} ${tzLabel}) telah berakhir.`,
+        windowLabel,
         opensInSeconds: null,
         waitText: null,
       };
@@ -84,19 +143,20 @@ export function evaluateAttendanceScheduleWindow(
     return {
       allowed: true,
       reason: null,
-      windowLabel: '08:30 – 09:00',
+      windowLabel,
       opensInSeconds: null,
       waitText: null,
     };
   }
 
-  if (timeSeconds < CHECK_OUT_START_SECONDS) {
-    const remaining = CHECK_OUT_START_SECONDS - timeSeconds;
+  const outLabel = `Mulai ${bounds.checkOutStartTime}`;
+  if (timeSeconds < bounds.checkOutStartSec) {
+    const remaining = bounds.checkOutStartSec - timeSeconds;
     const waitText = formatWaitDurationId(remaining);
     return {
       allowed: false,
-      reason: `Absen pulang baru dapat dilakukan mulai pukul 17:00 ${tzLabel} (terbuka dalam ${waitText}).`,
-      windowLabel: 'Mulai 17:00',
+      reason: `Absen pulang baru dapat dilakukan mulai pukul ${bounds.checkOutStartTime} ${tzLabel} (terbuka dalam ${waitText}).`,
+      windowLabel: outLabel,
       opensInSeconds: remaining,
       waitText,
     };
@@ -105,7 +165,7 @@ export function evaluateAttendanceScheduleWindow(
   return {
     allowed: true,
     reason: null,
-    windowLabel: 'Mulai 17:00',
+    windowLabel: outLabel,
     opensInSeconds: null,
     waitText: null,
   };
@@ -113,13 +173,17 @@ export function evaluateAttendanceScheduleWindow(
 
 export function getScheduleWindowSnapshot(
   now: Date,
-  timezone: string
+  timezone: string,
+  policy?: Partial<PublicSchedulePolicy>
 ): ScheduleWindowSnapshot {
-  const checkIn = evaluateAttendanceScheduleWindow(now, 'check_in', timezone);
+  const checkIn = evaluateAttendanceScheduleWindow(now, 'check_in', timezone, {
+    policy,
+  });
   const checkOut = evaluateAttendanceScheduleWindow(
     now,
     'check_out',
-    timezone
+    timezone,
+    { policy }
   );
 
   return {

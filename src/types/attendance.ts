@@ -1,4 +1,5 @@
 import type { DailyCompletionStatus } from '@/lib/attendance/dailyState';
+import type { PublicSchedulePolicy } from '@/lib/attendance/policyConfig';
 
 export type { DailyCompletionStatus };
 
@@ -51,6 +52,7 @@ export interface AppSettings {
 export interface PublicOfficeSettings {
   office_name: string;
   timezone: string;
+  schedulePolicy?: PublicSchedulePolicy;
 }
 
 export interface PublicTodayLogSummary {
@@ -128,6 +130,8 @@ export interface AttendanceStatusResponse {
     checkOutOpen: boolean;
     checkInReason: string | null;
     checkOutReason: string | null;
+    checkInLabel?: string;
+    checkOutLabel?: string;
     checkInOpensInSeconds?: number | null;
     checkOutOpensInSeconds?: number | null;
     checkInWaitText?: string | null;

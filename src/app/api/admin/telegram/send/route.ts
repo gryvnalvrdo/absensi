@@ -83,7 +83,11 @@ export async function POST(request: Request) {
     );
 
     const results = await Promise.all(
-      targets.map((chatId) => sendTelegramMessage(chatId, summary.text))
+      targets.map((chatId) =>
+        sendTelegramMessage(chatId, summary.text, {
+          replyMarkup: summary.replyMarkup,
+        })
+      )
     );
 
     const sentCount = results.filter((r) => r.ok).length;

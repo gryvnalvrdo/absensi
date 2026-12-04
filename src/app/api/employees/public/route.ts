@@ -1,13 +1,14 @@
 import { apiError, apiOk } from '@/lib/apiResponse';
 import {
+  loadAttendancePolicy,
+  toPublicSchedulePolicy,
+} from '@/lib/attendance/policyStore';
+import {
   attachDeviceCookie,
   resolveOrCreateDeviceCookie,
 } from '@/lib/security/deviceBinding';
 import { isSupabaseAdminConfigured } from '@/lib/supabase/env';
-import {
-  fetchAppSettings,
-  toPublicOfficeSettings,
-} from '@/lib/supabase/settingsHelper';
+import { fetchAppSettings } from '@/lib/supabase/settingsHelper';
 
 export async function GET(request: Request) {
   if (!isSupabaseAdminConfigured()) {
@@ -18,11 +19,18 @@ export async function GET(request: Request) {
   }
 
   try {
-    const settings = await fetchAppSettings();
+    const [settings, policy] = await Promise.all([
+      fetchAppSettings(),
+      loadAttendancePolicy(),
+    ]);
     const { cookieId, isNew } = resolveOrCreateDeviceCookie(request);
 
     const response = apiOk({
-      settings: toPublicOfficeSettings(settings),
+      settings: {
+        office_name: policy.companyName,
+        timezone: settings.timezone,
+        schedulePolicy: toPublicSchedulePolicy(policy),
+      },
       serverNow: new Date().toISOString(),
     });
     return isNew ? attachDeviceCookie(response, cookieId) : response;

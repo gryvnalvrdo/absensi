@@ -63,6 +63,7 @@ export function AttendanceFlow() {
     statusData !== null &&
     statusData.phase === 'completed';
 
+  const schedulePolicy = settings?.schedulePolicy;
   const fallbackTzForSchedule =
     statusData?.effectiveTimezone ??
     browserTimezone ??
@@ -70,7 +71,11 @@ export function AttendanceFlow() {
     'Asia/Makassar';
   const liveSchedule =
     liveClockMs !== null
-      ? getScheduleWindowSnapshot(new Date(liveClockMs), fallbackTzForSchedule)
+      ? getScheduleWindowSnapshot(
+          new Date(liveClockMs),
+          fallbackTzForSchedule,
+          schedulePolicy
+        )
       : null;
   const effectiveSchedule = statusData?.schedule ?? liveSchedule;
 
@@ -299,7 +304,11 @@ export function AttendanceFlow() {
 
   const activeScheduleForTz =
     liveClockMs !== null
-      ? getScheduleWindowSnapshot(new Date(liveClockMs), activeTimezone)
+      ? getScheduleWindowSnapshot(
+          new Date(liveClockMs),
+          activeTimezone,
+          schedulePolicy
+        )
       : effectiveSchedule;
 
   const scheduleClosedReason =
@@ -375,38 +384,51 @@ export function AttendanceFlow() {
             variant="hero"
           />
           <div className="flex flex-wrap items-center justify-center gap-2 border-t border-zinc-100 pt-3">
-            <span
-              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium ${
-                effectiveSchedule?.checkInOpen
-                  ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
-                  : 'border-zinc-200 bg-zinc-50 text-zinc-500'
-              }`}
-            >
-              <span
-                className={`h-1.5 w-1.5 rounded-full ${
-                  effectiveSchedule?.checkInOpen
-                    ? 'animate-pulse bg-emerald-500'
-                    : 'bg-zinc-400'
-                }`}
-              />
-              Masuk 08:30–09:00
-            </span>
-            <span
-              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium ${
-                effectiveSchedule?.checkOutOpen
-                  ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
-                  : 'border-zinc-200 bg-zinc-50 text-zinc-500'
-              }`}
-            >
-              <span
-                className={`h-1.5 w-1.5 rounded-full ${
-                  effectiveSchedule?.checkOutOpen
-                    ? 'animate-pulse bg-emerald-500'
-                    : 'bg-zinc-400'
-                }`}
-              />
-              Pulang ≥ 17:00
-            </span>
+            {schedulePolicy && !schedulePolicy.enforceSchedule ? (
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-[11px] font-medium text-emerald-800">
+                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" />
+                Jadwal Fleksibel (Aktif 24 Jam)
+              </span>
+            ) : (
+              <>
+                <span
+                  className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium ${
+                    effectiveSchedule?.checkInOpen
+                      ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                      : 'border-zinc-200 bg-zinc-50 text-zinc-500'
+                  }`}
+                >
+                  <span
+                    className={`h-1.5 w-1.5 rounded-full ${
+                      effectiveSchedule?.checkInOpen
+                        ? 'animate-pulse bg-emerald-500'
+                        : 'bg-zinc-400'
+                    }`}
+                  />
+                  Masuk{' '}
+                  {schedulePolicy
+                    ? `${schedulePolicy.checkInStartTime}–${schedulePolicy.checkInEndTime}`
+                    : '08:30–09:00'}
+                </span>
+                <span
+                  className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium ${
+                    effectiveSchedule?.checkOutOpen
+                      ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                      : 'border-zinc-200 bg-zinc-50 text-zinc-500'
+                  }`}
+                >
+                  <span
+                    className={`h-1.5 w-1.5 rounded-full ${
+                      effectiveSchedule?.checkOutOpen
+                        ? 'animate-pulse bg-emerald-500'
+                        : 'bg-zinc-400'
+                    }`}
+                  />
+                  Pulang ≥{' '}
+                  {schedulePolicy?.checkOutStartTime ?? '17:00'}
+                </span>
+              </>
+            )}
           </div>
         </section>
 
@@ -442,6 +464,7 @@ export function AttendanceFlow() {
               liveSchedule?.checkOutWaitText ??
               null
             }
+            checkOutStartTime={schedulePolicy?.checkOutStartTime ?? '17:00'}
             onStartCheckOut={() => {
               const targetName = justSubmitted.result.employee.full_name;
               setJustSubmitted(null);
@@ -481,6 +504,7 @@ export function AttendanceFlow() {
               liveSchedule?.checkOutWaitText ??
               null
             }
+            checkOutStartTime={schedulePolicy?.checkOutStartTime ?? '17:00'}
             onResetIdentity={
               isWaitingForCheckOut ? handleResetIdentity : undefined
             }

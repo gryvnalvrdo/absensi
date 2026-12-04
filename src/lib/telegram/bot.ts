@@ -48,6 +48,32 @@ export type TelegramSummaryFilter =
   | 'check_in_only'
   | 'absent';
 
+export interface TelegramInlineKeyboardMarkup {
+  inline_keyboard: Array<Array<{ text: string; callback_data: string }>>;
+}
+
+const TELEGRAM_DIVIDER = '──────────────';
+
+export function buildTelegramSummaryKeyboard(
+  dateStr: string
+): TelegramInlineKeyboardMarkup {
+  const prevDateStr = shiftIsoDateString(dateStr, -1);
+  return {
+    inline_keyboard: [
+      [
+        { text: 'Pagi', callback_data: `v:morning:${dateStr}` },
+        { text: 'Rekap', callback_data: `v:all:${dateStr}` },
+        { text: 'Blm Pulang', callback_data: `v:check_in_only:${dateStr}` },
+      ],
+      [
+        { text: 'Blm Absen', callback_data: `v:absent:${dateStr}` },
+        { text: 'Kemarin', callback_data: `v:all:${prevDateStr}` },
+        { text: 'Refresh', callback_data: `v:refresh:${dateStr}` },
+      ],
+    ],
+  };
+}
+
 export function isTelegramConfigured(config?: TelegramBotConfig): {
   configured: boolean;
   missing: string[];
@@ -76,7 +102,8 @@ export function isTelegramConfigured(config?: TelegramBotConfig): {
 
 export async function sendTelegramMessage(
   chatId: string,
-  htmlText: string
+  htmlText: string,
+  options?: { replyMarkup?: TelegramInlineKeyboardMarkup }
 ): Promise<{ ok: boolean; error?: string }> {
   const token = process.env.TELEGRAM_BOT_TOKEN?.trim();
   if (!token) {
@@ -88,7 +115,8 @@ export async function sendTelegramMessage(
     return { ok: false, error: 'Pesan Telegram kosong.' };
   }
 
-  for (const chunk of chunks) {
+  for (let i = 0; i < chunks.length; i += 1) {
+    const isLast = i === chunks.length - 1;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 8000);
 
@@ -100,9 +128,12 @@ export async function sendTelegramMessage(
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             chat_id: chatId,
-            text: chunk,
+            text: chunks[i],
             parse_mode: 'HTML',
             disable_web_page_preview: true,
+            ...(isLast && options?.replyMarkup
+              ? { reply_markup: options.replyMarkup }
+              : {}),
           }),
           signal: controller.signal,
           cache: 'no-store',
@@ -135,6 +166,92 @@ export async function sendTelegramMessage(
   return { ok: true };
 }
 
+export async function editTelegramMessage(
+  chatId: string,
+  messageId: number,
+  htmlText: string,
+  replyMarkup?: TelegramInlineKeyboardMarkup
+): Promise<{ ok: boolean; error?: string }> {
+  const token = process.env.TELEGRAM_BOT_TOKEN?.trim();
+  if (!token) {
+    return { ok: false, error: 'TELEGRAM_BOT_TOKEN belum dikonfigurasi.' };
+  }
+
+  const chunks = splitTelegramHtmlChunks(htmlText, 3800);
+  if (chunks.length !== 1) {
+    return sendTelegramMessage(chatId, htmlText, { replyMarkup });
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
+
+  try {
+    const res = await fetch(
+      `https://api.telegram.org/bot${token}/editMessageText`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          chat_id: chatId,
+          message_id: messageId,
+          text: chunks[0],
+          parse_mode: 'HTML',
+          disable_web_page_preview: true,
+          ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
+        }),
+        signal: controller.signal,
+        cache: 'no-store',
+      }
+    );
+
+    const json = (await res.json()) as {
+      ok?: boolean;
+      description?: string;
+    };
+    if (!res.ok || !json.ok) {
+      if (json.description?.toLowerCase().includes('message is not modified')) {
+        return { ok: true };
+      }
+      return {
+        ok: false,
+        error: json.description ?? `Telegram HTTP ${res.status}`,
+      };
+    }
+    return { ok: true };
+  } catch (err) {
+    return {
+      ok: false,
+      error:
+        err instanceof Error ? err.message : 'Gagal memperbarui pesan Telegram.',
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function answerCallbackQuery(
+  callbackQueryId: string,
+  text?: string
+): Promise<void> {
+  const token = process.env.TELEGRAM_BOT_TOKEN?.trim();
+  if (!token) return;
+
+  try {
+    await fetch(`https://api.telegram.org/bot${token}/answerCallbackQuery`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        callback_query_id: callbackQueryId,
+        ...(text ? { text } : {}),
+      }),
+      signal: AbortSignal.timeout(4000),
+      cache: 'no-store',
+    });
+  } catch {
+    // Abaikan timeout answerCallbackQuery
+  }
+}
+
 function formatComparisonDelta(todayCount: number, prevCount: number): string {
   const diff = todayCount - prevCount;
   if (diff > 0) return `+${diff} vs kemarin`;
@@ -142,11 +259,25 @@ function formatComparisonDelta(todayCount: number, prevCount: number): string {
   return 'Sama dengan kemarin';
 }
 
+function wrapExpandableIfLong(entryLines: string[]): string[] {
+  if (entryLines.length <= 5) {
+    return entryLines;
+  }
+  return [
+    '<blockquote expandable>' + entryLines.join('\n') + '</blockquote>',
+  ];
+}
+
 export async function buildDailyTelegramSummary(
   targetDateStr?: string,
   filter: TelegramSummaryFilter = 'all',
   configOverride?: TelegramBotConfig
-): Promise<{ date: string; text: string; stats: AdminDailyStats }> {
+): Promise<{
+  date: string;
+  text: string;
+  stats: AdminDailyStats;
+  replyMarkup: TelegramInlineKeyboardMarkup;
+}> {
   const config = configOverride ?? (await loadTelegramConfig());
   const fallbackTimezone = config.timezone;
   const dateStr =
@@ -298,28 +429,27 @@ export async function buildDailyTelegramSummary(
 
     lines.push(`<b>${morningHeader}</b>`);
     lines.push(fullDateLabel);
-    lines.push('');
-    lines.push('<b>Ringkasan</b>');
+    lines.push(TELEGRAM_DIVIDER);
     lines.push(
-      `• Sudah Masuk: <b>${checkedInItems.length} / ${stats.totalActiveEmployees}</b> (${attendancePct}%)`
+      `🟢 Sudah Masuk: <b>${checkedInItems.length} / ${stats.totalActiveEmployees}</b> (${attendancePct}%)`
     );
-    lines.push(`• Belum Absen: <b>${absentItems.length}</b>`);
+    lines.push(`⚪ Belum Absen: <b>${absentItems.length}</b>`);
     if (config.includeYesterdayComparison) {
       lines.push(
-        `• Perbandingan (${prevShortDate}): <b>${checkedInItems.length}</b> vs <b>${yesterdayCheckInIds.size}</b> (${deltaText})`
+        `📊 vs Kemarin (${prevShortDate}): <b>${checkedInItems.length}</b> vs <b>${yesterdayCheckInIds.size}</b> (${deltaText})`
       );
     }
+
     lines.push('');
     lines.push(`<b>Sudah Masuk (${checkedInItems.length})</b>`);
     if (checkedInItems.length === 0) {
-      lines.push('Belum ada anggota yang absen masuk hari ini.');
+      lines.push('Belum ada anggota yang absen masuk.');
     } else {
-      checkedInItems.forEach((item, idx) => {
+      const checkedEntries = checkedInItems.map((item, idx) => {
         const masuk = formatTimeId(item.log!.check_in_at, item.inTz, true);
-        lines.push(
-          `${idx + 1}. <b>${item.nameDisplay}</b> — <code>${masuk}</code>\n   <i>${item.posDisplay}</i>`
-        );
+        return `${idx + 1}. <b>${item.nameDisplay}</b> — <code>${masuk}</code>\n   <i>${item.posDisplay}</i>`;
       });
+      lines.push(...wrapExpandableIfLong(checkedEntries));
     }
 
     lines.push('');
@@ -341,24 +471,25 @@ export async function buildDailyTelegramSummary(
     const pendingOut = items.filter((i) => i.status === 'check_in_only');
     lines.push('<b>BELUM ABSEN PULANG</b>');
     lines.push(fullDateLabel);
-    lines.push(`Jumlah: <b>${pendingOut.length}</b> orang\n`);
+    lines.push(TELEGRAM_DIVIDER);
+    lines.push(`🟡 Total: <b>${pendingOut.length}</b> orang\n`);
     if (pendingOut.length === 0) {
-      lines.push('Semua anggota yang masuk sudah melakukan absen pulang.');
+      lines.push('Semua anggota yang masuk sudah absen pulang.');
     } else {
-      pendingOut.forEach((item, idx) => {
+      const outEntries = pendingOut.map((item, idx) => {
         const masuk = formatTimeId(item.log!.check_in_at, item.inTz, true);
-        lines.push(
-          `${idx + 1}. <b>${item.nameDisplay}</b> — Masuk <code>${masuk}</code>\n   <i>${item.posDisplay}</i>`
-        );
+        return `${idx + 1}. <b>${item.nameDisplay}</b> — Masuk <code>${masuk}</code>\n   <i>${item.posDisplay}</i>`;
       });
+      lines.push(...outEntries);
     }
   } else if (filter === 'absent') {
     const absentItems = items.filter((i) => i.status === 'absent');
-    lines.push('<b>BELUM ABSEN HARI INI</b>');
+    lines.push('<b>BELUM ABSEN</b>');
     lines.push(fullDateLabel);
-    lines.push(`Jumlah: <b>${absentItems.length}</b> orang\n`);
+    lines.push(TELEGRAM_DIVIDER);
+    lines.push(`⚪ Total: <b>${absentItems.length}</b> orang\n`);
     if (absentItems.length === 0) {
-      lines.push('Seluruh anggota aktif sudah tercatat absensinya hari ini.');
+      lines.push('Seluruh anggota aktif sudah tercatat absensinya.');
     } else {
       absentItems.forEach((item, idx) => {
         const prevTag =
@@ -386,28 +517,27 @@ export async function buildDailyTelegramSummary(
 
     lines.push(`<b>${eveningHeader}</b>`);
     lines.push(fullDateLabel);
-    lines.push('');
-    lines.push('<b>Ringkasan</b>');
+    lines.push(TELEGRAM_DIVIDER);
     if (config.includeYesterdayComparison) {
       lines.push(
-        `• Total Hadir: <b>${totalPresentToday} / ${stats.totalActiveEmployees}</b> (${prevShortDate}: <b>${yesterdayCheckInIds.size}</b>, ${deltaText})`
+        `📊 Hadir: <b>${totalPresentToday} / ${stats.totalActiveEmployees}</b> (${prevShortDate}: <b>${yesterdayCheckInIds.size}</b>, ${deltaText})`
       );
     } else {
       lines.push(
-        `• Total Hadir: <b>${totalPresentToday} / ${stats.totalActiveEmployees}</b>`
+        `📊 Hadir: <b>${totalPresentToday} / ${stats.totalActiveEmployees}</b>`
       );
     }
-    lines.push(`• Lengkap (Masuk &amp; Pulang): <b>${stats.completeCount}</b>`);
-    lines.push(`• Belum Pulang: <b>${stats.checkInOnlyCount}</b>`);
+    lines.push(
+      `🟢 Lengkap: <b>${stats.completeCount}</b>   🟡 Blm Pulang: <b>${stats.checkInOnlyCount}</b>   ⚪ Blm Absen: <b>${stats.absentCount}</b>`
+    );
     if (stats.checkOutOnlyCount > 0) {
-      lines.push(`• Pulang Tanpa Masuk: <b>${stats.checkOutOnlyCount}</b>`);
+      lines.push(`🟠 Pulang Tanpa Masuk: <b>${stats.checkOutOnlyCount}</b>`);
     }
-    lines.push(`• Belum Absen: <b>${stats.absentCount}</b>`);
 
     if (completeItems.length > 0) {
       lines.push('');
-      lines.push(`<b>Lengkap (${completeItems.length})</b>`);
-      completeItems.forEach((item, idx) => {
+      lines.push(`<b>🟢 Lengkap (${completeItems.length})</b>`);
+      const completeEntries = completeItems.map((item, idx) => {
         const inStr = formatTimeId(item.log!.check_in_at, item.inTz, true);
         const outStr = formatTimeId(item.log!.check_out_at, item.outTz, true);
         const mins = calculateWorkDurationMinutes(
@@ -415,26 +545,24 @@ export async function buildDailyTelegramSummary(
           item.log!.check_out_at
         );
         const durText = mins !== null ? ` (${formatWorkDurationId(mins)})` : '';
-        lines.push(
-          `${idx + 1}. <b>${item.nameDisplay}</b>\n   <i>${item.posDisplay}</i> • <code>${inStr} → ${outStr}</code>${durText}`
-        );
+        return `${idx + 1}. <b>${item.nameDisplay}</b>\n   <i>${item.posDisplay}</i> • <code>${inStr} → ${outStr}</code>${durText}`;
       });
+      lines.push(...wrapExpandableIfLong(completeEntries));
     }
 
     if (checkInOnlyItems.length > 0) {
       lines.push('');
-      lines.push(`<b>Belum Pulang (${checkInOnlyItems.length})</b>`);
-      checkInOnlyItems.forEach((item, idx) => {
+      lines.push(`<b>🟡 Belum Pulang (${checkInOnlyItems.length})</b>`);
+      const inOnlyEntries = checkInOnlyItems.map((item, idx) => {
         const inStr = formatTimeId(item.log!.check_in_at, item.inTz, true);
-        lines.push(
-          `${idx + 1}. <b>${item.nameDisplay}</b>\n   <i>${item.posDisplay}</i> • Masuk <code>${inStr}</code>`
-        );
+        return `${idx + 1}. <b>${item.nameDisplay}</b>\n   <i>${item.posDisplay}</i> • Masuk <code>${inStr}</code>`;
       });
+      lines.push(...wrapExpandableIfLong(inOnlyEntries));
     }
 
     if (checkOutOnlyItems.length > 0) {
       lines.push('');
-      lines.push(`<b>Pulang Tanpa Masuk (${checkOutOnlyItems.length})</b>`);
+      lines.push(`<b>🟠 Pulang Tanpa Masuk (${checkOutOnlyItems.length})</b>`);
       checkOutOnlyItems.forEach((item, idx) => {
         const outStr = formatTimeId(item.log!.check_out_at, item.outTz, true);
         lines.push(
@@ -445,7 +573,7 @@ export async function buildDailyTelegramSummary(
 
     if (absentItems.length > 0) {
       lines.push('');
-      lines.push(`<b>Belum Absen (${absentItems.length})</b>`);
+      lines.push(`<b>⚪ Belum Absen (${absentItems.length})</b>`);
       absentItems.forEach((item, idx) => {
         const prevTag =
           config.includeYesterdayComparison && item.checkedInYesterday
@@ -468,6 +596,7 @@ export async function buildDailyTelegramSummary(
     date: dateStr,
     text: lines.join('\n'),
     stats,
+    replyMarkup: buildTelegramSummaryKeyboard(dateStr),
   };
 }
 
@@ -478,6 +607,10 @@ export async function buildDailyTelegramSummary(
 export async function cleanupOldAttendancePhotos(
   retentionDays = 90
 ): Promise<{ scannedLogs: number; removedFiles: number }> {
+  if (!Number.isFinite(retentionDays) || retentionDays <= 0) {
+    return { scannedLogs: 0, removedFiles: 0 };
+  }
+
   const cutoffDate = new Date(Date.now() - retentionDays * 86_400_000)
     .toISOString()
     .slice(0, 10);

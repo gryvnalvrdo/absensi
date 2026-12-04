@@ -32,6 +32,7 @@ interface AttendanceSuccessCardProps {
   justSubmittedAction?: 'check_in' | 'check_out' | null;
   checkOutOpen?: boolean;
   checkOutWaitText?: string | null;
+  checkOutStartTime?: string;
   onStartCheckOut?: () => void;
   onStartCheckIn?: () => void;
   onResetIdentity?: () => void;
@@ -48,6 +49,7 @@ export function AttendanceSuccessCard({
   justSubmittedAction,
   checkOutOpen = true,
   checkOutWaitText = null,
+  checkOutStartTime = '17:00',
   onStartCheckOut,
   onStartCheckIn,
   onResetIdentity,
@@ -203,7 +205,8 @@ export function AttendanceSuccessCard({
             )}
           </div>
           <p className="text-zinc-500">
-            Pulang dibuka pukul 17:00 {getTimezoneShortLabel(checkOutTz)}.
+            Pulang dibuka pukul {checkOutStartTime}{' '}
+            {getTimezoneShortLabel(checkOutTz)}.
           </p>
         </div>
       )}

@@ -571,3 +571,28 @@ test('Telegram dynamic schedule evaluator triggers within window and respects ac
   assert.equal(due3.sendMorning, false);
   assert.equal(due3.sendEvening, true);
 });
+
+import { splitTelegramHtmlChunks as splitChunksForPolicyTest } from '../src/lib/telegram/security';
+
+test('dynamic schedule policy', () => {
+  const policy = { enforceSchedule: true, checkInStartTime: '07:30', checkInEndTime: '08:30', checkOutStartTime: '14:00' };
+  const at = (hhmm: string) => new Date(`2026-12-04T${hhmm}:00+08:00`);
+  assert.equal(evaluateAttendanceScheduleWindow(at('07:45'), 'check_in', 'Asia/Makassar', { policy }).allowed, true);
+  assert.equal(evaluateAttendanceScheduleWindow(at('07:00'), 'check_in', 'Asia/Makassar', { policy }).allowed, false);
+  assert.equal(evaluateAttendanceScheduleWindow(at('13:00'), 'check_out', 'Asia/Makassar', { policy }).allowed, false);
+  assert.equal(evaluateAttendanceScheduleWindow(at('14:30'), 'check_out', 'Asia/Makassar', { policy }).allowed, true);
+  const flex = evaluateAttendanceScheduleWindow(at('03:00'), 'check_in', 'Asia/Makassar', { policy: { enforceSchedule: false } });
+  assert.equal(flex.allowed, true);
+  assert.equal(flex.windowLabel, 'Fleksibel');
+});
+
+test('expandable blockquote stays balanced across chunks', () => {
+  const lines = Array.from({ length: 300 }, (_, i) => `${i + 1}. Nama Karyawan Panjang Sekali`).join('\n');
+  const chunks = splitChunksForPolicyTest(`Header\n<blockquote expandable>${lines}</blockquote>`);
+  assert.ok(chunks.length > 1);
+  for (const c of chunks) {
+    const open = (c.match(/<blockquote/g) ?? []).length;
+    const close = (c.match(/<\/blockquote>/g) ?? []).length;
+    assert.equal(open, close);
+  }
+});

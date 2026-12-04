@@ -113,28 +113,47 @@ export function splitTelegramHtmlChunks(
 
   const chunks: string[] = [];
   let current = '';
+  let insideExpandableQuote = false;
+
+  const updateQuoteState = (segment: string) => {
+    const opens = (segment.match(/<blockquote\b[^>]*>/g) ?? []).length;
+    const closes = (segment.match(/<\/blockquote>/g) ?? []).length;
+    insideExpandableQuote = opens > closes
+      ? true
+      : closes > opens
+        ? false
+        : insideExpandableQuote;
+  };
 
   for (const line of trimmed.split('\n')) {
+    const closingReserve = insideExpandableQuote ? 14 : 0; // '</blockquote>\n'.length
     const candidate = current ? `${current}\n${line}` : line;
-    if (candidate.length <= maxLen) {
+    if (candidate.length + closingReserve <= maxLen) {
       current = candidate;
+      updateQuoteState(line);
       continue;
     }
 
     if (current) {
-      chunks.push(current);
-      current = '';
+      chunks.push(
+        insideExpandableQuote ? `${current}</blockquote>` : current
+      );
     }
 
-    if (line.length <= maxLen) {
-      current = line;
+    const reopenedPrefix = insideExpandableQuote ? '<blockquote expandable>' : '';
+    const nextLine = reopenedPrefix ? `${reopenedPrefix}${line}` : line;
+    if (nextLine.length <= maxLen) {
+      current = nextLine;
+      updateQuoteState(line);
     } else {
-      chunks.push(line.slice(0, maxLen));
+      chunks.push(nextLine.slice(0, maxLen));
+      current = '';
+      updateQuoteState(line);
     }
   }
 
   if (current) {
-    chunks.push(current);
+    chunks.push(insideExpandableQuote ? `${current}</blockquote>` : current);
   }
 
   return chunks;

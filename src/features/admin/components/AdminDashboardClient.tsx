@@ -232,6 +232,25 @@ export function AdminDashboardClient() {
   const selectedStatusLabel =
     filterTabs.find((opt) => opt.value === statusFilter)?.label ?? 'Semua';
 
+  const handleResetCheckOut = async (logId: string) => {
+    try {
+      const res = await fetch('/api/admin/logs/reset-checkout', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ logId }),
+      });
+      if (!res.ok) {
+        const json = (await res.json().catch(() => null)) as { error?: string } | null;
+        setError(json?.error ?? 'Gagal reset absen pulang.');
+        return;
+      }
+      setPreviewState(null);
+      await fetchLogs(selectedDate, search, statusFilter, { silent: true });
+    } catch {
+      setError('Gagal terhubung ke server.');
+    }
+  };
+
   const handlePreviewPhoto = (
     row: DailyAttendanceRow,
     tab: 'check_in' | 'check_out'
@@ -445,6 +464,7 @@ export function AdminDashboardClient() {
           fallbackTz
         }
         open={Boolean(previewState?.row.log)}
+        onResetCheckOut={handleResetCheckOut}
         onOpenChange={(open) => {
           if (!open) setPreviewState(null);
         }}

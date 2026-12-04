@@ -8,6 +8,7 @@ import {
   hasActualCheckOut,
   isCheckOutOnlyLog,
 } from '@/lib/attendance/dailyState';
+import { loadAttendancePolicy } from '@/lib/attendance/policyStore';
 import { evaluateAttendanceScheduleWindow } from '@/lib/attendance/scheduleWindow';
 import {
   MIN_SESSION_AGE_MS,
@@ -247,13 +248,14 @@ export async function POST(request: Request) {
     }
 
     // 2. Ambil data anggota & pengaturan aplikasi
-    const [employeeResult, settings] = await Promise.all([
+    const [employeeResult, settings, policy] = await Promise.all([
       adminClient
         .from('employees')
         .select('id, full_name, position, is_active')
         .eq('id', employeeId)
         .maybeSingle(),
       fetchAppSettings(),
+      loadAttendancePolicy(),
     ]);
 
     if (employeeResult.error || !employeeResult.data) {
@@ -277,13 +279,14 @@ export async function POST(request: Request) {
       evaluateAttendanceScheduleWindow(
         sessionCreatedAt,
         'check_in',
-        effectiveTimezone
+        effectiveTimezone,
+        { policy }
       ).allowed;
     const scheduleEval = evaluateAttendanceScheduleWindow(
       now,
       actionType,
       effectiveTimezone,
-      { allowCheckInSubmitGrace }
+      { allowCheckInSubmitGrace, policy }
     );
     if (!scheduleEval.allowed) {
       return apiError(
@@ -307,13 +310,15 @@ export async function POST(request: Request) {
       );
     }
 
-    const deviceUsedByOther = await hasOtherEmployeeDeviceConflict(
-      adminClient,
-      dateStr,
-      employeeId,
-      normalizedDeviceHash,
-      cookieId
-    );
+    const deviceUsedByOther = policy.enforceSingleDevicePerDay
+      ? await hasOtherEmployeeDeviceConflict(
+          adminClient,
+          dateStr,
+          employeeId,
+          normalizedDeviceHash,
+          cookieId
+        )
+      : false;
     if (deviceUsedByOther) {
       return apiError(
         'Perangkat ini sudah digunakan untuk absensi anggota lain hari ini. Satu perangkat hanya dapat digunakan oleh 1 anggota per hari untuk mencegah titip absen.',
@@ -349,6 +354,7 @@ export async function POST(request: Request) {
       }
 
       if (
+        policy.enforceSingleDevicePerDay &&
         existingLog &&
         isCheckOutOnlyLog(existingLog) &&
         existingLog.check_out_device_hash &&
@@ -511,6 +517,7 @@ export async function POST(request: Request) {
     }
 
     if (
+      policy.enforceSingleDevicePerDay &&
       existingLog?.check_in_device_hash &&
       !isSameDeviceToken(
         existingLog.check_in_device_hash,

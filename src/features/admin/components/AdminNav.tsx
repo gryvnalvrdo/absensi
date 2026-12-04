@@ -2,15 +2,16 @@
 
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { ClipboardList, LogOut, Send, Users } from 'lucide-react';
+import { ClipboardList, LogOut, Send, Settings, Users } from 'lucide-react';
 import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { ADMIN_PORTAL_PATH } from '@/lib/constants';
 
 const NAV_ITEMS = [
-  { href: '/admin', label: 'Rekap Harian', icon: ClipboardList },
-  { href: '/admin/anggota', label: 'Data Anggota', icon: Users },
-  { href: '/admin/telegram', label: 'Bot Telegram', icon: Send },
+  { href: '/admin', label: 'Rekap Harian', shortLabel: 'Rekap', icon: ClipboardList },
+  { href: '/admin/anggota', label: 'Data Anggota', shortLabel: 'Anggota', icon: Users },
+  { href: '/admin/telegram', label: 'Bot Telegram', shortLabel: 'Telegram', icon: Send },
+  { href: '/admin/pengaturan', label: 'Pengaturan', shortLabel: 'Setelan', icon: Settings },
 ] as const;
 
 function getAdminInitials(name: string): string {
@@ -151,8 +152,8 @@ export function AdminNav({ adminName }: { adminName: string }) {
       </header>
 
       {/* Bottom Tab Mobile */}
-      <nav className="fixed inset-x-0 bottom-0 z-30 border-t border-zinc-200/80 bg-white/95 px-4 pt-1.5 pb-[calc(0.5rem+env(safe-area-inset-bottom))] backdrop-blur-md lg:hidden">
-        <div className="mx-auto grid max-w-md grid-cols-3 gap-1.5">
+      <nav className="fixed inset-x-0 bottom-0 z-30 border-t border-zinc-200/80 bg-white/95 px-2 pt-1.5 pb-[calc(0.5rem+env(safe-area-inset-bottom))] backdrop-blur-md lg:hidden">
+        <div className="mx-auto grid max-w-md grid-cols-4 gap-1">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const isActive =
@@ -164,14 +165,14 @@ export function AdminNav({ adminName }: { adminName: string }) {
               <Link
                 key={item.href}
                 href={item.href}
-                className={`flex min-h-10 items-center justify-center gap-2 rounded-xl text-xs font-semibold transition-colors ${
+                className={`flex min-h-10 items-center justify-center gap-1 rounded-xl px-1 text-[11px] font-semibold transition-colors ${
                   isActive
                     ? 'bg-[#18181B] text-white'
                     : 'text-zinc-600 hover:bg-zinc-100'
                 }`}
               >
-                <Icon className="h-4 w-4" />
-                {item.label}
+                <Icon className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">{item.shortLabel}</span>
               </Link>
             );
           })}

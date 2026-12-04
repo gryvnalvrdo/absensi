@@ -3,13 +3,19 @@ import { apiError, apiOk } from '@/lib/apiResponse';
 import { getLocalDateTimeParts } from '@/lib/date/timeHelper';
 import { broadcastAttendanceChange } from '@/lib/realtime/broadcast';
 import {
+  answerCallbackQuery,
   buildDailyTelegramSummary,
+  editTelegramMessage,
   escapeTelegramHtml,
   isValidSecretToken,
   sendTelegramMessage,
   shiftIsoDateString,
+  type TelegramSummaryFilter,
 } from '@/lib/telegram/bot';
-import { recordIncomingTelegramChat } from '@/lib/telegram/configStore';
+import {
+  loadTelegramConfig,
+  recordIncomingTelegramChat,
+} from '@/lib/telegram/configStore';
 import type { TelegramRecipient } from '@/lib/telegram/scheduleConfig';
 
 interface TelegramChatInfo {
@@ -31,6 +37,19 @@ interface TelegramUpdate {
     };
     text?: string;
   };
+  callback_query?: {
+    id: string;
+    from?: {
+      first_name?: string;
+      last_name?: string;
+      username?: string;
+    };
+    message?: {
+      message_id?: number;
+      chat?: TelegramChatInfo;
+    };
+    data?: string;
+  };
 }
 
 function normalizeChatType(
@@ -48,11 +67,11 @@ function normalizeChatType(
 
 function resolveSenderDisplayName(
   chat: TelegramChatInfo,
-  from?: TelegramUpdate['message'] extends infer M
-    ? M extends { from?: infer F }
-      ? F
-      : never
-    : never
+  from?: {
+    first_name?: string;
+    last_name?: string;
+    username?: string;
+  }
 ): string {
   if (chat.title && chat.title.trim()) {
     return chat.title.trim();
@@ -87,6 +106,62 @@ export async function POST(request: Request) {
     return apiError('Payload webhook tidak valid.', 400);
   }
 
+  // 1. Handle Inline Keyboard button taps (callback_query)
+  if (update.callback_query) {
+    const cq = update.callback_query;
+    const msgChat = cq.message?.chat;
+    const msgId = cq.message?.message_id;
+    const cbData = cq.data ?? '';
+    if (!msgChat?.id || !msgId || !cbData.startsWith('v:')) {
+      await answerCallbackQuery(cq.id);
+      return apiOk({ ignored: true });
+    }
+
+    const chatId = String(msgChat.id);
+    const [, rawAction, rawDate] = cbData.split(':');
+    const targetDate =
+      rawDate && /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : undefined;
+
+    const filter: TelegramSummaryFilter =
+      rawAction === 'morning'
+        ? 'morning'
+        : rawAction === 'check_in_only'
+          ? 'check_in_only'
+          : rawAction === 'absent'
+            ? 'absent'
+            : 'all';
+
+    try {
+      const config = await loadTelegramConfig();
+      const recipient = config.recipients.find((r) => r.chatId === chatId);
+      if (!recipient || recipient.status !== 'approved') {
+        await answerCallbackQuery(cq.id, 'Akses belum disetujui Admin.');
+        return apiOk({ authorized: false });
+      }
+
+      const summary = await buildDailyTelegramSummary(
+        targetDate,
+        filter,
+        config
+      );
+      await Promise.all([
+        answerCallbackQuery(cq.id, 'Diperbarui'),
+        editTelegramMessage(
+          chatId,
+          msgId,
+          summary.text,
+          summary.replyMarkup
+        ),
+      ]);
+      return apiOk({ callbackHandled: true });
+    } catch (err) {
+      console.error('Telegram callback_query error:', err);
+      await answerCallbackQuery(cq.id, 'Gagal memuat data.');
+      return apiOk({ callbackHandled: false });
+    }
+  }
+
+  // 2. Handle regular text & slash commands
   const chat = update.message?.chat;
   const chatIdRaw = chat?.id;
   const textRaw = update.message?.text?.trim();
@@ -95,7 +170,10 @@ export async function POST(request: Request) {
   }
 
   const chatId = String(chatIdRaw);
-  const command = textRaw.split(/\s+/)[0]?.split('@')[0]?.toLowerCase() ?? '';
+  const parts = textRaw.split(/\s+/);
+  const command = parts[0]?.split('@')[0]?.toLowerCase() ?? '';
+  const argDate =
+    parts[1] && /^\d{4}-\d{2}-\d{2}$/.test(parts[1]) ? parts[1] : undefined;
 
   try {
     const { config, recipient } = await recordIncomingTelegramChat({
@@ -139,15 +217,19 @@ export async function POST(request: Request) {
     }
 
     if (command === '/rekap' || command === '/hari_ini') {
-      const summary = await buildDailyTelegramSummary(undefined, 'all', config);
-      await sendTelegramMessage(chatId, summary.text);
+      const summary = await buildDailyTelegramSummary(argDate, 'all', config);
+      await sendTelegramMessage(chatId, summary.text, {
+        replyMarkup: summary.replyMarkup,
+      });
     } else if (command === '/pagi' || command === '/masuk') {
       const summary = await buildDailyTelegramSummary(
-        undefined,
+        argDate,
         'morning',
         config
       );
-      await sendTelegramMessage(chatId, summary.text);
+      await sendTelegramMessage(chatId, summary.text, {
+        replyMarkup: summary.replyMarkup,
+      });
     } else if (command === '/kemarin') {
       const todayStr = getLocalDateTimeParts(
         new Date(),
@@ -159,33 +241,37 @@ export async function POST(request: Request) {
         'all',
         config
       );
-      await sendTelegramMessage(chatId, summary.text);
+      await sendTelegramMessage(chatId, summary.text, {
+        replyMarkup: summary.replyMarkup,
+      });
     } else if (command === '/belum_pulang') {
       const summary = await buildDailyTelegramSummary(
-        undefined,
+        argDate,
         'check_in_only',
         config
       );
-      await sendTelegramMessage(chatId, summary.text);
+      await sendTelegramMessage(chatId, summary.text, {
+        replyMarkup: summary.replyMarkup,
+      });
     } else if (command === '/belum_absen') {
-      const summary = await buildDailyTelegramSummary(
-        undefined,
-        'absent',
-        config
-      );
-      await sendTelegramMessage(chatId, summary.text);
+      const summary = await buildDailyTelegramSummary(argDate, 'absent', config);
+      await sendTelegramMessage(chatId, summary.text, {
+        replyMarkup: summary.replyMarkup,
+      });
     } else {
       await sendTelegramMessage(
         chatId,
         [
           '<b>Bot Rekap Absensi HR</b>',
           '',
-          '/rekap — Rekap lengkap hari ini + vs kemarin',
-          '/pagi — Rekap absen masuk pagi + vs kemarin',
+          '/rekap — Rekap lengkap hari ini',
+          '/pagi — Rekap absen masuk pagi',
           '/kemarin — Rekap lengkap hari kemarin',
-          '/belum_pulang — Daftar yang belum absen pulang',
-          '/belum_absen — Daftar yang belum absen hari ini',
+          '/belum_pulang — Anggota yang belum pulang',
+          '/belum_absen — Anggota yang belum absen',
           '/id — Cek Chat ID Telegram',
+          '',
+          '<i>Tip: Tambahkan tanggal setelah perintah, misalnya /rekap 2026-12-03</i>',
         ].join('\n')
       );
     }

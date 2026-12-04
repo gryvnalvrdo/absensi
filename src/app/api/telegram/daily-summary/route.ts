@@ -1,4 +1,5 @@
 import { apiError, apiOk } from '@/lib/apiResponse';
+import { loadAttendancePolicy } from '@/lib/attendance/policyStore';
 import {
   buildDailyTelegramSummary,
   cleanupOldAttendancePhotos,
@@ -38,7 +39,10 @@ async function handleScheduledSummary(request: Request) {
       ? rawFilter
       : 'all';
 
-  const config = await loadTelegramConfig();
+  const [config, policy] = await Promise.all([
+    loadTelegramConfig(),
+    loadAttendancePolicy(),
+  ]);
 
   if (mode === 'data') {
     try {
@@ -46,7 +50,7 @@ async function handleScheduledSummary(request: Request) {
       const [summary, cleanup] = await Promise.all([
         buildDailyTelegramSummary(dateParam, filterParam, config),
         shouldCleanup
-          ? cleanupOldAttendancePhotos(90)
+          ? cleanupOldAttendancePhotos(policy.photoRetentionDays)
           : Promise.resolve({ scannedLogs: 0, removedFiles: 0 }),
       ]);
 
@@ -73,12 +77,16 @@ async function handleScheduledSummary(request: Request) {
   try {
     const [summary, cleanup] = await Promise.all([
       buildDailyTelegramSummary(dateParam, filterParam, config),
-      cleanupOldAttendancePhotos(90),
+      cleanupOldAttendancePhotos(policy.photoRetentionDays),
     ]);
 
     const chatIds = getApprovedRecipientChatIds(config);
     const results = await Promise.all(
-      chatIds.map((chatId) => sendTelegramMessage(chatId, summary.text))
+      chatIds.map((chatId) =>
+        sendTelegramMessage(chatId, summary.text, {
+          replyMarkup: summary.replyMarkup,
+        })
+      )
     );
 
     const failed = results.filter((r) => !r.ok);

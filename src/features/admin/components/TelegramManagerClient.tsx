@@ -107,10 +107,35 @@ function renderFormattedLine(line: string, lineIdx: number): ReactNode {
 }
 
 function TelegramPreview({ html }: { html: string }) {
-  const lines = html.split('\n');
+  const segments = html.split(/(<blockquote expandable>[\s\S]*?<\/blockquote>)/g);
+
   return (
     <div className="max-h-[430px] overflow-y-auto rounded-xl border border-zinc-200/80 bg-[#F9FAFB] p-4 font-sans text-xs leading-relaxed whitespace-pre-wrap text-zinc-800">
-      {lines.map((line, idx) => renderFormattedLine(line, idx))}
+      {segments.map((seg, segIdx) => {
+        const quoteMatch = seg.match(
+          /^<blockquote expandable>([\s\S]*)<\/blockquote>$/
+        );
+        if (quoteMatch) {
+          const innerLines = (quoteMatch[1] ?? '').split('\n');
+          return (
+            <div
+              key={segIdx}
+              className="my-1.5 rounded-lg border-l-2 border-zinc-300 bg-white px-3 py-2 text-xs text-zinc-700"
+            >
+              {innerLines.map((line, lineIdx) =>
+                renderFormattedLine(line, lineIdx)
+              )}
+            </div>
+          );
+        }
+        return (
+          <Fragment key={segIdx}>
+            {seg.split('\n').map((line, lineIdx) =>
+              renderFormattedLine(line, lineIdx)
+            )}
+          </Fragment>
+        );
+      })}
     </div>
   );
 }

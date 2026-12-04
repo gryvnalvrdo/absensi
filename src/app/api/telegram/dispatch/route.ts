@@ -1,4 +1,5 @@
 import { apiError, apiOk } from '@/lib/apiResponse';
+import { loadAttendancePolicy } from '@/lib/attendance/policyStore';
 import {
   buildDailyTelegramSummary,
   cleanupOldAttendancePhotos,
@@ -27,7 +28,10 @@ async function handleDispatch(request: Request) {
   }
 
   try {
-    const config = await loadTelegramConfig();
+    const [config, policy] = await Promise.all([
+      loadTelegramConfig(),
+      loadAttendancePolicy(),
+    ]);
     const check = isTelegramConfigured(config);
     if (!check.configured) {
       return apiOk({
@@ -65,7 +69,9 @@ async function handleDispatch(request: Request) {
       );
       const results = await Promise.all(
         recipients.map((chatId) =>
-          sendTelegramMessage(chatId, morningSummary.text)
+          sendTelegramMessage(chatId, morningSummary.text, {
+            replyMarkup: morningSummary.replyMarkup,
+          })
         )
       );
       const okCount = results.filter((r) => r.ok).length;
@@ -80,12 +86,14 @@ async function handleDispatch(request: Request) {
     if (due.sendEvening) {
       const [eveningSummary, cleanupRes] = await Promise.all([
         buildDailyTelegramSummary(due.todayStr, 'all', config),
-        cleanupOldAttendancePhotos(90),
+        cleanupOldAttendancePhotos(policy.photoRetentionDays),
       ]);
       cleanup = cleanupRes;
       const results = await Promise.all(
         recipients.map((chatId) =>
-          sendTelegramMessage(chatId, eveningSummary.text)
+          sendTelegramMessage(chatId, eveningSummary.text, {
+            replyMarkup: eveningSummary.replyMarkup,
+          })
         )
       );
       const okCount = results.filter((r) => r.ok).length;

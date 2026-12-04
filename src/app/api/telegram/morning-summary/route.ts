@@ -65,7 +65,11 @@ async function handleMorningSummary(request: Request) {
     );
     const chatIds = getApprovedRecipientChatIds(config);
     const results = await Promise.all(
-      chatIds.map((chatId) => sendTelegramMessage(chatId, summary.text))
+      chatIds.map((chatId) =>
+        sendTelegramMessage(chatId, summary.text, {
+          replyMarkup: summary.replyMarkup,
+        })
+      )
     );
 
     const failed = results.filter((r) => !r.ok);

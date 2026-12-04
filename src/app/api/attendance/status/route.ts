@@ -4,6 +4,10 @@ import {
   getDailyCompletionStatus,
   isCheckOutOnlyLog,
 } from '@/lib/attendance/dailyState';
+import {
+  loadAttendancePolicy,
+  toPublicSchedulePolicy,
+} from '@/lib/attendance/policyStore';
 import { getScheduleWindowSnapshot } from '@/lib/attendance/scheduleWindow';
 import { RATE_LIMIT_WINDOW_MS } from '@/lib/constants';
 import {
@@ -99,7 +103,15 @@ export async function GET(request: Request) {
 
   try {
     const adminClient = createAdminSupabaseClient();
-    const settings = await fetchAppSettings();
+    const [settings, policy] = await Promise.all([
+      fetchAppSettings(),
+      loadAttendancePolicy(),
+    ]);
+    const publicSettings = {
+      ...toPublicOfficeSettings(settings),
+      office_name: policy.companyName,
+      schedulePolicy: toPublicSchedulePolicy(policy),
+    };
     const now = new Date();
     const { cookieId, isNew } = resolveOrCreateDeviceCookie(request);
     const clientHash = normalizeClientDeviceHash(parsed.data.deviceHash);
@@ -112,7 +124,11 @@ export async function GET(request: Request) {
       fallbackTimezone: settings.timezone,
     });
     const { dateStr } = getLocalDateTimeParts(now, effectiveTimezone);
-    const schedule = getScheduleWindowSnapshot(now, effectiveTimezone);
+    const schedule = getScheduleWindowSnapshot(
+      now,
+      effectiveTimezone,
+      toPublicSchedulePolicy(policy)
+    );
 
     const employeeLookup = parsed.data.employeeId
       ? await adminClient
@@ -130,7 +146,7 @@ export async function GET(request: Request) {
 
     if (!employeeRow) {
       const deviceUsedByOther =
-        clientHash || cookieToCheck
+        policy.enforceSingleDevicePerDay && (clientHash || cookieToCheck)
           ? await hasOtherEmployeeDeviceConflict(
               adminClient,
               dateStr,
@@ -150,7 +166,7 @@ export async function GET(request: Request) {
       const payload: AttendanceStatusResponse = {
         found: false,
         employee: null,
-        settings: toPublicOfficeSettings(settings),
+        settings: publicSettings,
         phase: 'needs_check_in',
         completionStatus: 'absent',
         effectiveTimezone,
@@ -162,6 +178,12 @@ export async function GET(request: Request) {
           checkOutOpen: schedule.checkOutOpen,
           checkInReason: schedule.checkInReason,
           checkOutReason: schedule.checkOutReason,
+          checkInLabel: schedule.checkInLabel,
+          checkOutLabel: schedule.checkOutLabel,
+          checkInOpensInSeconds: schedule.checkInOpensInSeconds,
+          checkOutOpensInSeconds: schedule.checkOutOpensInSeconds,
+          checkInWaitText: schedule.checkInWaitText,
+          checkOutWaitText: schedule.checkOutWaitText,
         },
         todayLog: null,
         workDurationMinutes: null,
@@ -218,7 +240,11 @@ export async function GET(request: Request) {
         break;
     }
 
-    if (canSubmit && (clientHash || cookieToCheck)) {
+    if (
+      canSubmit &&
+      policy.enforceSingleDevicePerDay &&
+      (clientHash || cookieToCheck)
+    ) {
       const deviceUsedByOther = await hasOtherEmployeeDeviceConflict(
         adminClient,
         dateStr,
@@ -304,7 +330,7 @@ export async function GET(request: Request) {
         full_name: employeeRow.full_name as string,
         position: employeeRow.position as string,
       } satisfies EmployeePublic,
-      settings: toPublicOfficeSettings(settings),
+      settings: publicSettings,
       phase,
       completionStatus,
       effectiveTimezone,
@@ -316,6 +342,8 @@ export async function GET(request: Request) {
         checkOutOpen: schedule.checkOutOpen,
         checkInReason: schedule.checkInReason,
         checkOutReason: schedule.checkOutReason,
+        checkInLabel: schedule.checkInLabel,
+        checkOutLabel: schedule.checkOutLabel,
         checkInOpensInSeconds: schedule.checkInOpensInSeconds,
         checkOutOpensInSeconds: schedule.checkOutOpensInSeconds,
         checkInWaitText: schedule.checkInWaitText,
