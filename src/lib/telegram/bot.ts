@@ -12,12 +12,13 @@ import {
   formatWorkDurationId,
   getLocalDateTimeParts,
 } from '@/lib/date/timeHelper';
-import {
-  inferIndonesianTimezoneFromCoords,
-  normalizeIndonesianTimezone,
-} from '@/lib/date/timezoneHelper';
+import { inferIndonesianTimezoneFromCoords } from '@/lib/date/timezoneHelper';
 import { createAdminSupabaseClient } from '@/lib/supabase/admin';
-import { fetchAppSettings } from '@/lib/supabase/settingsHelper';
+import {
+  getApprovedRecipientChatIds,
+  loadTelegramConfig,
+} from '@/lib/telegram/configStore';
+import type { TelegramBotConfig } from '@/lib/telegram/scheduleConfig';
 import {
   escapeTelegramHtml,
   isValidSecretToken,
@@ -47,15 +48,7 @@ export type TelegramSummaryFilter =
   | 'check_in_only'
   | 'absent';
 
-export function getAllowedTelegramChatIds(): string[] {
-  const raw = process.env.TELEGRAM_HR_CHAT_ID ?? '';
-  return raw
-    .split(/[\s,]+/)
-    .map((id) => id.trim())
-    .filter((id) => /^-?\d+$/.test(id));
-}
-
-export function isTelegramConfigured(): {
+export function isTelegramConfigured(config?: TelegramBotConfig): {
   configured: boolean;
   missing: string[];
 } {
@@ -63,9 +56,18 @@ export function isTelegramConfigured(): {
   if (!process.env.TELEGRAM_BOT_TOKEN?.trim()) {
     missing.push('TELEGRAM_BOT_TOKEN');
   }
-  if (getAllowedTelegramChatIds().length === 0) {
+
+  const hasEnvRecipients = (process.env.TELEGRAM_HR_CHAT_ID ?? '')
+    .split(/[\s,]+/)
+    .some((id) => /^-?\d+$/.test(id.trim()));
+  const hasConfigRecipients = config
+    ? getApprovedRecipientChatIds(config).length > 0
+    : false;
+
+  if (!hasEnvRecipients && !hasConfigRecipients) {
     missing.push('TELEGRAM_HR_CHAT_ID');
   }
+
   return {
     configured: missing.length === 0,
     missing,
@@ -142,11 +144,11 @@ function formatComparisonDelta(todayCount: number, prevCount: number): string {
 
 export async function buildDailyTelegramSummary(
   targetDateStr?: string,
-  filter: TelegramSummaryFilter = 'all'
+  filter: TelegramSummaryFilter = 'all',
+  configOverride?: TelegramBotConfig
 ): Promise<{ date: string; text: string; stats: AdminDailyStats }> {
-  const settings = await fetchAppSettings();
-  const fallbackTimezone =
-    normalizeIndonesianTimezone(settings.timezone) ?? 'Asia/Makassar';
+  const config = configOverride ?? (await loadTelegramConfig());
+  const fallbackTimezone = config.timezone;
   const dateStr =
     targetDateStr && /^\d{4}-\d{2}-\d{2}$/.test(targetDateStr)
       ? targetDateStr
@@ -269,6 +271,8 @@ export async function buildDailyTelegramSummary(
     formatDateId(`${dateStr}T12:00:00Z`, 'UTC')
   );
   const prevShortDate = escapeTelegramHtml(formatShortDateId(prevDateStr));
+  const morningHeader = escapeTelegramHtml(config.morningTitle);
+  const eveningHeader = escapeTelegramHtml(config.eveningTitle);
   const lines: string[] = [];
 
   if (filter === 'morning') {
@@ -292,7 +296,7 @@ export async function buildDailyTelegramSummary(
       yesterdayCheckInIds.size
     );
 
-    lines.push('<b>REKAP ABSEN MASUK PAGI</b>');
+    lines.push(`<b>${morningHeader}</b>`);
     lines.push(fullDateLabel);
     lines.push('');
     lines.push('<b>Ringkasan</b>');
@@ -300,9 +304,11 @@ export async function buildDailyTelegramSummary(
       `• Sudah Masuk: <b>${checkedInItems.length} / ${stats.totalActiveEmployees}</b> (${attendancePct}%)`
     );
     lines.push(`• Belum Absen: <b>${absentItems.length}</b>`);
-    lines.push(
-      `• Perbandingan (${prevShortDate}): <b>${checkedInItems.length}</b> vs <b>${yesterdayCheckInIds.size}</b> (${deltaText})`
-    );
+    if (config.includeYesterdayComparison) {
+      lines.push(
+        `• Perbandingan (${prevShortDate}): <b>${checkedInItems.length}</b> vs <b>${yesterdayCheckInIds.size}</b> (${deltaText})`
+      );
+    }
     lines.push('');
     lines.push(`<b>Sudah Masuk (${checkedInItems.length})</b>`);
     if (checkedInItems.length === 0) {
@@ -322,7 +328,10 @@ export async function buildDailyTelegramSummary(
       lines.push('Semua anggota aktif sudah absen masuk.');
     } else {
       absentItems.forEach((item, idx) => {
-        const prevTag = item.checkedInYesterday ? ' <i>(Kemarin Hadir)</i>' : '';
+        const prevTag =
+          config.includeYesterdayComparison && item.checkedInYesterday
+            ? ' <i>(Kemarin Hadir)</i>'
+            : '';
         lines.push(
           `${idx + 1}. <b>${item.nameDisplay}</b> — <i>${item.posDisplay}</i>${prevTag}`
         );
@@ -352,7 +361,10 @@ export async function buildDailyTelegramSummary(
       lines.push('Seluruh anggota aktif sudah tercatat absensinya hari ini.');
     } else {
       absentItems.forEach((item, idx) => {
-        const prevTag = item.checkedInYesterday ? ' <i>(Kemarin Hadir)</i>' : '';
+        const prevTag =
+          config.includeYesterdayComparison && item.checkedInYesterday
+            ? ' <i>(Kemarin Hadir)</i>'
+            : '';
         lines.push(
           `${idx + 1}. <b>${item.nameDisplay}</b>\n   <i>${item.posDisplay}</i>${prevTag}`
         );
@@ -372,13 +384,19 @@ export async function buildDailyTelegramSummary(
       yesterdayCheckInIds.size
     );
 
-    lines.push('<b>REKAP ABSENSI HARIAN</b>');
+    lines.push(`<b>${eveningHeader}</b>`);
     lines.push(fullDateLabel);
     lines.push('');
     lines.push('<b>Ringkasan</b>');
-    lines.push(
-      `• Total Hadir: <b>${totalPresentToday} / ${stats.totalActiveEmployees}</b> (${prevShortDate}: <b>${yesterdayCheckInIds.size}</b>, ${deltaText})`
-    );
+    if (config.includeYesterdayComparison) {
+      lines.push(
+        `• Total Hadir: <b>${totalPresentToday} / ${stats.totalActiveEmployees}</b> (${prevShortDate}: <b>${yesterdayCheckInIds.size}</b>, ${deltaText})`
+      );
+    } else {
+      lines.push(
+        `• Total Hadir: <b>${totalPresentToday} / ${stats.totalActiveEmployees}</b>`
+      );
+    }
     lines.push(`• Lengkap (Masuk &amp; Pulang): <b>${stats.completeCount}</b>`);
     lines.push(`• Belum Pulang: <b>${stats.checkInOnlyCount}</b>`);
     if (stats.checkOutOnlyCount > 0) {
@@ -429,12 +447,21 @@ export async function buildDailyTelegramSummary(
       lines.push('');
       lines.push(`<b>Belum Absen (${absentItems.length})</b>`);
       absentItems.forEach((item, idx) => {
-        const prevTag = item.checkedInYesterday ? ' <i>(Kemarin Hadir)</i>' : '';
+        const prevTag =
+          config.includeYesterdayComparison && item.checkedInYesterday
+            ? ' <i>(Kemarin Hadir)</i>'
+            : '';
         lines.push(
           `${idx + 1}. <b>${item.nameDisplay}</b>\n   <i>${item.posDisplay}</i>${prevTag}`
         );
       });
     }
+  }
+
+  const footer = config.customFooterNote.trim();
+  if (footer) {
+    lines.push('');
+    lines.push(`<i>${escapeTelegramHtml(footer)}</i>`);
   }
 
   return {

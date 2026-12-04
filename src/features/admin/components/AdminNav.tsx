@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { ClipboardList, LogOut, Users } from 'lucide-react';
+import { ClipboardList, LogOut, Send, Users } from 'lucide-react';
 import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { ADMIN_PORTAL_PATH } from '@/lib/constants';
@@ -10,6 +10,7 @@ import { ADMIN_PORTAL_PATH } from '@/lib/constants';
 const NAV_ITEMS = [
   { href: '/admin', label: 'Rekap Harian', icon: ClipboardList },
   { href: '/admin/anggota', label: 'Data Anggota', icon: Users },
+  { href: '/admin/telegram', label: 'Bot Telegram', icon: Send },
 ] as const;
 
 function getAdminInitials(name: string): string {
@@ -151,7 +152,7 @@ export function AdminNav({ adminName }: { adminName: string }) {
 
       {/* Bottom Tab Mobile */}
       <nav className="fixed inset-x-0 bottom-0 z-30 border-t border-zinc-200/80 bg-white/95 px-4 pt-1.5 pb-[calc(0.5rem+env(safe-area-inset-bottom))] backdrop-blur-md lg:hidden">
-        <div className="mx-auto grid max-w-md grid-cols-2 gap-2">
+        <div className="mx-auto grid max-w-md grid-cols-3 gap-1.5">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const isActive =

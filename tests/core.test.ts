@@ -38,6 +38,12 @@ import { isSameOriginRequest } from '../src/lib/security/originCheck';
 import { checkRateLimit, resetRateLimitStore } from '../src/lib/security/rateLimit';
 import { detectVirtualCamera } from '../src/lib/security/virtualCamera';
 import {
+  DEFAULT_TELEGRAM_CONFIG,
+  evaluateDynamicScheduleDue,
+  isScheduleDayActive,
+  parseTimeToMinutes,
+} from '../src/lib/telegram/scheduleConfig';
+import {
   escapeTelegramHtml,
   isValidSecretToken,
   shiftIsoDateString,
@@ -526,4 +532,42 @@ test('Telegram helpers sanitize HTML and verify secret tokens safely', () => {
   );
   assert.ok(chunks.length > 1);
   assert.ok(chunks.every((c) => c.length <= 80));
+});
+
+test('Telegram dynamic schedule evaluator triggers within window and respects active days and dedup dates', () => {
+  assert.equal(parseTimeToMinutes('10:00'), 600);
+  assert.equal(parseTimeToMinutes('18:30'), 1110);
+  assert.equal(parseTimeToMinutes('25:00'), null);
+  assert.equal(parseTimeToMinutes('abc'), null);
+
+  // 2026-12-04 is Friday; 2026-12-05 is Saturday; 2026-12-06 is Sunday (in WITA)
+  const fridayNoon = new Date('2026-12-04T04:00:00Z');
+  const saturdayNoon = new Date('2026-12-05T04:00:00Z');
+  const sundayNoon = new Date('2026-12-06T04:00:00Z');
+
+  assert.equal(isScheduleDayActive(fridayNoon, 'Asia/Makassar', 'mon_fri'), true);
+  assert.equal(isScheduleDayActive(saturdayNoon, 'Asia/Makassar', 'mon_fri'), false);
+  assert.equal(isScheduleDayActive(saturdayNoon, 'Asia/Makassar', 'mon_sat'), true);
+  assert.equal(isScheduleDayActive(sundayNoon, 'Asia/Makassar', 'mon_sat'), false);
+  assert.equal(isScheduleDayActive(sundayNoon, 'Asia/Makassar', 'all'), true);
+
+  // 10:05 WITA = 02:05Z -> morning due!
+  const at1005 = new Date('2026-12-04T02:05:00Z');
+  const due1 = evaluateDynamicScheduleDue(DEFAULT_TELEGRAM_CONFIG, at1005);
+  assert.equal(due1.todayStr, '2026-12-04');
+  assert.equal(due1.sendMorning, true);
+  assert.equal(due1.sendEvening, false);
+
+  // Already sent morning today -> skipped
+  const due2 = evaluateDynamicScheduleDue(
+    { ...DEFAULT_TELEGRAM_CONFIG, lastMorningSentDate: '2026-12-04' },
+    at1005
+  );
+  assert.equal(due2.sendMorning, false);
+
+  // 18:10 WITA = 10:10Z -> evening due!
+  const at1810 = new Date('2026-12-04T10:10:00Z');
+  const due3 = evaluateDynamicScheduleDue(DEFAULT_TELEGRAM_CONFIG, at1810);
+  assert.equal(due3.sendMorning, false);
+  assert.equal(due3.sendEvening, true);
 });

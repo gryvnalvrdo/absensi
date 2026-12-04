@@ -4,15 +4,26 @@ import { requireAdmin } from '@/lib/security/authGuard';
 import { isSameOriginRequest } from '@/lib/security/originCheck';
 import {
   buildDailyTelegramSummary,
-  getAllowedTelegramChatIds,
   isTelegramConfigured,
   sendTelegramMessage,
 } from '@/lib/telegram/bot';
+import {
+  getApprovedRecipientChatIds,
+  loadTelegramConfig,
+} from '@/lib/telegram/configStore';
 
 const sendBodySchema = z.object({
+  type: z
+    .enum(['all', 'morning', 'check_in_only', 'absent'])
+    .default('all'),
   date: z
     .string()
     .regex(/^\d{4}-\d{2}-\d{2}$/, 'Format tanggal harus YYYY-MM-DD.')
+    .optional(),
+  chatId: z
+    .string()
+    .trim()
+    .regex(/^-?\d+$/, 'Chat ID tidak valid.')
     .optional(),
 });
 
@@ -29,14 +40,6 @@ export async function POST(request: Request) {
     return auth.response;
   }
 
-  const config = isTelegramConfigured();
-  if (!config.configured) {
-    return apiError(
-      `Bot Telegram belum dikonfigurasi (${config.missing.join(', ')}). Tambahkan environment variable di Vercel untuk mengaktifkan pengiriman ke Telegram HR.`,
-      503
-    );
-  }
-
   let body: unknown = {};
   try {
     body = await request.json();
@@ -47,16 +50,40 @@ export async function POST(request: Request) {
   const parsed = sendBodySchema.safeParse(body);
   if (!parsed.success) {
     return apiError(
-      parsed.error.issues[0]?.message ?? 'Tanggal laporan tidak valid.',
+      parsed.error.issues[0]?.message ?? 'Permintaan pengiriman tidak valid.',
       400
     );
   }
 
   try {
-    const summary = await buildDailyTelegramSummary(parsed.data.date, 'all');
-    const chatIds = getAllowedTelegramChatIds();
+    const config = await loadTelegramConfig();
+    const check = isTelegramConfigured(config);
+    if (!check.configured && !parsed.data.chatId) {
+      return apiError(
+        `Bot Telegram belum siap (${check.missing.join(', ')}).`,
+        503
+      );
+    }
+
+    const targets = parsed.data.chatId
+      ? [parsed.data.chatId]
+      : getApprovedRecipientChatIds(config);
+
+    if (targets.length === 0) {
+      return apiError(
+        'Belum ada penerima Telegram yang disetujui untuk menerima laporan.',
+        400
+      );
+    }
+
+    const summary = await buildDailyTelegramSummary(
+      parsed.data.date,
+      parsed.data.type,
+      config
+    );
+
     const results = await Promise.all(
-      chatIds.map((chatId) => sendTelegramMessage(chatId, summary.text))
+      targets.map((chatId) => sendTelegramMessage(chatId, summary.text))
     );
 
     const sentCount = results.filter((r) => r.ok).length;
@@ -69,6 +96,7 @@ export async function POST(request: Request) {
 
     return apiOk({
       date: summary.date,
+      type: parsed.data.type,
       sentCount,
     });
   } catch (err) {

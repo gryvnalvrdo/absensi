@@ -2,11 +2,14 @@ import { apiError, apiOk } from '@/lib/apiResponse';
 import {
   buildDailyTelegramSummary,
   cleanupOldAttendancePhotos,
-  getAllowedTelegramChatIds,
   isTelegramConfigured,
   isValidSecretToken,
   sendTelegramMessage,
 } from '@/lib/telegram/bot';
+import {
+  getApprovedRecipientChatIds,
+  loadTelegramConfig,
+} from '@/lib/telegram/configStore';
 
 function extractBearerToken(request: Request): string | null {
   const authHeader = request.headers.get('authorization');
@@ -35,14 +38,16 @@ async function handleScheduledSummary(request: Request) {
       ? rawFilter
       : 'all';
 
+  const config = await loadTelegramConfig();
+
   if (mode === 'data') {
     try {
       const shouldCleanup = filterParam === 'all' && !dateParam;
       const [summary, cleanup] = await Promise.all([
-        buildDailyTelegramSummary(dateParam, filterParam),
+        buildDailyTelegramSummary(dateParam, filterParam, config),
         shouldCleanup
           ? cleanupOldAttendancePhotos(90)
-          : Promise.resolve({ deletedPhotos: 0 }),
+          : Promise.resolve({ scannedLogs: 0, removedFiles: 0 }),
       ]);
 
       return apiOk({
@@ -57,21 +62,21 @@ async function handleScheduledSummary(request: Request) {
     }
   }
 
-  const config = isTelegramConfigured();
-  if (!config.configured) {
+  const check = isTelegramConfigured(config);
+  if (!check.configured) {
     return apiError(
-      `Konfigurasi Telegram belum lengkap (${config.missing.join(', ')}).`,
+      `Konfigurasi Telegram belum lengkap (${check.missing.join(', ')}).`,
       503
     );
   }
 
   try {
     const [summary, cleanup] = await Promise.all([
-      buildDailyTelegramSummary(dateParam, filterParam),
+      buildDailyTelegramSummary(dateParam, filterParam, config),
       cleanupOldAttendancePhotos(90),
     ]);
 
-    const chatIds = getAllowedTelegramChatIds();
+    const chatIds = getApprovedRecipientChatIds(config);
     const results = await Promise.all(
       chatIds.map((chatId) => sendTelegramMessage(chatId, summary.text))
     );

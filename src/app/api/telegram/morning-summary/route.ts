@@ -1,11 +1,14 @@
 import { apiError, apiOk } from '@/lib/apiResponse';
 import {
   buildDailyTelegramSummary,
-  getAllowedTelegramChatIds,
   isTelegramConfigured,
   isValidSecretToken,
   sendTelegramMessage,
 } from '@/lib/telegram/bot';
+import {
+  getApprovedRecipientChatIds,
+  loadTelegramConfig,
+} from '@/lib/telegram/configStore';
 
 function extractBearerToken(request: Request): string | null {
   const authHeader = request.headers.get('authorization');
@@ -26,9 +29,15 @@ async function handleMorningSummary(request: Request) {
   const dateParam =
     rawDate && /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : undefined;
 
+  const config = await loadTelegramConfig();
+
   if (mode === 'data') {
     try {
-      const summary = await buildDailyTelegramSummary(dateParam, 'morning');
+      const summary = await buildDailyTelegramSummary(
+        dateParam,
+        'morning',
+        config
+      );
       return apiOk({
         date: summary.date,
         stats: summary.stats,
@@ -40,17 +49,21 @@ async function handleMorningSummary(request: Request) {
     }
   }
 
-  const config = isTelegramConfigured();
-  if (!config.configured) {
+  const check = isTelegramConfigured(config);
+  if (!check.configured) {
     return apiError(
-      `Konfigurasi Telegram belum lengkap (${config.missing.join(', ')}).`,
+      `Konfigurasi Telegram belum lengkap (${check.missing.join(', ')}).`,
       503
     );
   }
 
   try {
-    const summary = await buildDailyTelegramSummary(dateParam, 'morning');
-    const chatIds = getAllowedTelegramChatIds();
+    const summary = await buildDailyTelegramSummary(
+      dateParam,
+      'morning',
+      config
+    );
+    const chatIds = getApprovedRecipientChatIds(config);
     const results = await Promise.all(
       chatIds.map((chatId) => sendTelegramMessage(chatId, summary.text))
     );
