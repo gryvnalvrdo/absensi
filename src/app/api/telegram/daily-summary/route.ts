@@ -29,7 +29,11 @@ async function handleScheduledSummary(request: Request) {
 
   const rawFilter = searchParams.get('filter');
   const filterParam =
-    rawFilter === 'check_in_only' || rawFilter === 'absent' ? rawFilter : 'all';
+    rawFilter === 'morning' ||
+    rawFilter === 'check_in_only' ||
+    rawFilter === 'absent'
+      ? rawFilter
+      : 'all';
 
   if (mode === 'data') {
     try {

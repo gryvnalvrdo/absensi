@@ -1,10 +1,14 @@
 import { apiError, apiOk } from '@/lib/apiResponse';
+import { getLocalDateTimeParts } from '@/lib/date/timeHelper';
+import { normalizeIndonesianTimezone } from '@/lib/date/timezoneHelper';
+import { fetchAppSettings } from '@/lib/supabase/settingsHelper';
 import {
   buildDailyTelegramSummary,
   escapeTelegramHtml,
   getAllowedTelegramChatIds,
   isValidSecretToken,
   sendTelegramMessage,
+  shiftIsoDateString,
 } from '@/lib/telegram/bot';
 
 interface TelegramUpdate {
@@ -43,7 +47,7 @@ export async function POST(request: Request) {
   if (command === '/id') {
     await sendTelegramMessage(
       chatId,
-      `Chat ID Telegram Anda adalah: <code>${escapeTelegramHtml(chatId)}</code>\nTambahkan ID ini ke environment variable <code>TELEGRAM_HR_CHAT_ID</code>.`
+      `Chat ID Telegram Anda: <code>${escapeTelegramHtml(chatId)}</code>`
     );
     return apiOk({ handled: '/id' });
   }
@@ -61,6 +65,16 @@ export async function POST(request: Request) {
     if (command === '/rekap' || command === '/hari_ini') {
       const summary = await buildDailyTelegramSummary(undefined, 'all');
       await sendTelegramMessage(chatId, summary.text);
+    } else if (command === '/pagi' || command === '/masuk') {
+      const summary = await buildDailyTelegramSummary(undefined, 'morning');
+      await sendTelegramMessage(chatId, summary.text);
+    } else if (command === '/kemarin') {
+      const settings = await fetchAppSettings();
+      const tz = normalizeIndonesianTimezone(settings.timezone) ?? 'Asia/Makassar';
+      const todayStr = getLocalDateTimeParts(new Date(), tz).dateStr;
+      const yesterdayStr = shiftIsoDateString(todayStr, -1);
+      const summary = await buildDailyTelegramSummary(yesterdayStr, 'all');
+      await sendTelegramMessage(chatId, summary.text);
     } else if (command === '/belum_pulang') {
       const summary = await buildDailyTelegramSummary(
         undefined,
@@ -75,11 +89,13 @@ export async function POST(request: Request) {
         chatId,
         [
           '<b>Bot Rekap Absensi HR</b>',
-          'Perintah yang tersedia:',
-          '/rekap — Ringkasan lengkap kehadiran hari ini',
-          '/belum_pulang — Daftar anggota yang baru absen masuk',
-          '/belum_absen — Daftar anggota yang belum absen',
-          '/id — Tampilkan Chat ID Telegram ini',
+          '',
+          '/rekap — Rekap lengkap hari ini + vs kemarin',
+          '/pagi — Rekap absen masuk pagi + vs kemarin',
+          '/kemarin — Rekap lengkap hari kemarin',
+          '/belum_pulang — Daftar yang belum absen pulang',
+          '/belum_absen — Daftar yang belum absen hari ini',
+          '/id — Cek Chat ID Telegram',
         ].join('\n')
       );
     }

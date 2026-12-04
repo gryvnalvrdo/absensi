@@ -40,6 +40,10 @@ import { detectVirtualCamera } from '../src/lib/security/virtualCamera';
 import {
   escapeTelegramHtml,
   isValidSecretToken,
+  shiftIsoDateString,
+  splitTelegramHtmlChunks,
+  toTitleCaseName,
+  toTitleCasePosition,
 } from '../src/lib/telegram/security';
 import type { AttendanceLog } from '../src/types/attendance';
 
@@ -496,4 +500,30 @@ test('Telegram helpers sanitize HTML and verify secret tokens safely', () => {
   assert.equal(isValidSecretToken('short', 'short'), false);
   assert.equal(isValidSecretToken(null, 'super-secret-token-123'), false);
   assert.equal(isValidSecretToken('super-secret-token-123', undefined), false);
+
+  // Title-case name & position formatting
+  assert.equal(toTitleCaseName('  LUTFI   H.  BUOLO '), 'Lutfi H. Buolo');
+  assert.equal(toTitleCaseName('bobby'), 'Bobby');
+  assert.equal(toTitleCaseName('Agustiawan mustapa'), 'Agustiawan Mustapa');
+
+  assert.equal(toTitleCasePosition('spv ops'), 'SPV Ops');
+  assert.equal(toTitleCasePosition('Direct sales'), 'Direct Sales');
+  assert.equal(toTitleCasePosition('Ds'), 'DS');
+  assert.equal(toTitleCasePosition('MGR CNM'), 'MGR CNM');
+  assert.equal(
+    toTitleCasePosition('Admin sales retail gorut'),
+    'Admin Sales Retail Gorut'
+  );
+
+  // Date shifting & HTML chunk splitting
+  assert.equal(shiftIsoDateString('2026-12-04', -1), '2026-12-03');
+  assert.equal(shiftIsoDateString('2026-03-01', -1), '2026-02-28');
+  const chunks = splitTelegramHtmlChunks(
+    Array.from({ length: 15 }, (_, i) => `Baris ${i + 1}: teks panjang`).join(
+      '\n'
+    ),
+    80
+  );
+  assert.ok(chunks.length > 1);
+  assert.ok(chunks.every((c) => c.length <= 80));
 });
