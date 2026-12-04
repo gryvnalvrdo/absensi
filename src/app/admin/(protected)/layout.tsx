@@ -20,7 +20,7 @@ async function AdminAuthGate({ children }: { children: ReactNode }) {
   }
 
   return (
-    <div className="flex min-h-screen flex-col bg-[#F8F9FA] text-zinc-950 lg:flex-row">
+    <div className="flex min-h-screen flex-col bg-[#F9FAFB] text-zinc-950 lg:flex-row">
       <AdminNav adminName={session.adminName} />
       <main className="min-w-0 flex-1 pb-20 lg:pb-10">
         <div className="mx-auto max-w-6xl px-4 py-6 sm:px-6 lg:px-8">
@@ -39,7 +39,7 @@ export default function AdminProtectedLayout({
   return (
     <Suspense
       fallback={
-        <div className="flex min-h-screen items-center justify-center bg-[#F8F9FA]">
+        <div className="flex min-h-screen items-center justify-center bg-[#F9FAFB]">
           <LoadingSpinner label="Memeriksa sesi..." />
         </div>
       }

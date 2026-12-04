@@ -41,9 +41,7 @@ export function GpsStatusBanner({ geo }: GpsStatusBannerProps) {
           <Loader2 className="mt-0.5 h-4 w-4 shrink-0 animate-spin text-amber-700" />
           <div>
             <p className="font-semibold">Lokasi GPS belum tercatat</p>
-            <p className="text-amber-900">
-              Sedang mendeteksi lokasi otomatis... (wajib aktif untuk absen)
-            </p>
+            <p className="text-amber-900">Mendeteksi lokasi GPS...</p>
           </div>
         </div>
         <Button

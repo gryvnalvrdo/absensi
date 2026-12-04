@@ -47,23 +47,20 @@ export default function PrivateAdminLoginPage() {
   };
 
   return (
-    <div className="flex min-h-screen flex-col items-center justify-center bg-[#F8F9FA] px-4 py-8">
-      <Card className="w-full max-w-sm border-zinc-200/80 bg-white shadow-[0_1px_3px_rgba(16,24,40,0.06)]">
+    <div className="flex min-h-screen flex-col items-center justify-center bg-[#F9FAFB] px-4 py-8">
+      <Card className="w-full max-w-sm border-zinc-200/90 bg-white shadow-none">
         <CardHeader className="space-y-2.5 text-center">
-          <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl border border-zinc-200/80 bg-zinc-50 p-2">
+          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl border border-zinc-200 bg-zinc-50 p-2">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src="/brand-logo.png"
-              alt="Logo Absensi HR"
+              alt="Logo Absensi"
               className="h-full w-full object-contain"
             />
           </div>
           <CardTitle className="text-lg font-bold text-zinc-950">
-            Login Administrator
+            Login Admin
           </CardTitle>
-          <p className="text-xs text-zinc-500">
-            Masuk untuk mengelola rekap absensi dan lokasi tercatat.
-          </p>
         </CardHeader>
 
         <CardContent>

@@ -339,7 +339,7 @@ export function AttendanceFlow() {
   const activeTzShort = getTimezoneShortLabel(activeTimezone);
 
   return (
-    <div className="flex min-h-screen flex-col bg-[#F8F9FA]">
+    <div className="flex min-h-screen flex-col bg-[#F9FAFB]">
       <InAppBrowserBanner />
 
       {/* Slim, airy modern top navigation bar */}
@@ -569,9 +569,7 @@ export function AttendanceFlow() {
               </div>
 
               {statusLoading && fullName.trim().length >= 2 && (
-                <p className="text-xs text-zinc-500">
-                  Memeriksa status hari ini...
-                </p>
+                <p className="text-xs text-zinc-400">Memeriksa...</p>
               )}
 
               {!statusLoading &&

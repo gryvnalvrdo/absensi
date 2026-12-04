@@ -190,24 +190,20 @@ export function AttendanceSuccessCard({
       </div>
 
       {completion === 'check_in_only' && !checkOutOpen && (
-        <div className="space-y-2 rounded-xl border border-zinc-200 bg-zinc-50 p-3.5 text-xs text-zinc-700">
-          <div className="flex items-start justify-between gap-2">
-            <div className="flex items-center gap-2 font-semibold text-zinc-950">
+        <div className="space-y-1.5 rounded-xl border border-zinc-200 bg-zinc-50 p-3.5 text-xs text-zinc-700">
+          <div className="flex items-center justify-between gap-2">
+            <span className="flex items-center gap-1.5 font-semibold text-zinc-950">
               <Clock className="h-4 w-4 shrink-0 text-amber-600" />
-              <span>Anda sudah absen masuk hari ini</span>
-            </div>
+              Sudah Absen Masuk
+            </span>
             {checkOutWaitText && (
               <span className="shrink-0 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-[11px] font-semibold text-amber-800">
                 {checkOutWaitText}
               </span>
             )}
           </div>
-          <p className="leading-relaxed text-zinc-600">
-            Absen pulang baru dibuka mulai pukul{' '}
-            <strong className="text-zinc-900">
-              17:00 {getTimezoneShortLabel(checkOutTz)}
-            </strong>
-            . Gunakan perangkat dan browser yang sama saat absen pulang nanti.
+          <p className="text-zinc-500">
+            Pulang dibuka pukul 17:00 {getTimezoneShortLabel(checkOutTz)}.
           </p>
         </div>
       )}

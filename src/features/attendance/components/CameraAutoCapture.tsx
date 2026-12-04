@@ -374,11 +374,8 @@ export function CameraAutoCapture({
         <div className="flex items-center justify-between gap-2">
           <div>
             <Label className="text-sm font-semibold text-zinc-950">
-              Foto Kamera Langsung <span className="text-red-500">*</span>
+              Foto Live <span className="text-red-500">*</span>
             </Label>
-            <p className="text-xs text-zinc-500">
-              Diambil langsung dari kamera depan (tidak bisa upload galeri).
-            </p>
           </div>
           {isCameraRequested && (
             <Button
@@ -468,8 +465,8 @@ export function CameraAutoCapture({
               </div>
               <p className="max-w-xs text-xs text-zinc-500">
                 {statusBlockReason
-                  ? 'Kamera akan aktif otomatis saat jadwal absensi sudah terbuka.'
-                  : 'Ketuk tombol di bawah untuk menyalakan kamera depan Anda.'}
+                  ? 'Terkunci di luar jadwal absensi.'
+                  : 'Nyalakan kamera untuk mengambil foto.'}
               </p>
               <Button
                 type="button"

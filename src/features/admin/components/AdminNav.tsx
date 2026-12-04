@@ -14,8 +14,8 @@ const NAV_ITEMS = [
 
 function getAdminInitials(name: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return 'HR';
-  if (parts.length === 1) return parts[0]!.slice(0, 2).toUpperCase();
+  if (parts.length === 0) return 'A';
+  if (parts.length === 1) return parts[0]!.slice(0, 1).toUpperCase();
   return `${parts[0]![0] ?? ''}${parts[1]![0] ?? ''}`.toUpperCase();
 }
 
@@ -36,28 +36,28 @@ export function AdminNav({ adminName }: { adminName: string }) {
 
   return (
     <>
-      {/* Sidebar Desktop (Jakob's Law classic left SaaS sidebar) */}
-      <aside className="hidden lg:sticky lg:top-0 lg:flex lg:h-screen lg:w-60 lg:shrink-0 lg:flex-col lg:justify-between lg:border-r lg:border-zinc-200/80 lg:bg-white">
+      {/* Sidebar Desktop */}
+      <aside className="hidden lg:sticky lg:top-0 lg:flex lg:h-screen lg:w-[236px] lg:shrink-0 lg:flex-col lg:justify-between lg:border-r lg:border-zinc-200/80 lg:bg-white">
         <div className="space-y-6 p-4">
           <Link href="/admin" className="flex items-center gap-3 px-1.5 pt-1">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src="/brand-logo.png"
-              alt="Logo Absensi HR"
+              alt="Logo Absensi"
               className="h-8 w-8 shrink-0 object-contain"
             />
             <div className="min-w-0">
               <p className="truncate text-sm font-bold tracking-tight text-zinc-950">
-                Absensi HR
+                Absensi
               </p>
-              <p className="truncate text-[11px] font-medium text-zinc-500">
-                Panel Kehadiran
+              <p className="truncate text-[11px] font-medium text-zinc-400">
+                Internal
               </p>
             </div>
           </Link>
 
-          <div className="space-y-1">
-            <p className="px-2.5 pb-1 text-[10px] font-semibold tracking-wider text-zinc-400 uppercase">
+          <div className="space-y-1.5">
+            <p className="px-2.5 text-[10px] font-semibold tracking-wider text-zinc-400 uppercase">
               Menu Utama
             </p>
             <nav className="space-y-1">
@@ -72,18 +72,15 @@ export function AdminNav({ adminName }: { adminName: string }) {
                   <Link
                     key={item.href}
                     href={item.href}
-                    className={`relative flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm transition-colors ${
+                    className={`flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm transition-colors ${
                       isActive
-                        ? 'bg-zinc-100 font-semibold text-zinc-950'
-                        : 'font-medium text-zinc-600 hover:bg-zinc-50 hover:text-zinc-950'
+                        ? 'bg-[#18181B] font-semibold text-white'
+                        : 'font-medium text-zinc-600 hover:bg-zinc-100 hover:text-zinc-950'
                     }`}
                   >
-                    {isActive && (
-                      <span className="absolute inset-y-1.5 left-0 w-0.5 rounded-full bg-rose-600" />
-                    )}
                     <Icon
                       className={`h-4 w-4 ${
-                        isActive ? 'text-rose-600' : 'text-zinc-400'
+                        isActive ? 'text-white' : 'text-zinc-400'
                       }`}
                     />
                     {item.label}
@@ -95,16 +92,16 @@ export function AdminNav({ adminName }: { adminName: string }) {
         </div>
 
         <div className="border-t border-zinc-200/80 p-3">
-          <div className="flex items-center justify-between gap-2 rounded-xl bg-zinc-50 px-2.5 py-2">
+          <div className="flex items-center justify-between gap-2 rounded-xl border border-zinc-200/70 bg-white px-2.5 py-2">
             <div className="flex min-w-0 items-center gap-2.5">
-              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-zinc-900 font-mono text-[10px] font-semibold text-white">
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#18181B] text-xs font-semibold text-white">
                 {getAdminInitials(adminName)}
               </span>
               <div className="min-w-0">
-                <p className="truncate text-xs font-semibold text-zinc-900">
+                <p className="truncate text-xs font-semibold text-zinc-950">
                   {adminName}
                 </p>
-                <p className="text-[10px] text-zinc-500">Administrator</p>
+                <p className="text-[11px] text-zinc-400">Admin</p>
               </div>
             </div>
             <Button
@@ -115,7 +112,7 @@ export function AdminNav({ adminName }: { adminName: string }) {
               onClick={() => void handleLogout()}
               title="Keluar"
               aria-label="Keluar"
-              className="h-8 w-8 shrink-0 text-zinc-500 hover:bg-zinc-200/70 hover:text-zinc-950"
+              className="h-8 w-8 shrink-0 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-950"
             >
               <LogOut className="h-4 w-4" />
             </Button>
@@ -123,43 +120,36 @@ export function AdminNav({ adminName }: { adminName: string }) {
         </div>
       </aside>
 
-      {/* Slim Top Header Mobile */}
+      {/* Header Mobile */}
       <header className="sticky top-0 z-30 border-b border-zinc-200/80 bg-white/95 backdrop-blur-md lg:hidden">
         <div className="flex h-14 items-center justify-between px-4">
           <Link href="/admin" className="flex items-center gap-2.5">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src="/brand-logo.png"
-              alt="Logo Absensi HR"
+              alt="Logo Absensi"
               className="h-7 w-7 shrink-0 object-contain"
             />
-            <div>
-              <p className="text-sm font-bold tracking-tight text-zinc-950">
-                Absensi HR
-              </p>
-            </div>
+            <span className="text-sm font-bold tracking-tight text-zinc-950">
+              Absensi
+            </span>
           </Link>
 
-          <div className="flex items-center gap-2">
-            <span className="hidden rounded-full bg-zinc-100 px-2.5 py-1 text-xs font-medium text-zinc-700 sm:inline-block">
-              {adminName}
-            </span>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              disabled={signingOut}
-              onClick={() => void handleLogout()}
-              aria-label="Keluar"
-              className="h-9 w-9 text-zinc-600 hover:bg-zinc-100 hover:text-zinc-950"
-            >
-              <LogOut className="h-4 w-4" />
-            </Button>
-          </div>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            disabled={signingOut}
+            onClick={() => void handleLogout()}
+            aria-label="Keluar"
+            className="h-9 w-9 text-zinc-500 hover:bg-zinc-100 hover:text-zinc-950"
+          >
+            <LogOut className="h-4 w-4" />
+          </Button>
         </div>
       </header>
 
-      {/* Bottom Tab Bar Mobile */}
+      {/* Bottom Tab Mobile */}
       <nav className="fixed inset-x-0 bottom-0 z-30 border-t border-zinc-200/80 bg-white/95 px-4 pt-1.5 pb-[calc(0.5rem+env(safe-area-inset-bottom))] backdrop-blur-md lg:hidden">
         <div className="mx-auto grid max-w-md grid-cols-2 gap-2">
           {NAV_ITEMS.map((item) => {
@@ -173,9 +163,9 @@ export function AdminNav({ adminName }: { adminName: string }) {
               <Link
                 key={item.href}
                 href={item.href}
-                className={`flex min-h-10 items-center justify-center gap-2 rounded-lg text-xs font-semibold transition-colors ${
+                className={`flex min-h-10 items-center justify-center gap-2 rounded-xl text-xs font-semibold transition-colors ${
                   isActive
-                    ? 'bg-zinc-900 text-white'
+                    ? 'bg-[#18181B] text-white'
                     : 'text-zinc-600 hover:bg-zinc-100'
                 }`}
               >

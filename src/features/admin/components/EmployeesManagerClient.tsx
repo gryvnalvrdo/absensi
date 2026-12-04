@@ -134,38 +134,33 @@ export function EmployeesManagerClient() {
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-zinc-950">
-            Data Anggota
-          </h1>
-          <p className="mt-0.5 text-sm text-zinc-500">
-            Kelola daftar nama, jabatan, dan status aktif anggota.
-          </p>
-        </div>
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <h1 className="text-2xl font-bold tracking-tight text-zinc-950">
+          Data Anggota
+        </h1>
         <Button
           type="button"
           onClick={() => {
             setEditingEmployee(null);
             setModalOpen(true);
           }}
-          className="h-10 bg-zinc-950 text-white hover:bg-zinc-800"
+          className="h-9 self-start rounded-lg bg-[#18181B] px-3.5 text-xs font-semibold text-white hover:bg-zinc-800 sm:self-auto"
         >
-          <Plus className="mr-1.5 h-4 w-4" />
+          <Plus className="mr-1.5 h-3.5 w-3.5" />
           Tambah Anggota
         </Button>
       </div>
 
-      <div className="overflow-hidden rounded-2xl border border-zinc-200/80 bg-white shadow-[0_1px_2px_rgba(16,24,40,0.04)]">
-        <div className="border-b border-zinc-200/80 p-3.5 sm:px-4">
+      <div className="overflow-hidden rounded-xl border border-zinc-200/90 bg-white">
+        <div className="border-b border-zinc-200/80 p-3.5">
           <div className="relative max-w-sm">
-            <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-zinc-400" />
+            <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-zinc-400" />
             <Input
               type="search"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Cari nama atau jabatan..."
-              className="h-9 border-zinc-200 bg-zinc-50/70 pl-9 focus:bg-white"
+              className="h-8 border-zinc-200 bg-white pl-8 text-xs"
             />
           </div>
         </div>
@@ -184,22 +179,22 @@ export function EmployeesManagerClient() {
 
         {loading ? (
           <div className="p-10">
-            <LoadingSpinner label="Memuat daftar anggota..." />
+            <LoadingSpinner label="Memuat data..." />
           </div>
         ) : (
           <Table>
             <TableHeader>
-              <TableRow className="border-b border-zinc-200/80 bg-zinc-50/80 hover:bg-zinc-50/80">
-                <TableHead className="text-xs font-semibold text-zinc-500">
-                  Nama Lengkap
+              <TableRow className="border-b border-zinc-200/80 bg-white hover:bg-white">
+                <TableHead className="text-[11px] font-semibold tracking-wider text-zinc-400 uppercase">
+                  Nama
                 </TableHead>
-                <TableHead className="text-xs font-semibold text-zinc-500">
+                <TableHead className="text-[11px] font-semibold tracking-wider text-zinc-400 uppercase">
                   Jabatan
                 </TableHead>
-                <TableHead className="text-xs font-semibold text-zinc-500">
+                <TableHead className="text-[11px] font-semibold tracking-wider text-zinc-400 uppercase">
                   Status
                 </TableHead>
-                <TableHead className="text-right text-xs font-semibold text-zinc-500">
+                <TableHead className="text-right text-[11px] font-semibold tracking-wider text-zinc-400 uppercase">
                   Aksi
                 </TableHead>
               </TableRow>
