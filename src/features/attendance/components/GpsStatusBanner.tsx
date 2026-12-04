@@ -63,20 +63,20 @@ export function GpsStatusBanner({ geo }: GpsStatusBannerProps) {
   const accuracy = geo.accuracy !== null ? Math.round(geo.accuracy) : null;
 
   return (
-    <div className="flex items-center justify-between gap-3 rounded-2xl border border-[#E5E0D5] bg-white px-3.5 py-3 shadow-xs">
+    <div className="flex items-center justify-between gap-3 rounded-2xl border border-zinc-200/80 bg-white px-3.5 py-3 shadow-[0_1px_2px_rgba(16,24,40,0.04)]">
       <div className="flex min-w-0 items-start gap-2.5">
         <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-emerald-50 text-emerald-700">
           <MapPin className="h-4 w-4" />
         </div>
         <div className="min-w-0 text-xs">
-          <p className="truncate font-semibold text-stone-900">
+          <p className="truncate font-semibold text-zinc-950">
             {geo.address
               ? geo.address
               : geo.addressLoading
                 ? 'Mengambil nama lokasi...'
                 : 'Lokasi GPS Terdeteksi'}
           </p>
-          <p className="mt-0.5 font-mono text-[11px] text-stone-600">
+          <p className="mt-0.5 font-mono text-[11px] text-zinc-500">
             {geo.dmsText}
             {accuracy !== null ? ` • Akurasi ±${accuracy}m` : ''}
           </p>
@@ -90,7 +90,7 @@ export function GpsStatusBanner({ geo }: GpsStatusBannerProps) {
         onClick={geo.refreshLocation}
         title="Perbarui lokasi GPS"
         aria-label="Perbarui lokasi GPS"
-        className="h-9 w-9 shrink-0 text-stone-500 hover:bg-stone-100 hover:text-stone-900"
+        className="h-9 w-9 shrink-0 text-zinc-500 hover:bg-zinc-100 hover:text-zinc-950"
       >
         <RefreshCw className="h-4 w-4" />
       </Button>

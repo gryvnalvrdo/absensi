@@ -1,3 +1,4 @@
+import { after } from 'next/server';
 import { metric } from '@vercel/functions';
 import { z } from 'zod';
 import { apiError, apiOk, getClientIp } from '@/lib/apiResponse';
@@ -24,6 +25,7 @@ import {
   isValidCoordinate,
 } from '@/lib/geo/formatCoords';
 import { reverseGeocodeLocation } from '@/lib/geo/reverseGeocode';
+import { broadcastAttendanceChange } from '@/lib/realtime/broadcast';
 import {
   buildStoredDeviceToken,
   getDeviceCookieFromRequest,
@@ -427,6 +429,9 @@ export async function POST(request: Request) {
           outcome: 'success',
           status: 'present',
         });
+        after(() =>
+          broadcastAttendanceChange({ date: dateStr, source: 'check_in' })
+        );
 
         return apiOk(
           {
@@ -482,6 +487,9 @@ export async function POST(request: Request) {
         outcome: 'success',
         status: 'present',
       });
+      after(() =>
+        broadcastAttendanceChange({ date: dateStr, source: 'check_in' })
+      );
 
       return apiOk(
         {
@@ -584,6 +592,9 @@ export async function POST(request: Request) {
         outcome: 'success_without_check_in',
         status: 'on_time',
       });
+      after(() =>
+        broadcastAttendanceChange({ date: dateStr, source: 'check_out' })
+      );
 
       return apiOk(
         {
@@ -642,6 +653,9 @@ export async function POST(request: Request) {
       outcome: 'success',
       status: 'on_time',
     });
+    after(() =>
+      broadcastAttendanceChange({ date: dateStr, source: 'check_out' })
+    );
 
     return apiOk(
       {

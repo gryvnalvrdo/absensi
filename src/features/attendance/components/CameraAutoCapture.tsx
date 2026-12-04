@@ -370,13 +370,13 @@ export function CameraAutoCapture({
 
   return (
     <>
-      <section className="space-y-3 rounded-2xl border border-[#E5E0D5] bg-white p-4 shadow-xs">
+      <section className="space-y-3 rounded-2xl border border-zinc-200/80 bg-white p-4 shadow-[0_1px_2px_rgba(16,24,40,0.04)]">
         <div className="flex items-center justify-between gap-2">
           <div>
-            <Label className="text-sm font-semibold text-stone-900">
+            <Label className="text-sm font-semibold text-zinc-950">
               Foto Kamera Langsung <span className="text-red-500">*</span>
             </Label>
-            <p className="text-xs text-stone-500">
+            <p className="text-xs text-zinc-500">
               Diambil langsung dari kamera depan (tidak bisa upload galeri).
             </p>
           </div>
@@ -390,7 +390,7 @@ export function CameraAutoCapture({
                 setIsCameraRequested(false);
                 stopCamera();
               }}
-              className="h-8 border-[#DCD6CA] px-2.5 text-xs text-stone-600"
+              className="h-8 border-zinc-200 px-2.5 text-xs text-zinc-600"
             >
               <CameraOff className="mr-1 h-3.5 w-3.5" />
               Tutup
@@ -424,7 +424,7 @@ export function CameraAutoCapture({
                   type="button"
                   onClick={() => void submitPayload(pendingRetry)}
                   disabled={phase === 'submitting'}
-                  className="min-h-12 flex-1 bg-[#181715] text-stone-50 hover:bg-stone-800"
+                  className="min-h-12 flex-1 bg-zinc-950 text-white hover:bg-zinc-800"
                 >
                   {phase === 'submitting' ? (
                     <>
@@ -457,15 +457,16 @@ export function CameraAutoCapture({
               </div>
             </div>
           ) : !isCameraRequested ? (
-            <div className="relative flex aspect-[4/3] w-full flex-col items-center justify-center gap-3 rounded-xl bg-[#181715] px-4 text-center text-stone-100">
-              {/* Garis sudut viewfinder */}
-              <span className="pointer-events-none absolute top-3 left-3 h-5 w-5 rounded-tl-md border-t-2 border-l-2 border-stone-400/45" />
-              <span className="pointer-events-none absolute top-3 right-3 h-5 w-5 rounded-tr-md border-t-2 border-r-2 border-stone-400/45" />
-              <span className="pointer-events-none absolute bottom-3 left-3 h-5 w-5 rounded-bl-md border-b-2 border-l-2 border-stone-400/45" />
-              <span className="pointer-events-none absolute right-3 bottom-3 h-5 w-5 rounded-br-md border-r-2 border-b-2 border-stone-400/45" />
+            <div className="relative flex aspect-[4/3] w-full flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-zinc-300 bg-zinc-50 px-4 text-center text-zinc-700">
+              <span className="pointer-events-none absolute top-3 left-3 h-5 w-5 rounded-tl-md border-t-2 border-l-2 border-zinc-300" />
+              <span className="pointer-events-none absolute top-3 right-3 h-5 w-5 rounded-tr-md border-t-2 border-r-2 border-zinc-300" />
+              <span className="pointer-events-none absolute bottom-3 left-3 h-5 w-5 rounded-bl-md border-b-2 border-l-2 border-zinc-300" />
+              <span className="pointer-events-none absolute right-3 bottom-3 h-5 w-5 rounded-br-md border-r-2 border-b-2 border-zinc-300" />
 
-              <Camera className="h-9 w-9 text-stone-300" />
-              <p className="max-w-xs text-xs text-stone-300">
+              <div className="flex h-12 w-12 items-center justify-center rounded-full bg-white shadow-xs ring-1 ring-zinc-200">
+                <Camera className="h-6 w-6 text-zinc-700" />
+              </div>
+              <p className="max-w-xs text-xs text-zinc-500">
                 Ketuk tombol di bawah untuk menyalakan kamera depan Anda.
               </p>
               <Button
@@ -474,7 +475,7 @@ export function CameraAutoCapture({
                   setErrorMessage(null);
                   setIsCameraRequested(true);
                 }}
-                className="min-h-11 bg-[#F5F3EE] px-5 text-sm font-semibold text-stone-900 hover:bg-white"
+                className="min-h-11 bg-zinc-950 px-5 text-sm font-semibold text-white hover:bg-zinc-800"
               >
                 <Camera className="mr-2 h-4 w-4" />
                 Buka Kamera
@@ -558,9 +559,9 @@ export function CameraAutoCapture({
       </section>
 
       {!pendingRetry && (
-        <div className="sticky bottom-0 z-20 -mx-4 border-t border-[#E5E0D5] bg-[#FDFCFA]/95 px-4 pt-2.5 pb-[calc(0.75rem+env(safe-area-inset-bottom))] backdrop-blur-md sm:static sm:mx-0 sm:rounded-2xl sm:border sm:p-4 sm:shadow-xs">
+        <div className="sticky bottom-0 z-20 -mx-4 border-t border-zinc-200/80 bg-white/95 px-4 pt-2.5 pb-[calc(0.75rem+env(safe-area-inset-bottom))] backdrop-blur-md sm:static sm:mx-0 sm:rounded-2xl sm:border sm:p-4 sm:shadow-[0_1px_2px_rgba(16,24,40,0.04)]">
           {missingRequirementMessage && (
-            <p className="mb-2 text-center text-xs text-stone-600">
+            <p className="mb-2 text-center text-xs text-zinc-500">
               {missingRequirementMessage}
             </p>
           )}
@@ -570,8 +571,8 @@ export function CameraAutoCapture({
             onClick={() => void handleStartCapture()}
             className={`min-h-12 w-full text-base font-semibold text-white shadow-xs ${
               isCheckIn
-                ? 'bg-[#181715] hover:bg-stone-800'
-                : 'bg-emerald-800 hover:bg-emerald-900'
+                ? 'bg-zinc-950 hover:bg-zinc-800'
+                : 'bg-emerald-700 hover:bg-emerald-800'
             }`}
           >
             {phase === 'counting' ? (

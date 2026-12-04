@@ -21,7 +21,7 @@ import { useDeviceHash } from '@/features/attendance/hooks/useDeviceHash';
 import { useGeolocation } from '@/features/attendance/hooks/useGeolocation';
 import { getScheduleWindowSnapshot } from '@/lib/attendance/scheduleWindow';
 import { LAST_IDENTITY_STORAGE_KEY } from '@/lib/constants';
-import { formatTimeId } from '@/lib/date/timeHelper';
+import { formatTimeId, getTimezoneShortLabel } from '@/lib/date/timeHelper';
 import {
   detectBrowserIndonesianTimezone,
   resolveIndonesianTimezone,
@@ -294,33 +294,57 @@ export function AttendanceFlow() {
             : null
         : null;
 
+  const activeTzShort = getTimezoneShortLabel(activeTimezone);
+
   return (
-    <div className="flex min-h-screen flex-col bg-[#F5F3EE]">
+    <div className="flex min-h-screen flex-col bg-[#F8F9FA]">
       <InAppBrowserBanner />
 
-      <header className="bg-[#181715] px-4 pt-5 pb-8 text-stone-100 shadow-sm">
-        <div className="mx-auto max-w-md space-y-3 text-center">
-          <p className="text-xs font-semibold tracking-wider text-stone-400 uppercase">
-            {headerTitle}
-          </p>
+      {/* Slim, airy modern top navigation bar */}
+      <header className="sticky top-0 z-20 border-b border-zinc-200/80 bg-white/95 backdrop-blur-md">
+        <div className="mx-auto flex h-14 max-w-md items-center justify-between gap-3 px-4">
+          <div className="flex min-w-0 items-center gap-2.5">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src="/brand-logo.png"
+              alt="Logo Absensi"
+              className="h-7 w-7 shrink-0 object-contain"
+            />
+            <div className="min-w-0">
+              <p className="truncate text-sm font-bold tracking-tight text-zinc-950">
+                {headerTitle}
+              </p>
+            </div>
+          </div>
+
+          <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-zinc-200 bg-zinc-50 px-2.5 py-1 text-[11px] font-semibold text-zinc-700">
+            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+            {activeTzShort}
+          </span>
+        </div>
+      </header>
+
+      <main className="mx-auto w-full max-w-md flex-1 space-y-3.5 px-4 pt-4 pb-8">
+        {/* Clean White Hero Clock & Schedule Card */}
+        <section className="space-y-3.5 rounded-2xl border border-zinc-200/80 bg-white px-4 py-5 shadow-[0_1px_2px_rgba(16,24,40,0.04)]">
           <LiveClock
             serverNowIso={serverNow}
             timezone={activeTimezone}
             variant="hero"
           />
-          <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+          <div className="flex flex-wrap items-center justify-center gap-2 border-t border-zinc-100 pt-3">
             <span
               className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium ${
                 effectiveSchedule?.checkInOpen
-                  ? 'border-emerald-500/40 bg-emerald-950/60 text-emerald-200'
-                  : 'border-stone-700 bg-stone-900/70 text-stone-400'
+                  ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                  : 'border-zinc-200 bg-zinc-50 text-zinc-500'
               }`}
             >
               <span
                 className={`h-1.5 w-1.5 rounded-full ${
                   effectiveSchedule?.checkInOpen
-                    ? 'animate-pulse bg-emerald-400'
-                    : 'bg-stone-500'
+                    ? 'animate-pulse bg-emerald-500'
+                    : 'bg-zinc-400'
                 }`}
               />
               Masuk 08:30–09:00
@@ -328,26 +352,24 @@ export function AttendanceFlow() {
             <span
               className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium ${
                 effectiveSchedule?.checkOutOpen
-                  ? 'border-emerald-500/40 bg-emerald-950/60 text-emerald-200'
-                  : 'border-stone-700 bg-stone-900/70 text-stone-400'
+                  ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                  : 'border-zinc-200 bg-zinc-50 text-zinc-500'
               }`}
             >
               <span
                 className={`h-1.5 w-1.5 rounded-full ${
                   effectiveSchedule?.checkOutOpen
-                    ? 'animate-pulse bg-emerald-400'
-                    : 'bg-stone-500'
+                    ? 'animate-pulse bg-emerald-500'
+                    : 'bg-zinc-400'
                 }`}
               />
               Pulang ≥ 17:00
             </span>
           </div>
-        </div>
-      </header>
+        </section>
 
-      <main className="mx-auto -mt-3 w-full max-w-md flex-1 space-y-3 px-4 pb-6">
         {initialLoading ? (
-          <div className="rounded-2xl border border-[#E5E0D5] bg-white p-8 shadow-xs">
+          <div className="rounded-2xl border border-zinc-200/80 bg-white p-8 shadow-[0_1px_2px_rgba(16,24,40,0.04)]">
             <LoadingSpinner label="Menyiapkan halaman absensi..." />
           </div>
         ) : initialError ? (
@@ -408,18 +430,18 @@ export function AttendanceFlow() {
           <>
             <GpsStatusBanner geo={geo} />
 
-            <section className="space-y-4 rounded-2xl border border-[#E5E0D5] bg-white p-4 shadow-xs">
-              <div className="grid grid-cols-2 gap-1.5 rounded-xl bg-[#ECE8DF] p-1">
+            <section className="space-y-4 rounded-2xl border border-zinc-200/80 bg-white p-4 shadow-[0_1px_2px_rgba(16,24,40,0.04)]">
+              <div className="grid grid-cols-2 gap-1.5 rounded-xl bg-zinc-100 p-1">
                 <button
                   type="button"
                   disabled={isCheckInLocked}
                   onClick={() => setActionType('check_in')}
                   className={`flex min-h-10 items-center justify-center gap-1.5 rounded-lg text-sm font-semibold transition-all ${
                     isCheckInLocked
-                      ? 'cursor-not-allowed text-stone-400 opacity-70'
+                      ? 'cursor-not-allowed text-zinc-400 opacity-70'
                       : effectiveActionType === 'check_in'
-                        ? 'bg-[#181715] text-stone-50 shadow-xs'
-                        : 'text-stone-600 hover:text-stone-900'
+                        ? 'bg-zinc-950 text-white shadow-xs'
+                        : 'text-zinc-600 hover:text-zinc-950'
                   }`}
                 >
                   <LogIn className="h-4 w-4" />
@@ -431,10 +453,10 @@ export function AttendanceFlow() {
                   onClick={() => setActionType('check_out')}
                   className={`flex min-h-10 items-center justify-center gap-1.5 rounded-lg text-sm font-semibold transition-all ${
                     isCheckOutLocked
-                      ? 'cursor-not-allowed text-stone-400 opacity-70'
+                      ? 'cursor-not-allowed text-zinc-400 opacity-70'
                       : effectiveActionType === 'check_out'
-                        ? 'bg-emerald-800 text-white shadow-xs'
-                        : 'text-stone-600 hover:text-stone-900'
+                        ? 'bg-emerald-700 text-white shadow-xs'
+                        : 'text-zinc-600 hover:text-zinc-950'
                   }`}
                 >
                   <LogOut className="h-4 w-4" />
@@ -446,7 +468,7 @@ export function AttendanceFlow() {
                 <div className="space-y-1.5">
                   <Label
                     htmlFor="input-fullname"
-                    className="text-xs font-semibold text-stone-700"
+                    className="text-xs font-semibold text-zinc-700"
                   >
                     Nama Lengkap <span className="text-red-500">*</span>
                   </Label>
@@ -463,7 +485,7 @@ export function AttendanceFlow() {
                       }
                     }}
                     placeholder="Masukkan nama lengkap"
-                    className="h-11 border-[#DCD6CA] bg-[#FAF8F4] text-base"
+                    className="h-11 border-zinc-200 bg-zinc-50/70 text-base focus:bg-white"
                     required
                   />
                 </div>
@@ -471,7 +493,7 @@ export function AttendanceFlow() {
                 <div className="space-y-1.5">
                   <Label
                     htmlFor="input-position"
-                    className="text-xs font-semibold text-stone-700"
+                    className="text-xs font-semibold text-zinc-700"
                   >
                     Jabatan / Divisi <span className="text-red-500">*</span>
                   </Label>
@@ -481,14 +503,14 @@ export function AttendanceFlow() {
                     value={position}
                     onChange={(e) => setPosition(e.target.value)}
                     placeholder="Masukkan jabatan"
-                    className="h-11 border-[#DCD6CA] bg-[#FAF8F4] text-base"
+                    className="h-11 border-zinc-200 bg-zinc-50/70 text-base focus:bg-white"
                     required
                   />
                 </div>
               </div>
 
               {statusLoading && fullName.trim().length >= 2 && (
-                <p className="text-xs text-stone-500">
+                <p className="text-xs text-zinc-500">
                   Memeriksa status hari ini...
                 </p>
               )}

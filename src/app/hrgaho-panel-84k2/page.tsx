@@ -47,16 +47,21 @@ export default function PrivateAdminLoginPage() {
   };
 
   return (
-    <div className="flex min-h-screen flex-col items-center justify-center bg-[#F5F3EE] px-4 py-8">
-      <Card className="w-full max-w-sm border-[#E5E0D5] bg-white shadow-xs">
-        <CardHeader className="space-y-2 text-center">
-          <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-xl bg-[#181715] font-mono text-xs font-bold tracking-wider text-stone-100">
-            HR
+    <div className="flex min-h-screen flex-col items-center justify-center bg-[#F8F9FA] px-4 py-8">
+      <Card className="w-full max-w-sm border-zinc-200/80 bg-white shadow-[0_1px_3px_rgba(16,24,40,0.06)]">
+        <CardHeader className="space-y-2.5 text-center">
+          <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl border border-zinc-200/80 bg-zinc-50 p-2">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src="/brand-logo.png"
+              alt="Logo Absensi HR"
+              className="h-full w-full object-contain"
+            />
           </div>
-          <CardTitle className="text-lg font-bold text-stone-900">
+          <CardTitle className="text-lg font-bold text-zinc-950">
             Login Administrator
           </CardTitle>
-          <p className="text-xs text-stone-500">
+          <p className="text-xs text-zinc-500">
             Masuk untuk mengelola rekap absensi dan lokasi tercatat.
           </p>
         </CardHeader>
@@ -72,7 +77,7 @@ export default function PrivateAdminLoginPage() {
                 value={identifier}
                 onChange={(e) => setIdentifier(e.target.value)}
                 placeholder="Username"
-                className="h-11 border-[#DCD6CA] bg-[#FAF8F4]"
+                className="h-11 border-zinc-200 bg-zinc-50/70 focus:bg-white"
                 required
               />
             </div>
@@ -86,7 +91,7 @@ export default function PrivateAdminLoginPage() {
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="••••••••"
-                className="h-11 border-[#DCD6CA] bg-[#FAF8F4]"
+                className="h-11 border-zinc-200 bg-zinc-50/70 focus:bg-white"
                 required
               />
             </div>
@@ -103,7 +108,7 @@ export default function PrivateAdminLoginPage() {
             <Button
               type="submit"
               disabled={loading}
-              className="min-h-11 w-full bg-[#181715] text-stone-50 hover:bg-stone-800"
+              className="min-h-11 w-full bg-zinc-950 text-white hover:bg-zinc-800"
             >
               {loading ? (
                 <>

@@ -21,130 +21,127 @@ export function StatsCards({
   const attendedCount =
     stats.completeCount + stats.checkInOnlyCount + stats.checkOutOnlyCount;
   const attendedPct =
-    totalBase > 0 ? Math.min(100, Math.round((attendedCount / totalBase) * 100)) : 0;
-
-  const pctComplete = totalBase > 0 ? (stats.completeCount / totalBase) * 100 : 0;
-  const pctInOnly = totalBase > 0 ? (stats.checkInOnlyCount / totalBase) * 100 : 0;
-  const pctOutOnly = totalBase > 0 ? (stats.checkOutOnlyCount / totalBase) * 100 : 0;
-
-  const items = [
-    {
-      filter: 'all',
-      label: 'Total Anggota',
-      sublabel: 'Terdaftar aktif',
-      value: stats.totalActiveEmployees,
-      accentBar: 'bg-stone-900',
-      dot: 'bg-stone-700',
-    },
-    {
-      filter: 'complete',
-      label: 'Lengkap',
-      sublabel: 'Masuk & pulang',
-      value: stats.completeCount,
-      accentBar: 'bg-emerald-700',
-      dot: 'bg-emerald-600',
-    },
-    {
-      filter: 'check_in_only',
-      label: 'Masuk Saja',
-      sublabel: 'Belum pulang',
-      value: stats.checkInOnlyCount,
-      accentBar: 'bg-amber-600',
-      dot: 'bg-amber-500',
-    },
-    {
-      filter: 'check_out_only',
-      label: 'Pulang Saja',
-      sublabel: 'Tanpa masuk',
-      value: stats.checkOutOnlyCount,
-      accentBar: 'bg-orange-700',
-      dot: 'bg-orange-600',
-    },
-    {
-      filter: 'absent',
-      label: 'Belum Absen',
-      sublabel: 'Hari ini',
-      value: stats.absentCount,
-      accentBar: 'bg-stone-500',
-      dot: 'bg-stone-400',
-    },
-  ];
+    totalBase > 0
+      ? Math.min(100, Math.round((attendedCount / totalBase) * 100))
+      : 0;
 
   return (
-    <div className="overflow-hidden rounded-2xl border border-[#E5E0D5] bg-white shadow-xs">
-      <div className="space-y-2.5 border-b border-[#EBE6DC] bg-[#FCFBF8] px-4 py-3.5 sm:px-5">
-        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-          <span className="font-medium text-stone-600">
-            Partisipasi Kehadiran Harian
+    <div className="grid grid-cols-2 gap-3.5 lg:grid-cols-4">
+      {/* KPI 1: Hadir Hari Ini (Ringkasan + Progress) */}
+      <button
+        type="button"
+        onClick={() => onSelectFilter('all')}
+        className={`group flex flex-col justify-between rounded-xl border bg-white p-4 text-left shadow-[0_1px_2px_rgba(16,24,40,0.04)] transition-all ${
+          activeFilter === 'all'
+            ? 'border-zinc-900 ring-1 ring-zinc-900/15'
+            : 'border-zinc-200/80 hover:border-zinc-300'
+        }`}
+      >
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-xs font-medium text-zinc-500">
+            Hadir Hari Ini
           </span>
-          <span className="font-semibold tabular-nums text-stone-900">
-            {attendedCount} / {totalBase} anggota ({attendedPct}%)
+          <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold tabular-nums text-emerald-700">
+            {attendedPct}%
           </span>
         </div>
-        <div className="flex h-2 w-full overflow-hidden rounded-full bg-[#ECE8DF]">
-          {pctComplete > 0 && (
-            <div
-              style={{ width: `${pctComplete}%` }}
-              className="h-full bg-emerald-700 transition-all duration-300"
-              title={`Lengkap: ${stats.completeCount}`}
-            />
-          )}
-          {pctInOnly > 0 && (
-            <div
-              style={{ width: `${pctInOnly}%` }}
-              className="h-full bg-amber-500 transition-all duration-300"
-              title={`Masuk Saja: ${stats.checkInOnlyCount}`}
-            />
-          )}
-          {pctOutOnly > 0 && (
-            <div
-              style={{ width: `${pctOutOnly}%` }}
-              className="h-full bg-orange-600 transition-all duration-300"
-              title={`Pulang Saja: ${stats.checkOutOnlyCount}`}
-            />
-          )}
+        <div className="mt-3 flex items-baseline gap-1.5">
+          <span className="text-2xl font-bold tracking-tight tabular-nums text-zinc-950 sm:text-3xl">
+            {attendedCount}
+          </span>
+          <span className="text-xs font-medium text-zinc-400">
+            / {totalBase} anggota
+          </span>
         </div>
-      </div>
+        <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-zinc-100">
+          <div
+            style={{ width: `${attendedPct}%` }}
+            className="h-full rounded-full bg-emerald-600 transition-all duration-300"
+          />
+        </div>
+      </button>
 
-      <div className="grid grid-cols-2 divide-y divide-[#EBE6DC] sm:grid-cols-5 sm:divide-x sm:divide-y-0">
-        {items.map((item, idx) => {
-          const isActive = activeFilter === item.filter;
-          return (
-            <button
-              key={item.filter}
-              type="button"
-              onClick={() =>
-                onSelectFilter(
-                  isActive && item.filter !== 'all' ? 'all' : item.filter
-                )
-              }
-              className={`group relative flex flex-col justify-between p-4 text-left transition-colors ${
-                idx === 0 ? 'col-span-2 sm:col-span-1' : ''
-              } ${isActive ? 'bg-[#FAF6EE]' : 'bg-white hover:bg-[#FCFBF8]'}`}
-            >
-              <span
-                className={`absolute inset-x-0 top-0 h-[3px] transition-opacity ${item.accentBar} ${
-                  isActive ? 'opacity-100' : 'opacity-0 group-hover:opacity-40'
-                }`}
-              />
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] font-semibold tracking-wide text-stone-600 uppercase">
-                  {item.label}
-                </span>
-                <span className={`h-2 w-2 shrink-0 rounded-full ${item.dot}`} />
-              </div>
-              <div className="mt-2.5 flex items-baseline justify-between gap-2">
-                <p className="text-3xl font-semibold tracking-tight tabular-nums text-stone-900">
-                  {item.value}
-                </p>
-                <span className="text-[11px] text-stone-500">
-                  {item.sublabel}
-                </span>
-              </div>
-            </button>
-          );
-        })}
-      </div>
+      {/* KPI 2: Lengkap */}
+      <button
+        type="button"
+        onClick={() =>
+          onSelectFilter(activeFilter === 'complete' ? 'all' : 'complete')
+        }
+        className={`flex flex-col justify-between rounded-xl border bg-white p-4 text-left shadow-[0_1px_2px_rgba(16,24,40,0.04)] transition-all ${
+          activeFilter === 'complete'
+            ? 'border-emerald-600 ring-1 ring-emerald-600/20'
+            : 'border-zinc-200/80 hover:border-zinc-300'
+        }`}
+      >
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-xs font-medium text-zinc-500">Lengkap</span>
+          <span className="h-2 w-2 rounded-full bg-emerald-500" />
+        </div>
+        <div className="mt-3">
+          <span className="text-2xl font-bold tracking-tight tabular-nums text-zinc-950 sm:text-3xl">
+            {stats.completeCount}
+          </span>
+          <p className="mt-1 text-[11px] text-zinc-500">
+            Sudah masuk &amp; pulang
+          </p>
+        </div>
+      </button>
+
+      {/* KPI 3: Belum Pulang */}
+      <button
+        type="button"
+        onClick={() =>
+          onSelectFilter(
+            activeFilter === 'check_in_only' ? 'all' : 'check_in_only'
+          )
+        }
+        className={`flex flex-col justify-between rounded-xl border bg-white p-4 text-left shadow-[0_1px_2px_rgba(16,24,40,0.04)] transition-all ${
+          activeFilter === 'check_in_only'
+            ? 'border-amber-500 ring-1 ring-amber-500/20'
+            : 'border-zinc-200/80 hover:border-zinc-300'
+        }`}
+      >
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-xs font-medium text-zinc-500">
+            Belum Pulang
+          </span>
+          <span className="h-2 w-2 rounded-full bg-amber-500" />
+        </div>
+        <div className="mt-3">
+          <span className="text-2xl font-bold tracking-tight tabular-nums text-zinc-950 sm:text-3xl">
+            {stats.checkInOnlyCount}
+          </span>
+          <p className="mt-1 text-[11px] text-zinc-500">Baru absen masuk</p>
+        </div>
+      </button>
+
+      {/* KPI 4: Belum Absen */}
+      <button
+        type="button"
+        onClick={() =>
+          onSelectFilter(activeFilter === 'absent' ? 'all' : 'absent')
+        }
+        className={`flex flex-col justify-between rounded-xl border bg-white p-4 text-left shadow-[0_1px_2px_rgba(16,24,40,0.04)] transition-all ${
+          activeFilter === 'absent'
+            ? 'border-zinc-800 ring-1 ring-zinc-800/20'
+            : 'border-zinc-200/80 hover:border-zinc-300'
+        }`}
+      >
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-xs font-medium text-zinc-500">Belum Absen</span>
+          <span className="h-2 w-2 rounded-full bg-zinc-400" />
+        </div>
+        <div className="mt-3">
+          <span className="text-2xl font-bold tracking-tight tabular-nums text-zinc-950 sm:text-3xl">
+            {stats.absentCount}
+          </span>
+          <p className="mt-1 text-[11px] text-zinc-500">
+            {stats.checkOutOnlyCount > 0
+              ? `+ ${stats.checkOutOnlyCount} pulang tanpa masuk`
+              : 'Belum ada catatan'}
+          </p>
+        </div>
+      </button>
     </div>
   );
 }

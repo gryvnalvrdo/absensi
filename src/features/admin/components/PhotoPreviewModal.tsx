@@ -44,7 +44,7 @@ function PhotoStage({ url, alt }: { url: string; alt: string }) {
 
   return (
     <div className="space-y-2">
-      <div className="relative flex justify-center overflow-hidden rounded-xl border border-stone-800 bg-[#141311] p-2">
+      <div className="relative flex justify-center overflow-hidden rounded-xl border border-zinc-800 bg-zinc-950 p-2">
         <button
           type="button"
           onClick={() => setZoomed((prev) => !prev)}
@@ -65,13 +65,13 @@ function PhotoStage({ url, alt }: { url: string; alt: string }) {
           />
         </button>
       </div>
-      <div className="flex items-center justify-between text-[11px] text-stone-500">
+      <div className="flex items-center justify-between text-[11px] text-zinc-500">
         <span>Klik foto untuk perbesar / perkecil</span>
         <a
           href={url}
           target="_blank"
           rel="noopener noreferrer"
-          className="inline-flex items-center gap-1 font-medium text-stone-800 hover:underline"
+          className="inline-flex items-center gap-1 font-medium text-zinc-800 hover:underline"
         >
           <Maximize2 className="h-3 w-3" />
           Buka Ukuran Penuh
@@ -98,15 +98,15 @@ export function PhotoPreviewModal({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[92vh] overflow-y-auto border-[#E5E0D5] bg-[#FDFCFA] sm:max-w-xl">
+      <DialogContent className="max-h-[92vh] overflow-y-auto border-zinc-200 bg-white sm:max-w-xl">
         <DialogHeader>
           <div className="flex flex-wrap items-center gap-2 pr-6">
-            <DialogTitle className="text-stone-900">
+            <DialogTitle className="text-zinc-950">
               {log.employee.full_name}
             </DialogTitle>
             <DailyCompletionBadge status={completion} />
           </div>
-          <DialogDescription className="text-stone-600">
+          <DialogDescription className="text-zinc-500">
             {log.employee.position} • {formatShortDateId(log.attendance_date)} •
             Durasi Kerja:{' '}
             {completion === 'complete'
@@ -120,7 +120,7 @@ export function PhotoPreviewModal({
           defaultValue={defaultTab}
           className="w-full"
         >
-          <TabsList className="grid w-full grid-cols-2 bg-[#ECE8DF]">
+          <TabsList className="grid w-full grid-cols-2 bg-zinc-100">
             <TabsTrigger value="check_in">Foto Masuk</TabsTrigger>
             <TabsTrigger value="check_out">Foto Pulang</TabsTrigger>
           </TabsList>
@@ -133,9 +133,9 @@ export function PhotoPreviewModal({
             ) : (
               <>
                 <div className="flex items-center justify-between text-xs">
-                  <span className="text-stone-500">
+                  <span className="text-zinc-500">
                     Jam Masuk:{' '}
-                    <strong className="text-stone-900 tabular-nums">
+                    <strong className="text-zinc-950 tabular-nums">
                       {formatTimeId(log.check_in_at, checkInTimezone)}
                     </strong>
                   </span>
@@ -147,55 +147,55 @@ export function PhotoPreviewModal({
                     alt={`Foto masuk ${log.employee.full_name}`}
                   />
                 ) : (
-                  <div className="rounded-xl border border-dashed border-[#DCD6CA] bg-[#FAF8F4] p-6 text-center text-xs text-stone-500">
+                  <div className="rounded-xl border border-dashed border-zinc-200 bg-zinc-50 p-6 text-center text-xs text-zinc-500">
                     Tidak ada foto masuk.
                   </div>
                 )}
 
-                <div className="grid grid-cols-1 gap-2.5 rounded-xl border border-[#EBE6DC] bg-[#FAF8F4] p-3.5 text-xs text-stone-600 sm:grid-cols-2">
+                <div className="grid grid-cols-1 gap-2.5 rounded-xl border border-zinc-200/80 bg-zinc-50/70 p-3.5 text-xs text-zinc-600 sm:grid-cols-2">
                   <div>
-                    <p className="text-[11px] font-medium text-stone-400 uppercase">
+                    <p className="text-[11px] font-medium text-zinc-400 uppercase">
                       Jam Masuk
                     </p>
-                    <p className="mt-0.5 font-semibold text-stone-900 tabular-nums">
+                    <p className="mt-0.5 font-semibold text-zinc-950 tabular-nums">
                       {formatTimeId(log.check_in_at, checkInTimezone)}
                     </p>
                   </div>
                   <div>
-                    <p className="text-[11px] font-medium text-stone-400 uppercase">
+                    <p className="text-[11px] font-medium text-zinc-400 uppercase">
                       ID Perangkat
                     </p>
-                    <p className="mt-0.5 flex items-center gap-1.5 font-medium text-stone-800">
-                      <Smartphone className="h-3.5 w-3.5 text-stone-400" />
+                    <p className="mt-0.5 flex items-center gap-1.5 font-medium text-zinc-800">
+                      <Smartphone className="h-3.5 w-3.5 text-zinc-400" />
                       {formatDeviceShortLabel(log.check_in_device_hash)}
                     </p>
                   </div>
                   <div className="sm:col-span-2">
-                    <p className="text-[11px] font-medium text-stone-400 uppercase">
+                    <p className="text-[11px] font-medium text-zinc-400 uppercase">
                       Kamera
                     </p>
-                    <p className="mt-0.5 flex items-center gap-1.5 font-medium text-stone-800">
-                      <Camera className="h-3.5 w-3.5 shrink-0 text-stone-400" />
+                    <p className="mt-0.5 flex items-center gap-1.5 font-medium text-zinc-800">
+                      <Camera className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
                       <span>{log.check_in_camera_label ?? '-'}</span>
                     </p>
                   </div>
                   {(log.check_in_location_name ||
                     (log.check_in_latitude !== null &&
                       log.check_in_longitude !== null)) && (
-                    <div className="border-t border-[#EBE6DC] pt-2.5 sm:col-span-2">
-                      <p className="text-[11px] font-medium text-stone-400 uppercase">
+                    <div className="border-t border-zinc-200/80 pt-2.5 sm:col-span-2">
+                      <p className="text-[11px] font-medium text-zinc-400 uppercase">
                         Lokasi GPS Tercatat
                       </p>
                       {log.check_in_location_name && (
-                        <p className="mt-0.5 flex items-start gap-1.5 font-medium text-stone-900">
-                          <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-700" />
+                        <p className="mt-0.5 flex items-start gap-1.5 font-medium text-zinc-900">
+                          <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600" />
                           <span>{log.check_in_location_name}</span>
                         </p>
                       )}
                       {log.check_in_latitude !== null &&
                         log.check_in_longitude !== null && (
                           <p className="mt-1 flex flex-wrap items-center gap-2 pl-5">
-                            <span className="font-mono text-[11px] text-stone-700">
+                            <span className="font-mono text-[11px] text-zinc-600">
                               {log.check_in_dms ??
                                 `${log.check_in_latitude.toFixed(6)}, ${log.check_in_longitude.toFixed(6)}`}
                               {log.check_in_gps_accuracy !== null
@@ -206,7 +206,7 @@ export function PhotoPreviewModal({
                               href={`https://www.google.com/maps?q=${log.check_in_latitude},${log.check_in_longitude}`}
                               target="_blank"
                               rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1 font-medium text-stone-800 underline decoration-stone-300 underline-offset-2 hover:text-stone-950"
+                              className="inline-flex items-center gap-1 font-medium text-zinc-800 underline decoration-zinc-300 underline-offset-2 hover:text-zinc-950"
                             >
                               Buka di Google Maps
                               <ExternalLink className="h-3 w-3" />
@@ -222,9 +222,9 @@ export function PhotoPreviewModal({
 
           <TabsContent value="check_out" className="mt-3 space-y-3">
             <div className="flex items-center justify-between text-xs">
-              <span className="text-stone-500">
+              <span className="text-zinc-500">
                 Jam Pulang:{' '}
-                <strong className="text-stone-900 tabular-nums">
+                <strong className="text-zinc-950 tabular-nums">
                   {log.check_out_at
                     ? formatTimeId(log.check_out_at, checkOutTimezone)
                     : '-'}
@@ -238,56 +238,56 @@ export function PhotoPreviewModal({
                 alt={`Foto pulang ${log.employee.full_name}`}
               />
             ) : (
-              <div className="rounded-xl border border-dashed border-[#DCD6CA] bg-[#FAF8F4] p-6 text-center text-xs text-stone-500">
+              <div className="rounded-xl border border-dashed border-zinc-200 bg-zinc-50 p-6 text-center text-xs text-zinc-500">
                 Anggota belum melakukan absen pulang.
               </div>
             )}
 
             {log.check_out_at && (
-              <div className="grid grid-cols-1 gap-2.5 rounded-xl border border-[#EBE6DC] bg-[#FAF8F4] p-3.5 text-xs text-stone-600 sm:grid-cols-2">
+              <div className="grid grid-cols-1 gap-2.5 rounded-xl border border-zinc-200/80 bg-zinc-50/70 p-3.5 text-xs text-zinc-600 sm:grid-cols-2">
                 <div>
-                  <p className="text-[11px] font-medium text-stone-400 uppercase">
+                  <p className="text-[11px] font-medium text-zinc-400 uppercase">
                     Jam Pulang
                   </p>
-                  <p className="mt-0.5 font-semibold text-stone-900 tabular-nums">
+                  <p className="mt-0.5 font-semibold text-zinc-950 tabular-nums">
                     {formatTimeId(log.check_out_at, checkOutTimezone)}
                   </p>
                 </div>
                 <div>
-                  <p className="text-[11px] font-medium text-stone-400 uppercase">
+                  <p className="text-[11px] font-medium text-zinc-400 uppercase">
                     ID Perangkat
                   </p>
-                  <p className="mt-0.5 flex items-center gap-1.5 font-medium text-stone-800">
-                    <Smartphone className="h-3.5 w-3.5 text-stone-400" />
+                  <p className="mt-0.5 flex items-center gap-1.5 font-medium text-zinc-800">
+                    <Smartphone className="h-3.5 w-3.5 text-zinc-400" />
                     {formatDeviceShortLabel(log.check_out_device_hash)}
                   </p>
                 </div>
                 <div className="sm:col-span-2">
-                  <p className="text-[11px] font-medium text-stone-400 uppercase">
+                  <p className="text-[11px] font-medium text-zinc-400 uppercase">
                     Kamera
                   </p>
-                  <p className="mt-0.5 flex items-center gap-1.5 font-medium text-stone-800">
-                    <Camera className="h-3.5 w-3.5 shrink-0 text-stone-400" />
+                  <p className="mt-0.5 flex items-center gap-1.5 font-medium text-zinc-800">
+                    <Camera className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
                     <span>{log.check_out_camera_label ?? '-'}</span>
                   </p>
                 </div>
                 {(log.check_out_location_name ||
                   (log.check_out_latitude !== null &&
                     log.check_out_longitude !== null)) && (
-                  <div className="border-t border-[#EBE6DC] pt-2.5 sm:col-span-2">
-                    <p className="text-[11px] font-medium text-stone-400 uppercase">
+                  <div className="border-t border-zinc-200/80 pt-2.5 sm:col-span-2">
+                    <p className="text-[11px] font-medium text-zinc-400 uppercase">
                       Lokasi GPS Tercatat
                     </p>
                     {log.check_out_location_name && (
-                      <p className="mt-0.5 flex items-start gap-1.5 font-medium text-stone-900">
-                        <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-700" />
+                      <p className="mt-0.5 flex items-start gap-1.5 font-medium text-zinc-900">
+                        <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600" />
                         <span>{log.check_out_location_name}</span>
                       </p>
                     )}
                     {log.check_out_latitude !== null &&
                       log.check_out_longitude !== null && (
                         <p className="mt-1 flex flex-wrap items-center gap-2 pl-5">
-                          <span className="font-mono text-[11px] text-stone-700">
+                          <span className="font-mono text-[11px] text-zinc-600">
                             {log.check_out_dms ??
                               `${log.check_out_latitude.toFixed(6)}, ${log.check_out_longitude.toFixed(6)}`}
                             {log.check_out_gps_accuracy !== null
@@ -298,7 +298,7 @@ export function PhotoPreviewModal({
                             href={`https://www.google.com/maps?q=${log.check_out_latitude},${log.check_out_longitude}`}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1 font-medium text-stone-800 underline decoration-stone-300 underline-offset-2 hover:text-stone-950"
+                            className="inline-flex items-center gap-1 font-medium text-zinc-800 underline decoration-zinc-300 underline-offset-2 hover:text-zinc-950"
                           >
                             Buka di Google Maps
                             <ExternalLink className="h-3 w-3" />

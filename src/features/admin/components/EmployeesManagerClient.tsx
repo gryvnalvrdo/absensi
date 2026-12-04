@@ -22,6 +22,7 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { EmployeeFormModal } from '@/features/admin/components/EmployeeFormModal';
+import { useRealtimeAttendance } from '@/features/admin/hooks/useRealtimeAttendance';
 import type { ApiResponse, EmployeeAdmin } from '@/types/attendance';
 
 export function EmployeesManagerClient() {
@@ -59,6 +60,16 @@ export function EmployeesManagerClient() {
     }, 0);
     return () => window.clearTimeout(timer);
   }, [fetchEmployees]);
+
+  const handleRealtimeRefresh = useCallback(() => {
+    void fetchEmployees();
+  }, [fetchEmployees]);
+
+  useRealtimeAttendance({
+    activeDate: '',
+    enabled: true,
+    onChangeDetected: handleRealtimeRefresh,
+  });
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -125,10 +136,10 @@ export function EmployeesManagerClient() {
     <div className="space-y-5">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-stone-900">
+          <h1 className="text-2xl font-bold tracking-tight text-zinc-950">
             Data Anggota
           </h1>
-          <p className="mt-0.5 text-sm text-stone-600">
+          <p className="mt-0.5 text-sm text-zinc-500">
             Kelola daftar nama, jabatan, dan status aktif anggota.
           </p>
         </div>
@@ -138,55 +149,57 @@ export function EmployeesManagerClient() {
             setEditingEmployee(null);
             setModalOpen(true);
           }}
-          className="h-10 bg-stone-900 text-stone-50 hover:bg-stone-800"
+          className="h-10 bg-zinc-950 text-white hover:bg-zinc-800"
         >
           <Plus className="mr-1.5 h-4 w-4" />
           Tambah Anggota
         </Button>
       </div>
 
-      <div className="relative max-w-sm">
-        <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-stone-400" />
-        <Input
-          type="search"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          placeholder="Cari nama atau jabatan..."
-          className="border-[#DCD6CA] bg-white pl-9"
-        />
-      </div>
-
-      {error && (
-        <div className="rounded-xl border border-red-200 bg-red-50 p-3.5 text-sm text-red-900">
-          {error}
+      <div className="overflow-hidden rounded-2xl border border-zinc-200/80 bg-white shadow-[0_1px_2px_rgba(16,24,40,0.04)]">
+        <div className="border-b border-zinc-200/80 p-3.5 sm:px-4">
+          <div className="relative max-w-sm">
+            <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-zinc-400" />
+            <Input
+              type="search"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Cari nama atau jabatan..."
+              className="h-9 border-zinc-200 bg-zinc-50/70 pl-9 focus:bg-white"
+            />
+          </div>
         </div>
-      )}
 
-      {actionMessage && (
-        <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3.5 text-sm text-emerald-900">
-          {actionMessage}
-        </div>
-      )}
+        {error && (
+          <div className="m-4 rounded-xl border border-red-200 bg-red-50 p-3.5 text-sm text-red-900">
+            {error}
+          </div>
+        )}
 
-      {loading ? (
-        <div className="rounded-2xl border border-[#E5E0D5] bg-white p-10">
-          <LoadingSpinner label="Memuat daftar anggota..." />
-        </div>
-      ) : (
-        <div className="overflow-hidden rounded-2xl border border-[#E5E0D5] bg-white shadow-xs">
+        {actionMessage && (
+          <div className="m-4 rounded-xl border border-emerald-200 bg-emerald-50 p-3.5 text-sm text-emerald-900">
+            {actionMessage}
+          </div>
+        )}
+
+        {loading ? (
+          <div className="p-10">
+            <LoadingSpinner label="Memuat daftar anggota..." />
+          </div>
+        ) : (
           <Table>
             <TableHeader>
-              <TableRow className="border-b border-[#E5E0D5] bg-[#FAF8F4] hover:bg-[#FAF8F4]">
-                <TableHead className="text-xs font-semibold text-stone-600">
+              <TableRow className="border-b border-zinc-200/80 bg-zinc-50/80 hover:bg-zinc-50/80">
+                <TableHead className="text-xs font-semibold text-zinc-500">
                   Nama Lengkap
                 </TableHead>
-                <TableHead className="text-xs font-semibold text-stone-600">
+                <TableHead className="text-xs font-semibold text-zinc-500">
                   Jabatan
                 </TableHead>
-                <TableHead className="text-xs font-semibold text-stone-600">
+                <TableHead className="text-xs font-semibold text-zinc-500">
                   Status
                 </TableHead>
-                <TableHead className="text-right text-xs font-semibold text-stone-600">
+                <TableHead className="text-right text-xs font-semibold text-zinc-500">
                   Aksi
                 </TableHead>
               </TableRow>
@@ -196,7 +209,7 @@ export function EmployeesManagerClient() {
                 <TableRow>
                   <TableCell
                     colSpan={4}
-                    className="py-8 text-center text-sm text-stone-500"
+                    className="py-8 text-center text-sm text-zinc-500"
                   >
                     Belum ada data anggota yang sesuai.
                   </TableCell>
@@ -205,23 +218,23 @@ export function EmployeesManagerClient() {
                 filtered.map((emp) => (
                   <TableRow
                     key={emp.id}
-                    className="border-b border-[#F0ECE3] hover:bg-[#FCFBF8]"
+                    className="border-b border-zinc-100 hover:bg-zinc-50/70"
                   >
-                    <TableCell className="font-semibold text-stone-900">
+                    <TableCell className="font-semibold text-zinc-950">
                       {emp.full_name}
                     </TableCell>
-                    <TableCell className="text-stone-600">
+                    <TableCell className="text-zinc-600">
                       {emp.position}
                     </TableCell>
                     <TableCell>
                       {emp.is_active ? (
-                        <Badge className="border-emerald-200 bg-emerald-50 text-emerald-900 hover:bg-emerald-50">
+                        <Badge className="border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-50">
                           Aktif
                         </Badge>
                       ) : (
                         <Badge
                           variant="outline"
-                          className="border-stone-300 text-stone-500"
+                          className="border-zinc-300 text-zinc-500"
                         >
                           Nonaktif
                         </Badge>
@@ -275,8 +288,8 @@ export function EmployeesManagerClient() {
               )}
             </TableBody>
           </Table>
-        </div>
-      )}
+        )}
+      </div>
 
       <EmployeeFormModal
         open={modalOpen}

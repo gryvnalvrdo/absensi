@@ -115,7 +115,7 @@ function EmployeeFormBody({
         <Button
           type="submit"
           disabled={submitting}
-          className="bg-stone-900 text-stone-50 hover:bg-stone-800"
+          className="bg-zinc-950 text-white hover:bg-zinc-800"
         >
           {submitting ? (
             <>
@@ -139,12 +139,12 @@ export function EmployeeFormModal({
 }: EmployeeFormModalProps) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="border-[#E5E0D5] bg-[#FDFCFA] sm:max-w-md">
+      <DialogContent className="border-zinc-200 bg-white sm:max-w-md">
         <DialogHeader>
-          <DialogTitle className="text-stone-900">
+          <DialogTitle className="text-zinc-950">
             {editingEmployee ? 'Ubah Data Anggota' : 'Tambah Anggota Baru'}
           </DialogTitle>
-          <DialogDescription className="text-stone-600">
+          <DialogDescription className="text-zinc-500">
             Simpan nama dan jabatan anggota untuk pencatatan absensi.
           </DialogDescription>
         </DialogHeader>

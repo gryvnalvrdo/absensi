@@ -1,5 +1,7 @@
+import { after } from 'next/server';
 import { z } from 'zod';
 import { apiError, apiOk } from '@/lib/apiResponse';
+import { broadcastAttendanceChange } from '@/lib/realtime/broadcast';
 import { requireAdmin } from '@/lib/security/authGuard';
 import { isSameOriginRequest } from '@/lib/security/originCheck';
 import { createAdminSupabaseClient } from '@/lib/supabase/admin';
@@ -142,6 +144,7 @@ export async function POST(request: Request) {
       return apiError('Gagal menambahkan anggota baru.', 500);
     }
 
+    after(() => broadcastAttendanceChange({ date: '', source: 'employee' }));
     return apiOk(toEmployeeAdmin(data as EmployeeRow), 201);
   } catch (err) {
     console.error('POST /api/admin/employees error:', err);
@@ -209,6 +212,7 @@ export async function PATCH(request: Request) {
       return apiError('Anggota tidak ditemukan.', 404);
     }
 
+    after(() => broadcastAttendanceChange({ date: '', source: 'employee' }));
     return apiOk(toEmployeeAdmin(data as EmployeeRow));
   } catch (err) {
     console.error('PATCH /api/admin/employees error:', err);
@@ -255,6 +259,7 @@ export async function DELETE(request: Request) {
       return apiError('Gagal menghapus data anggota.', 500);
     }
 
+    after(() => broadcastAttendanceChange({ date: '', source: 'employee' }));
     return apiOk({ deletedId: parsed.data.id });
   } catch (err) {
     console.error('DELETE /api/admin/employees error:', err);
