@@ -12,6 +12,7 @@ import {
   formatDateId,
   formatTimeId,
   formatWorkDurationId,
+  getTimezoneShortLabel,
 } from '@/lib/date/timeHelper';
 import { formatDecimalToDms } from '@/lib/geo/formatCoords';
 import type {
@@ -29,8 +30,11 @@ interface AttendanceSuccessCardProps {
   dmsCoords?: string | null;
   previewDataUrl?: string | null;
   justSubmittedAction?: 'check_in' | 'check_out' | null;
+  checkOutOpen?: boolean;
+  checkOutWaitText?: string | null;
   onStartCheckOut?: () => void;
   onStartCheckIn?: () => void;
+  onResetIdentity?: () => void;
 }
 
 export function AttendanceSuccessCard({
@@ -42,8 +46,11 @@ export function AttendanceSuccessCard({
   dmsCoords,
   previewDataUrl,
   justSubmittedAction,
+  checkOutOpen = true,
+  checkOutWaitText = null,
   onStartCheckOut,
   onStartCheckIn,
+  onResetIdentity,
 }: AttendanceSuccessCardProps) {
   const isSummary = 'is_check_out_only' in log;
   const checkOutOnly = isSummary ? log.is_check_out_only : isCheckOutOnlyLog(log);
@@ -182,14 +189,37 @@ export function AttendanceSuccessCard({
         )}
       </div>
 
-      {completion === 'check_in_only' && onStartCheckOut && (
+      {completion === 'check_in_only' && !checkOutOpen && (
+        <div className="space-y-2 rounded-xl border border-zinc-200 bg-zinc-50 p-3.5 text-xs text-zinc-700">
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex items-center gap-2 font-semibold text-zinc-950">
+              <Clock className="h-4 w-4 shrink-0 text-amber-600" />
+              <span>Anda sudah absen masuk hari ini</span>
+            </div>
+            {checkOutWaitText && (
+              <span className="shrink-0 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-[11px] font-semibold text-amber-800">
+                {checkOutWaitText}
+              </span>
+            )}
+          </div>
+          <p className="leading-relaxed text-zinc-600">
+            Absen pulang baru dibuka mulai pukul{' '}
+            <strong className="text-zinc-900">
+              17:00 {getTimezoneShortLabel(checkOutTz)}
+            </strong>
+            . Gunakan perangkat dan browser yang sama saat absen pulang nanti.
+          </p>
+        </div>
+      )}
+
+      {completion === 'check_in_only' && checkOutOpen && onStartCheckOut && (
         <Button
           type="button"
           onClick={onStartCheckOut}
           className="min-h-12 w-full bg-emerald-700 text-base font-semibold text-white hover:bg-emerald-800"
         >
           <LogOut className="mr-2 h-4 w-4" />
-          Absen Pulang
+          Lanjut Absen Pulang
         </Button>
       )}
 
@@ -202,6 +232,16 @@ export function AttendanceSuccessCard({
           <LogIn className="mr-2 h-4 w-4" />
           Absen Masuk
         </Button>
+      )}
+
+      {onResetIdentity && (
+        <button
+          type="button"
+          onClick={onResetIdentity}
+          className="w-full py-1 text-center text-xs font-medium text-zinc-500 underline-offset-2 hover:text-zinc-900 hover:underline"
+        >
+          Bukan nama Anda? Ganti nama
+        </button>
       )}
     </div>
   );

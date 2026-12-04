@@ -8,6 +8,7 @@ import {
 } from '../src/lib/attendance/dailyState';
 import {
   evaluateAttendanceScheduleWindow,
+  formatWaitDurationId,
   getScheduleWindowSnapshot,
 } from '../src/lib/attendance/scheduleWindow';
 import {
@@ -454,6 +455,28 @@ test('evaluateAttendanceScheduleWindow enforces 08:30-09:00 check-in and >= 17:0
   assert.equal(snapWib.checkInOpen, false);
   assert.equal(snapWit.checkInOpen, false);
   assert.equal(snapWita.checkOutOpen, false);
+  assert.equal(snapWita.checkOutWaitText, '8 jam lagi');
+
+  // Dynamic countdown wait strings
+  assert.equal(formatWaitDurationId(15 * 60), '15 menit lagi');
+  assert.equal(formatWaitDurationId(8 * 3600), '8 jam lagi');
+  assert.equal(formatWaitDurationId(7 * 3600 + 30 * 60), '7 jam 30 menit lagi');
+
+  const morningSnap = getScheduleWindowSnapshot(
+    new Date('2026-12-04T00:15:00Z'), // 08:15 WITA
+    'Asia/Makassar'
+  );
+  assert.equal(morningSnap.checkInOpen, false);
+  assert.equal(morningSnap.checkInWaitText, '15 menit lagi');
+  assert.ok(morningSnap.checkInReason?.includes('15 menit lagi'));
+
+  const midDaySnap = getScheduleWindowSnapshot(
+    new Date('2026-12-04T01:30:00Z'), // 09:30 WITA
+    'Asia/Makassar'
+  );
+  assert.equal(midDaySnap.checkOutOpen, false);
+  assert.equal(midDaySnap.checkOutWaitText, '7 jam 30 menit lagi');
+  assert.ok(midDaySnap.checkOutReason?.includes('7 jam 30 menit lagi'));
 });
 
 test('Telegram helpers sanitize HTML and verify secret tokens safely', () => {

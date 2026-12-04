@@ -13,6 +13,8 @@ export interface ScheduleEvaluationResult {
   allowed: boolean;
   reason: string | null;
   windowLabel: string;
+  opensInSeconds: number | null;
+  waitText: string | null;
 }
 
 export interface ScheduleWindowSnapshot {
@@ -22,6 +24,25 @@ export interface ScheduleWindowSnapshot {
   checkOutReason: string | null;
   checkInLabel: string;
   checkOutLabel: string;
+  checkInOpensInSeconds: number | null;
+  checkOutOpensInSeconds: number | null;
+  checkInWaitText: string | null;
+  checkOutWaitText: string | null;
+}
+
+export function formatWaitDurationId(remainingSeconds: number): string {
+  const safeSeconds = Math.max(1, remainingSeconds);
+  const totalMinutes = Math.max(1, Math.ceil(safeSeconds / 60));
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+
+  if (hours > 0 && minutes > 0) {
+    return `${hours} jam ${minutes} menit lagi`;
+  }
+  if (hours > 0) {
+    return `${hours} jam lagi`;
+  }
+  return `${minutes} menit lagi`;
 }
 
 export function evaluateAttendanceScheduleWindow(
@@ -39,18 +60,24 @@ export function evaluateAttendanceScheduleWindow(
       : CHECK_IN_END_SECONDS;
 
     if (timeSeconds < CHECK_IN_START_SECONDS) {
+      const remaining = CHECK_IN_START_SECONDS - timeSeconds;
+      const waitText = formatWaitDurationId(remaining);
       return {
         allowed: false,
-        reason: `Absen masuk dibuka pukul 08:30 – 09:00 ${tzLabel}. Saat ini belum memasuki jam absen masuk.`,
+        reason: `Absen masuk dibuka pukul 08:30 – 09:00 ${tzLabel} (terbuka dalam ${waitText}).`,
         windowLabel: '08:30 – 09:00',
+        opensInSeconds: remaining,
+        waitText,
       };
     }
 
     if (timeSeconds > endLimit) {
       return {
         allowed: false,
-        reason: `Batas waktu absen masuk (08:30 – 09:00 ${tzLabel}) telah berakhir.`,
+        reason: `Batas waktu absen masuk hari ini (08:30 – 09:00 ${tzLabel}) telah berakhir.`,
         windowLabel: '08:30 – 09:00',
+        opensInSeconds: null,
+        waitText: null,
       };
     }
 
@@ -58,14 +85,20 @@ export function evaluateAttendanceScheduleWindow(
       allowed: true,
       reason: null,
       windowLabel: '08:30 – 09:00',
+      opensInSeconds: null,
+      waitText: null,
     };
   }
 
   if (timeSeconds < CHECK_OUT_START_SECONDS) {
+    const remaining = CHECK_OUT_START_SECONDS - timeSeconds;
+    const waitText = formatWaitDurationId(remaining);
     return {
       allowed: false,
-      reason: `Absen pulang baru dapat dilakukan mulai pukul 17:00 ${tzLabel}.`,
+      reason: `Absen pulang baru dapat dilakukan mulai pukul 17:00 ${tzLabel} (terbuka dalam ${waitText}).`,
       windowLabel: 'Mulai 17:00',
+      opensInSeconds: remaining,
+      waitText,
     };
   }
 
@@ -73,6 +106,8 @@ export function evaluateAttendanceScheduleWindow(
     allowed: true,
     reason: null,
     windowLabel: 'Mulai 17:00',
+    opensInSeconds: null,
+    waitText: null,
   };
 }
 
@@ -94,5 +129,9 @@ export function getScheduleWindowSnapshot(
     checkOutReason: checkOut.reason,
     checkInLabel: checkIn.windowLabel,
     checkOutLabel: checkOut.windowLabel,
+    checkInOpensInSeconds: checkIn.opensInSeconds,
+    checkOutOpensInSeconds: checkOut.opensInSeconds,
+    checkInWaitText: checkIn.waitText,
+    checkOutWaitText: checkOut.waitText,
   };
 }

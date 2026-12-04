@@ -128,6 +128,10 @@ export interface AttendanceStatusResponse {
     checkOutOpen: boolean;
     checkInReason: string | null;
     checkOutReason: string | null;
+    checkInOpensInSeconds?: number | null;
+    checkOutOpensInSeconds?: number | null;
+    checkInWaitText?: string | null;
+    checkOutWaitText?: string | null;
   };
   todayLog: PublicTodayLogSummary | null;
   workDurationMinutes: number | null;

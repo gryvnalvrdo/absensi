@@ -467,18 +467,21 @@ export function CameraAutoCapture({
                 <Camera className="h-6 w-6 text-zinc-700" />
               </div>
               <p className="max-w-xs text-xs text-zinc-500">
-                Ketuk tombol di bawah untuk menyalakan kamera depan Anda.
+                {statusBlockReason
+                  ? 'Kamera akan aktif otomatis saat jadwal absensi sudah terbuka.'
+                  : 'Ketuk tombol di bawah untuk menyalakan kamera depan Anda.'}
               </p>
               <Button
                 type="button"
+                disabled={Boolean(statusBlockReason)}
                 onClick={() => {
                   setErrorMessage(null);
                   setIsCameraRequested(true);
                 }}
-                className="min-h-11 bg-zinc-950 px-5 text-sm font-semibold text-white hover:bg-zinc-800"
+                className="min-h-11 bg-zinc-950 px-5 text-sm font-semibold text-white hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <Camera className="mr-2 h-4 w-4" />
-                Buka Kamera
+                {statusBlockReason ? 'Kamera Terkunci' : 'Buka Kamera'}
               </Button>
             </div>
           ) : cameraState === 'permission_denied' ? (

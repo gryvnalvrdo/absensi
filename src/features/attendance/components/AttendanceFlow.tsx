@@ -63,11 +63,32 @@ export function AttendanceFlow() {
     statusData !== null &&
     statusData.phase === 'completed';
 
+  const fallbackTzForSchedule =
+    statusData?.effectiveTimezone ??
+    browserTimezone ??
+    settings?.timezone ??
+    'Asia/Makassar';
+  const liveSchedule =
+    liveClockMs !== null
+      ? getScheduleWindowSnapshot(new Date(liveClockMs), fallbackTzForSchedule)
+      : null;
+  const effectiveSchedule = statusData?.schedule ?? liveSchedule;
+
+  const isWaitingForCheckOut =
+    !justSubmitted &&
+    statusData?.completionStatus === 'check_in_only' &&
+    Boolean(statusData.todayLog) &&
+    Boolean(statusData.employee) &&
+    Boolean(effectiveSchedule && !effectiveSchedule.checkOutOpen);
+
   const geo = useGeolocation(
-    !initialLoading && !initialError && !justSubmitted && !isCompleted
+    !initialLoading &&
+      !initialError &&
+      !justSubmitted &&
+      !isCompleted &&
+      !isWaitingForCheckOut
   );
 
-  // Zona waktu aktif mengikuti koordinat GPS perangkat -> zona browser (WIB/WITA/WIT) -> fallback server
   const activeTimezone = resolveIndonesianTimezone({
     latitude: geo.latitude,
     longitude: geo.longitude,
@@ -276,23 +297,44 @@ export function AttendanceFlow() {
       ? 'check_in'
       : actionType;
 
-  const liveSchedule =
+  const activeScheduleForTz =
     liveClockMs !== null
       ? getScheduleWindowSnapshot(new Date(liveClockMs), activeTimezone)
-      : null;
-  const effectiveSchedule = statusData?.schedule ?? liveSchedule;
+      : effectiveSchedule;
 
-  const activeBlockReason =
-    statusData && !statusData.canSubmit && statusData.blockReason
-      ? statusData.blockReason
-      : effectiveSchedule
-        ? effectiveActionType === 'check_in' && !effectiveSchedule.checkInOpen
-          ? effectiveSchedule.checkInReason
-          : effectiveActionType === 'check_out' &&
-              !effectiveSchedule.checkOutOpen
-            ? effectiveSchedule.checkOutReason
-            : null
-        : null;
+  const scheduleClosedReason =
+    activeScheduleForTz
+      ? effectiveActionType === 'check_in' && !activeScheduleForTz.checkInOpen
+        ? activeScheduleForTz.checkInReason
+        : effectiveActionType === 'check_out' &&
+            !activeScheduleForTz.checkOutOpen
+          ? activeScheduleForTz.checkOutReason
+          : null
+      : null;
+
+  const isSecurityOrDeviceBlock = Boolean(
+    statusData &&
+      !statusData.canSubmit &&
+      statusData.blockReason &&
+      statusData.blockReason !== statusData.schedule.checkInReason &&
+      statusData.blockReason !== statusData.schedule.checkOutReason
+  );
+
+  const activeBlockReason = isSecurityOrDeviceBlock
+    ? statusData?.blockReason ?? null
+    : scheduleClosedReason ??
+      (statusData && !statusData.canSubmit ? statusData.blockReason : null);
+
+  const handleResetIdentity = () => {
+    setFullName('');
+    setPosition('');
+    setStatusData(null);
+    setJustSubmitted(null);
+    setActionType('check_in');
+    if (typeof window !== 'undefined') {
+      window.localStorage.removeItem(LAST_IDENTITY_STORAGE_KEY);
+    }
+  };
 
   const activeTzShort = getTimezoneShortLabel(activeTimezone);
 
@@ -394,6 +436,12 @@ export function AttendanceFlow() {
             dmsCoords={justSubmitted.result.dmsCoords}
             previewDataUrl={justSubmitted.previewDataUrl}
             justSubmittedAction={justSubmitted.result.actionType}
+            checkOutOpen={activeScheduleForTz?.checkOutOpen ?? false}
+            checkOutWaitText={
+              activeScheduleForTz?.checkOutWaitText ??
+              liveSchedule?.checkOutWaitText ??
+              null
+            }
             onStartCheckOut={() => {
               const targetName = justSubmitted.result.employee.full_name;
               setJustSubmitted(null);
@@ -419,12 +467,23 @@ export function AttendanceFlow() {
               );
             }}
           />
-        ) : isCompleted && statusData?.todayLog && statusData.employee ? (
+        ) : (isCompleted || isWaitingForCheckOut) &&
+          statusData?.todayLog &&
+          statusData.employee ? (
           <AttendanceSuccessCard
             employee={statusData.employee}
             log={statusData.todayLog}
             timezone={statusData.effectiveTimezone}
             workDurationMinutes={statusData.workDurationMinutes}
+            checkOutOpen={activeScheduleForTz?.checkOutOpen ?? false}
+            checkOutWaitText={
+              activeScheduleForTz?.checkOutWaitText ??
+              liveSchedule?.checkOutWaitText ??
+              null
+            }
+            onResetIdentity={
+              isWaitingForCheckOut ? handleResetIdentity : undefined
+            }
           />
         ) : (
           <>
@@ -556,9 +615,17 @@ export function AttendanceFlow() {
               {!statusLoading && activeBlockReason && (
                 <div
                   role="alert"
-                  className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2.5 text-xs leading-relaxed text-red-900"
+                  className={`flex items-start gap-2 rounded-xl border px-3 py-2.5 text-xs leading-relaxed ${
+                    isSecurityOrDeviceBlock
+                      ? 'border-red-200 bg-red-50 text-red-900'
+                      : 'border-amber-200 bg-amber-50/80 text-amber-950'
+                  }`}
                 >
-                  <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-red-600" />
+                  {isSecurityOrDeviceBlock ? (
+                    <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-red-600" />
+                  ) : (
+                    <Clock className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+                  )}
                   <span>{activeBlockReason}</span>
                 </div>
               )}
