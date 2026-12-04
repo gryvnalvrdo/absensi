@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { generateAttendanceCsv } from '../src/features/admin/utils/csvExporter';
+import { generateAttendanceCsv, sanitizeCsvCell } from '../src/features/admin/utils/csvExporter';
 import {
   CHECK_OUT_ONLY_MARKER,
   getDailyCompletionStatus,
@@ -595,4 +595,100 @@ test('expandable blockquote stays balanced across chunks', () => {
     const close = (c.match(/<\/blockquote>/g) ?? []).length;
     assert.equal(open, close);
   }
+});
+
+import { getClientIp } from '../src/lib/apiResponse';
+import {
+  isAllowedPersonName,
+  normalizePersonText,
+} from '../src/lib/attendance/personName';
+import { mapWithConcurrency } from '../src/lib/concurrency';
+import { fetchAllRows } from '../src/lib/supabase/pagination';
+
+test('sanitizeCsvCell neutralizes formula triggers after interior separators and newlines', () => {
+  assert.equal(sanitizeCsvCell('Budi;=1+1;x'), `"Budi;'=1+1;x"`);
+  assert.equal(sanitizeCsvCell('Staf; +SUM(A1)'), `"Staf; '+SUM(A1)"`);
+  // Baris baru dibuang agar parser naif tidak memecah sel menjadi baris baru
+  // yang diawali '='.
+  assert.equal(sanitizeCsvCell('baris1\n=HYPERLINK("x")'), '"baris1 =HYPERLINK(""x"")"');
+  assert.equal(sanitizeCsvCell('=1+1'), `"'=1+1"`);
+  assert.equal(sanitizeCsvCell('Jl. Sudirman, Makassar'), '"Jl. Sudirman, Makassar"');
+});
+
+test('checkRateLimit keeps a long-window counter when a short-window key triggers pruning', () => {
+  resetRateLimitStore();
+  const t0 = 1_000_000;
+  const loginWindow = 15 * 60_000;
+  for (let i = 0; i < 5; i += 1) {
+    assert.equal(checkRateLimit('admin_login:1.2.3.4', 5, loginWindow, t0).allowed, true);
+  }
+  assert.equal(checkRateLimit('admin_login:1.2.3.4', 5, loginWindow, t0).allowed, false);
+
+  // Request publik berjendela 60 detik memicu pemangkasan global.
+  checkRateLimit('status:5.6.7.8', 60, 60_000, t0 + 61_000);
+
+  assert.equal(
+    checkRateLimit('admin_login:1.2.3.4', 5, loginWindow, t0 + 62_000).allowed,
+    false
+  );
+  resetRateLimitStore();
+});
+
+test('getClientIp prefers the platform x-real-ip and never the client-written first X-Forwarded-For item', () => {
+  const withRealIp = new Request('https://absen.test/api', {
+    headers: { 'x-real-ip': '203.0.113.7', 'x-forwarded-for': '1.1.1.1, 203.0.113.7' },
+  });
+  assert.equal(getClientIp(withRealIp), '203.0.113.7');
+
+  const forwardedOnly = new Request('https://absen.test/api', {
+    headers: { 'x-forwarded-for': '6.6.6.6, 198.51.100.9' },
+  });
+  assert.equal(getClientIp(forwardedOnly), '198.51.100.9');
+
+  assert.equal(getClientIp(new Request('https://absen.test/api')), 'unknown');
+});
+
+test('person names are canonicalized and restricted to Latin script', () => {
+  assert.equal(normalizePersonText('  Bu\u200Bdi   Santoso\u00A0 '), 'Budi Santoso');
+  assert.equal(normalizePersonText('Ｂｕｄｉ'), 'Budi');
+  assert.equal(isAllowedPersonName('Budi Santoso'), true);
+  assert.equal(isAllowedPersonName('Ni Luh Putu (Ayu)'), true);
+  assert.equal(isAllowedPersonName("Nguyễn Văn O’Brien-2"), true);
+  // 'а' Kiril yang tampak sama dengan 'a' Latin
+  assert.equal(isAllowedPersonName('Budi S\u0430ntoso'), false);
+  assert.equal(isAllowedPersonName('Budi;=1+1'), false);
+  assert.equal(isAllowedPersonName('B*'), false);
+});
+
+test('fetchAllRows reads every page even when the server caps rows below the page size', async () => {
+  const source = Array.from({ length: 2_345 }, (_, i) => ({ id: i }));
+  for (const serverMaxRows of [1_000, 400]) {
+    const calls: Array<[number, number]> = [];
+    const { data, error } = await fetchAllRows<{ id: number }>(async (from, to) => {
+      calls.push([from, to]);
+      const end = Math.min(to + 1, from + serverMaxRows);
+      return { data: source.slice(from, end), error: null };
+    });
+    assert.equal(error, null);
+    assert.equal(data.length, source.length);
+    assert.deepEqual(
+      data.map((row) => row.id),
+      source.map((row) => row.id)
+    );
+    assert.ok(calls.length > 1);
+  }
+});
+
+test('mapWithConcurrency preserves order and never exceeds the limit', async () => {
+  let active = 0;
+  let peak = 0;
+  const results = await mapWithConcurrency([5, 1, 4, 2, 3, 0], 2, async (value) => {
+    active += 1;
+    peak = Math.max(peak, active);
+    await new Promise((resolve) => setTimeout(resolve, value));
+    active -= 1;
+    return value * 10;
+  });
+  assert.deepEqual(results, [50, 10, 40, 20, 30, 0]);
+  assert.ok(peak <= 2);
 });

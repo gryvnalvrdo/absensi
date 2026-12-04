@@ -11,8 +11,10 @@ import {
 import { loadAttendancePolicy } from '@/lib/attendance/policyStore';
 import { evaluateAttendanceScheduleWindow } from '@/lib/attendance/scheduleWindow';
 import {
+  MAX_PHOTO_SIZE_BYTES,
   MIN_SESSION_AGE_MS,
   RATE_LIMIT_WINDOW_MS,
+  SIGNED_URL_TTL_SECONDS,
   STORAGE_BUCKET_NAME,
   SUBMIT_RATE_LIMIT_MAX,
 } from '@/lib/constants';
@@ -45,7 +47,31 @@ import type {
   AttendanceLog,
   AttendanceSubmitResult,
   EmployeePublic,
+  PublicTodayLogSummary,
 } from '@/types/attendance';
+
+// Batas ukuran body multipart: foto maksimum + ruang untuk field formulir lain.
+const MAX_SUBMIT_BODY_BYTES = MAX_PHOTO_SIZE_BYTES + 64 * 1024;
+
+// Pemanggil endpoint ini anonim, jadi respons hanya memuat ringkasan publik,
+// bukan baris attendance_logs mentah (GPS, sidik perangkat, catatan admin).
+function toPublicLogSummary(log: AttendanceLog): PublicTodayLogSummary {
+  return {
+    id: log.id,
+    attendance_date: log.attendance_date,
+    check_in_at: log.check_in_at,
+    check_out_at: log.check_out_at,
+    is_check_out_only: isCheckOutOnlyLog(log),
+    check_in_timezone: null,
+    check_out_timezone: null,
+  };
+}
+
+// Label kamera berasal dari klien; buang karakter pemisah/penanda catatan
+// agar tidak bisa menyisipkan penanda status ke anomaly_note.
+function sanitizeNoteFragment(value: string): string {
+  return value.replace(/[|[\]]/g, ' ').replace(/\s+/g, ' ').trim();
+}
 
 const submitFieldsSchema = z.object({
   sessionToken: z.string().uuid('Token sesi kamera tidak valid.'),
@@ -117,6 +143,11 @@ export async function POST(request: Request) {
       429,
       { 'Retry-After': String(rate.retryAfterSeconds) }
     );
+  }
+
+  const declaredLength = Number(request.headers.get('content-length'));
+  if (Number.isFinite(declaredLength) && declaredLength > MAX_SUBMIT_BODY_BYTES) {
+    return apiError('Ukuran data absensi terlalu besar.', 413);
   }
 
   let formData: FormData;
@@ -306,7 +337,7 @@ export async function POST(request: Request) {
     const virtualCam = detectVirtualCamera(cameraLabel);
     if (virtualCam.isVirtual) {
       anomalyMessages.push(
-        `${phaseTag} Kamera virtual terdeteksi (${cameraLabel ?? virtualCam.matchedKeyword})`
+        `${phaseTag} Kamera virtual terdeteksi (${sanitizeNoteFragment(cameraLabel ?? virtualCam.matchedKeyword ?? '')})`
       );
     }
 
@@ -376,6 +407,7 @@ export async function POST(request: Request) {
           .from(STORAGE_BUCKET_NAME)
           .upload(photoPath, photoBytes, {
             contentType: imageValidation.mime,
+            cacheControl: String(SIGNED_URL_TTL_SECONDS),
             upsert: false,
           }),
         locationPromise,
@@ -443,7 +475,7 @@ export async function POST(request: Request) {
           {
             actionType: 'check_in',
             employee: employeePublic,
-            log: mergedLog,
+            log: toPublicLogSummary(mergedLog),
             locationName,
             dmsCoords,
             workDurationMinutes: calculateWorkDurationMinutes(
@@ -501,7 +533,7 @@ export async function POST(request: Request) {
         {
           actionType: 'check_in',
           employee: employeePublic,
-          log,
+          log: toPublicLogSummary(log),
           locationName,
           dmsCoords,
           workDurationMinutes: null,
@@ -537,6 +569,7 @@ export async function POST(request: Request) {
         .from(STORAGE_BUCKET_NAME)
         .upload(checkOutPhotoPath, photoBytes, {
           contentType: imageValidation.mime,
+          cacheControl: String(SIGNED_URL_TTL_SECONDS),
           upsert: false,
         }),
       locationPromise,
@@ -607,7 +640,7 @@ export async function POST(request: Request) {
         {
           actionType: 'check_out',
           employee: employeePublic,
-          log: outOnlyLog,
+          log: toPublicLogSummary(outOnlyLog),
           locationName,
           dmsCoords,
           workDurationMinutes: null,
@@ -668,7 +701,7 @@ export async function POST(request: Request) {
       {
         actionType: 'check_out',
         employee: employeePublic,
-        log: updatedLog,
+        log: toPublicLogSummary(updatedLog),
         locationName,
         dmsCoords,
         workDurationMinutes: calculateWorkDurationMinutes(

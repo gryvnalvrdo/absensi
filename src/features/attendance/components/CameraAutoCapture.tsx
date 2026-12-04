@@ -35,6 +35,7 @@ interface CameraAutoCaptureProps {
   statusBlockReason?: string | null;
   onSuccess: (result: AttendanceSubmitResult, previewDataUrl: string) => void;
   onConflictRefresh?: () => void;
+  onMissingField?: (field: 'fullName' | 'position') => void;
 }
 
 interface PendingSubmission {
@@ -57,6 +58,7 @@ export function CameraAutoCapture({
   statusBlockReason,
   onSuccess,
   onConflictRefresh,
+  onMissingField,
 }: CameraAutoCaptureProps) {
   const [isCameraRequested, setIsCameraRequested] = useState(false);
   const [countdown, setCountdown] = useState<number | null>(null);
@@ -89,6 +91,15 @@ export function CameraAutoCapture({
       }
     };
   }, []);
+
+  // Bawa pratinjau ke tengah layar agar tidak tertutup bar tombol sticky di HP.
+  useEffect(() => {
+    if (!isCameraRequested || cameraState !== 'live') return;
+    cameraFrameRef.current?.scrollIntoView({
+      behavior: 'smooth',
+      block: 'center',
+    });
+  }, [cameraState, isCameraRequested]);
 
   const submitPayload = useCallback(
     async (submission: PendingSubmission) => {
@@ -206,8 +217,22 @@ export function CameraAutoCapture({
     isDeviceReady &&
     isCameraReady;
 
+  // Bila yang kurang hanya isian nama/jabatan, tombol tetap bisa diklik
+  // (aria-disabled) agar klik menandai dan memfokuskan field yang kurang.
+  const isOnlyIdentityMissing =
+    phase === 'ready' &&
+    !statusBlockReason &&
+    (!isNameValid || !isPositionValid);
+
   const handleStartCapture = async () => {
     if (!canPressSubmit || !videoRef.current) {
+      if (!statusBlockReason) {
+        if (!isNameValid) {
+          onMissingField?.('fullName');
+        } else if (!isPositionValid) {
+          onMissingField?.('position');
+        }
+      }
       setErrorMessage(
         missingRequirementMessage ?? 'Lengkapi seluruh data wajib terlebih dahulu.'
       );
@@ -567,9 +592,10 @@ export function CameraAutoCapture({
           )}
           <Button
             type="button"
-            disabled={!canPressSubmit}
+            disabled={!canPressSubmit && !isOnlyIdentityMissing}
+            aria-disabled={!canPressSubmit || undefined}
             onClick={() => void handleStartCapture()}
-            className={`min-h-12 w-full text-base font-semibold text-white shadow-xs ${
+            className={`min-h-12 w-full text-base font-semibold text-white shadow-xs aria-disabled:cursor-not-allowed aria-disabled:opacity-50 ${
               isCheckIn
                 ? 'bg-zinc-950 hover:bg-zinc-800'
                 : 'bg-emerald-700 hover:bg-emerald-800'

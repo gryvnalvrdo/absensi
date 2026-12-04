@@ -1,7 +1,14 @@
 import { formatDecimalToDms } from '@/lib/geo/formatCoords';
 
 const CACHE_LIMIT = 500;
+const FAILURE_TTL_MS = 5 * 60_000;
 const geocodeCache = new Map<string, string>();
+// Sel yang baru saja gagal di-geocode; mencegah panggilan ulang ke penyedia
+// untuk setiap baris/permintaan selama penyedia sedang menolak.
+const failureCache = new Map<string, number>();
+// Pencarian yang sedang berjalan per kunci, agar baris-baris pada sel yang sama
+// berbagi satu panggilan ke penyedia.
+const inFlight = new Map<string, Promise<string | null>>();
 
 interface NominatimAddress {
   road?: string;
@@ -28,18 +35,18 @@ interface BigDataCloudResponse {
   principalSubdivision?: string;
 }
 
-function getCacheKey(lat: number, lng: number): string {
+function getCellKey(lat: number, lng: number): string {
   return `${lat.toFixed(4)},${lng.toFixed(4)}`;
 }
 
-function setCachedAddress(key: string, address: string): void {
-  if (geocodeCache.size >= CACHE_LIMIT) {
-    const oldestKey = geocodeCache.keys().next().value;
-    if (oldestKey) {
-      geocodeCache.delete(oldestKey);
+function setBounded<V>(map: Map<string, V>, key: string, value: V): void {
+  if (!map.has(key) && map.size >= CACHE_LIMIT) {
+    const oldestKey = map.keys().next().value;
+    if (oldestKey !== undefined) {
+      map.delete(oldestKey);
     }
   }
-  geocodeCache.set(key, address);
+  map.set(key, value);
 }
 
 function formatNominatimAddress(data: NominatimResponse): string | null {
@@ -72,22 +79,34 @@ function formatNominatimAddress(data: NominatimResponse): string | null {
   return null;
 }
 
-async function fetchWithTimeout(
+// Batas waktu mencakup pembacaan body, bukan hanya header, agar penyedia
+// yang lambat mengirim body tidak menahan request tanpa batas.
+async function fetchJsonWithTimeout<T>(
   url: string,
   timeoutMs: number,
   headers?: HeadersInit
-): Promise<Response> {
+): Promise<T | null> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    return await fetch(url, {
+    const res = await fetch(url, {
       signal: controller.signal,
       headers,
       cache: 'no-store',
     });
+    if (!res.ok) return null;
+    return (await res.json()) as T;
   } finally {
     clearTimeout(timer);
   }
+}
+
+export interface ReverseGeocodeOptions {
+  /**
+   * Ruang nama cache. Pencarian publik harus memakai namespace per pemanggil
+   * agar hit/miss cache tidak membocorkan lokasi yang dicari pihak lain.
+   */
+  cacheNamespace?: string;
 }
 
 /**
@@ -96,43 +115,67 @@ async function fetchWithTimeout(
  */
 export async function reverseGeocodeLocation(
   latitude: number,
-  longitude: number
+  longitude: number,
+  options: ReverseGeocodeOptions = {}
 ): Promise<string> {
-  const key = getCacheKey(latitude, longitude);
+  const cell = getCellKey(latitude, longitude);
+  const key = `${options.cacheNamespace ?? 'internal'}|${cell}`;
   const cached = geocodeCache.get(key);
   if (cached) {
     return cached;
   }
 
+  const fallback = formatDecimalToDms(latitude, longitude);
+  const failedAt = failureCache.get(key);
+  if (failedAt !== undefined && Date.now() - failedAt < FAILURE_TTL_MS) {
+    return fallback;
+  }
+
+  let lookup = inFlight.get(key);
+  if (!lookup) {
+    lookup = lookupProviders(cell, key).finally(() => {
+      inFlight.delete(key);
+    });
+    inFlight.set(key, lookup);
+  }
+  return (await lookup) ?? fallback;
+}
+
+async function lookupProviders(
+  cell: string,
+  key: string
+): Promise<string | null> {
+  // Penyedia pihak ketiga hanya menerima koordinat sel 4 desimal (±11 m),
+  // presisi yang sama dengan kunci cache.
+  const [latCell, lngCell] = cell.split(',');
+
   try {
-    const nomUrl = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${latitude}&lon=${longitude}&accept-language=id&zoom=18`;
-    const res = await fetchWithTimeout(nomUrl, 2500, {
+    const nomUrl = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${latCell}&lon=${lngCell}&accept-language=id&zoom=18`;
+    const json = await fetchJsonWithTimeout<NominatimResponse>(nomUrl, 2500, {
       'User-Agent': 'AbsensiLiveApp/1.0',
     });
-    if (res.ok) {
-      const json = (await res.json()) as NominatimResponse;
-      const formatted = formatNominatimAddress(json);
-      if (formatted) {
-        setCachedAddress(key, formatted);
-        return formatted;
-      }
+    const formatted = json ? formatNominatimAddress(json) : null;
+    if (formatted) {
+      setBounded(geocodeCache, key, formatted);
+      failureCache.delete(key);
+      return formatted;
     }
   } catch {
     // Lanjut ke fallback kedua
   }
 
   try {
-    const bdcUrl = `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${latitude}&longitude=${longitude}&localityLanguage=id`;
-    const res = await fetchWithTimeout(bdcUrl, 2000);
-    if (res.ok) {
-      const json = (await res.json()) as BigDataCloudResponse;
+    const bdcUrl = `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${latCell}&longitude=${lngCell}&localityLanguage=id`;
+    const json = await fetchJsonWithTimeout<BigDataCloudResponse>(bdcUrl, 2000);
+    if (json) {
       const parts = [json.locality, json.city, json.principalSubdivision].filter(
         (part): part is string => Boolean(part && part.trim().length > 0)
       );
       const uniqueParts = Array.from(new Set(parts));
       if (uniqueParts.length > 0) {
         const formatted = uniqueParts.slice(0, 3).join(', ');
-        setCachedAddress(key, formatted);
+        setBounded(geocodeCache, key, formatted);
+        failureCache.delete(key);
         return formatted;
       }
     }
@@ -140,5 +183,6 @@ export async function reverseGeocodeLocation(
     // Gunakan fallback DMS
   }
 
-  return formatDecimalToDms(latitude, longitude);
+  setBounded(failureCache, key, Date.now());
+  return null;
 }

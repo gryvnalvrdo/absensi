@@ -49,7 +49,7 @@ export function GpsStatusBanner({ geo }: GpsStatusBannerProps) {
           variant="outline"
           size="sm"
           onClick={geo.refreshLocation}
-          className="h-9 shrink-0 border-amber-300 bg-white text-xs text-amber-950 hover:bg-amber-100"
+          className="h-11 shrink-0 border-amber-300 bg-white text-xs text-amber-950 hover:bg-amber-100"
         >
           <RefreshCw className="mr-1.5 h-3.5 w-3.5" />
           Cek
@@ -74,7 +74,7 @@ export function GpsStatusBanner({ geo }: GpsStatusBannerProps) {
                 ? 'Mengambil nama lokasi...'
                 : 'Lokasi GPS Terdeteksi'}
           </p>
-          <p className="mt-0.5 font-mono text-[11px] text-zinc-500">
+          <p className="mt-0.5 font-mono text-xs text-zinc-500">
             {geo.dmsText}
             {accuracy !== null ? ` • Akurasi ±${accuracy}m` : ''}
           </p>
@@ -88,7 +88,7 @@ export function GpsStatusBanner({ geo }: GpsStatusBannerProps) {
         onClick={geo.refreshLocation}
         title="Perbarui lokasi GPS"
         aria-label="Perbarui lokasi GPS"
-        className="h-9 w-9 shrink-0 text-zinc-500 hover:bg-zinc-100 hover:text-zinc-950"
+        className="size-11 shrink-0 text-zinc-500 hover:bg-zinc-100 hover:text-zinc-950"
       >
         <RefreshCw className="h-4 w-4" />
       </Button>

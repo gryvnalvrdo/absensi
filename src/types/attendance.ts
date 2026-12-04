@@ -145,7 +145,7 @@ export interface AttendanceStatusResponse {
 export interface AttendanceSubmitResult {
   actionType: AttendanceActionType;
   employee: EmployeePublic;
-  log: AttendanceLog;
+  log: PublicTodayLogSummary;
   locationName: string;
   dmsCoords: string;
   workDurationMinutes: number | null;

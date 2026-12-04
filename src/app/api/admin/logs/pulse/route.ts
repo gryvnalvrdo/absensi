@@ -2,10 +2,18 @@ import { apiError, apiOk } from '@/lib/apiResponse';
 import { getLocalDateTimeParts } from '@/lib/date/timeHelper';
 import { normalizeIndonesianTimezone } from '@/lib/date/timezoneHelper';
 import { requireAdmin } from '@/lib/security/authGuard';
+import { isSameOriginRequest } from '@/lib/security/originCheck';
 import { createAdminSupabaseClient } from '@/lib/supabase/admin';
 import { fetchAppSettings } from '@/lib/supabase/settingsHelper';
 
 export async function GET(request: Request) {
+  if (!isSameOriginRequest(request)) {
+    return apiError(
+      'Permintaan tidak berasal dari domain aplikasi yang sah.',
+      403
+    );
+  }
+
   const auth = await requireAdmin();
   if (!auth.authorized) {
     return auth.response;

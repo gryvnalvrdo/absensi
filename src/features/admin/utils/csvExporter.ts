@@ -22,14 +22,18 @@ export interface CsvExportRow {
   checkOutLocationName?: string | null;
 }
 
-const FORMULA_PREFIXES = ['=', '+', '-', '@', '\t', '\r'];
+const FORMULA_TRIGGER_AT_START = /^[=+\-@\t]/;
+// Spreadsheet berlokal Indonesia memakai ';' sebagai pemisah, dan sebagian
+// parser hanya mengenali tanda kutip di awal field. Nilai seperti
+// "Budi;=1+1" lalu terpecah dan menghasilkan sel baru yang diawali '='.
+// Netralkan pemicu formula setelah setiap pemisah, bukan hanya di awal sel.
+const FORMULA_TRIGGER_AFTER_SEPARATOR = /([;,|\t])(\s*)([=+\-@])/g;
 
-function sanitizeCsvCell(raw: string): string {
-  let value = raw;
-  if (
-    value.length > 0 &&
-    FORMULA_PREFIXES.some((prefix) => value.startsWith(prefix))
-  ) {
+export function sanitizeCsvCell(raw: string): string {
+  let value = raw
+    .replace(/[\r\n]+/g, ' ')
+    .replace(FORMULA_TRIGGER_AFTER_SEPARATOR, "$1$2'$3");
+  if (FORMULA_TRIGGER_AT_START.test(value)) {
     value = `'${value}`;
   }
   const escaped = value.replaceAll('"', '""');

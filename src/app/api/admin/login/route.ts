@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { apiError, apiOk, getClientIp } from '@/lib/apiResponse';
 import {
-  ADMIN_USERNAME_DOMAIN,
+  DEFAULT_ADMIN_USERNAME_DOMAIN,
   LOGIN_RATE_LIMIT_MAX,
   LOGIN_RATE_LIMIT_WINDOW_MS,
 } from '@/lib/constants';
@@ -12,7 +12,19 @@ import {
   isSupabaseAdminConfigured,
   isSupabaseConfigured,
 } from '@/lib/supabase/env';
-import { createServerSupabaseClient } from '@/lib/supabase/server';
+import {
+  clearSupabaseAuthCookies,
+  createServerSupabaseClient,
+} from '@/lib/supabase/server';
+
+const NO_STORE = { 'Cache-Control': 'private, no-store' };
+
+function getAdminUsernameDomain(): string {
+  const fromEnv = process.env.ADMIN_USERNAME_DOMAIN?.trim().toLowerCase();
+  return fromEnv && /^[a-z0-9.-]+\.[a-z]{2,}$/.test(fromEnv)
+    ? fromEnv
+    : DEFAULT_ADMIN_USERNAME_DOMAIN;
+}
 
 const loginSchema = z.object({
   identifier: z
@@ -67,7 +79,7 @@ export async function POST(request: Request) {
   const trimmed = parsed.data.identifier.trim().toLowerCase();
   const loginEmail = trimmed.includes('@')
     ? trimmed
-    : `${trimmed}@${ADMIN_USERNAME_DOMAIN}`;
+    : `${trimmed}@${getAdminUsernameDomain()}`;
 
   try {
     const supabase = await createServerSupabaseClient();
@@ -75,6 +87,16 @@ export async function POST(request: Request) {
       email: loginEmail,
       password: parsed.data.password,
     });
+
+    // Batas laju dari Supabase Auth bukan berarti kata sandi salah.
+    if (signInError?.status === 429) {
+      console.warn('POST /api/admin/login: Supabase Auth rate limited');
+      return apiError(
+        'Layanan login sedang membatasi percobaan. Coba lagi beberapa menit lagi.',
+        429,
+        NO_STORE
+      );
+    }
 
     if (signInError || !data.user) {
       return apiError('Username / email atau kata sandi salah.', 401);
@@ -88,13 +110,20 @@ export async function POST(request: Request) {
       .maybeSingle();
 
     if (adminErr || !adminRecord) {
-      await supabase.auth.signOut();
-      return apiError('Akun ini tidak memiliki akses administrator.', 401);
+      const { error: signOutErr } = await supabase.auth.signOut();
+      if (signOutErr) {
+        await clearSupabaseAuthCookies();
+      }
+      return apiError('Akun ini tidak memiliki akses administrator.', 401, NO_STORE);
     }
 
-    return apiOk({
-      adminName: (adminRecord.full_name as string) || 'Admin',
-    });
+    return apiOk(
+      {
+        adminName: (adminRecord.full_name as string) || 'Admin',
+      },
+      200,
+      NO_STORE
+    );
   } catch (err) {
     console.error('POST /api/admin/login error:', err);
     return apiError('Terjadi kesalahan saat memproses login.', 500);

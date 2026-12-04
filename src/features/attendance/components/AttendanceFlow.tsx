@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
@@ -44,12 +44,19 @@ export function AttendanceFlow() {
 
   const [fullName, setFullName] = useState('');
   const [position, setPosition] = useState('');
+  const [identityRestored, setIdentityRestored] = useState(false);
+  const [invalidField, setInvalidField] = useState<
+    'fullName' | 'position' | null
+  >(null);
   const [actionType, setActionType] = useState<AttendanceActionType>('check_in');
 
   const [statusData, setStatusData] = useState<AttendanceStatusResponse | null>(
     null
   );
   const [statusLoading, setStatusLoading] = useState(false);
+  // Nomor urut lookup status; respons lama (nama sebelumnya / sebelum reset
+  // identitas) diabaikan agar tidak mengembalikan data orang lain.
+  const statusSeqRef = useRef(0);
 
   const [justSubmitted, setJustSubmitted] = useState<{
     result: AttendanceSubmitResult;
@@ -101,30 +108,23 @@ export function AttendanceFlow() {
     fallbackTimezone: settings?.timezone,
   });
 
+  // Koordinat GPS sengaja tidak dikirim: zona waktu sudah dihitung dari
+  // koordinat di sisi klien (tz), dan URL GET bisa tercatat di log server.
   const fetchStatusByName = useCallback(
-    async (
-      nameValue: string,
-      tzValue: string,
-      latValue: number | null,
-      lngValue: number | null,
-      deviceHashValue?: string
-    ) => {
+    async (nameValue: string, tzValue: string, deviceHashValue?: string) => {
       const cleanName = nameValue.trim().replace(/\s+/g, ' ');
       if (cleanName.length < 2) {
         setStatusData(null);
         return;
       }
 
+      const requestId = ++statusSeqRef.current;
       setStatusLoading(true);
       try {
         const params = new URLSearchParams({
           fullName: cleanName,
           tz: tzValue,
         });
-        if (latValue !== null && lngValue !== null) {
-          params.set('lat', String(latValue));
-          params.set('lng', String(lngValue));
-        }
         if (deviceHashValue && deviceHashValue.trim().length >= 12) {
           params.set('deviceHash', deviceHashValue.trim());
         }
@@ -134,6 +134,9 @@ export function AttendanceFlow() {
           { cache: 'no-store' }
         );
         const json = (await res.json()) as ApiResponse<AttendanceStatusResponse>;
+        if (requestId !== statusSeqRef.current) {
+          return;
+        }
         if (!res.ok || !json.success || !json.data) {
           setStatusData(null);
           return;
@@ -160,7 +163,9 @@ export function AttendanceFlow() {
       } catch {
         // Abaikan error sementara saat mengetik
       } finally {
-        setStatusLoading(false);
+        if (requestId === statusSeqRef.current) {
+          setStatusLoading(false);
+        }
       }
     },
     []
@@ -209,6 +214,7 @@ export function AttendanceFlow() {
             };
             if (typeof parsed.fullName === 'string' && parsed.fullName.trim()) {
               setFullName(parsed.fullName);
+              setIdentityRestored(true);
             }
             if (typeof parsed.position === 'string' && parsed.position.trim()) {
               setPosition(parsed.position);
@@ -244,13 +250,7 @@ export function AttendanceFlow() {
     }
 
     const timer = window.setTimeout(() => {
-      void fetchStatusByName(
-        cleanName,
-        activeTimezone,
-        geo.latitude,
-        geo.longitude,
-        deviceHash
-      );
+      void fetchStatusByName(cleanName, activeTimezone, deviceHash);
     }, 450);
 
     return () => window.clearTimeout(timer);
@@ -259,8 +259,6 @@ export function AttendanceFlow() {
     deviceHash,
     fetchStatusByName,
     fullName,
-    geo.latitude,
-    geo.longitude,
     justSubmitted,
   ]);
 
@@ -335,14 +333,25 @@ export function AttendanceFlow() {
       (statusData && !statusData.canSubmit ? statusData.blockReason : null);
 
   const handleResetIdentity = () => {
+    statusSeqRef.current += 1;
+    setStatusLoading(false);
     setFullName('');
     setPosition('');
+    setIdentityRestored(false);
+    setInvalidField(null);
     setStatusData(null);
     setJustSubmitted(null);
     setActionType('check_in');
     if (typeof window !== 'undefined') {
       window.localStorage.removeItem(LAST_IDENTITY_STORAGE_KEY);
     }
+  };
+
+  const handleMissingField = (field: 'fullName' | 'position') => {
+    setInvalidField(field);
+    document
+      .getElementById(field === 'fullName' ? 'input-fullname' : 'input-position')
+      ?.focus();
   };
 
   const activeTzShort = getTimezoneShortLabel(activeTimezone);
@@ -362,9 +371,9 @@ export function AttendanceFlow() {
               className="h-7 w-7 shrink-0 object-contain"
             />
             <div className="min-w-0">
-              <p className="truncate text-sm font-bold tracking-tight text-zinc-950">
+              <h1 className="truncate text-sm font-bold tracking-tight text-zinc-950">
                 {headerTitle}
-              </p>
+              </h1>
             </div>
           </div>
 
@@ -469,25 +478,13 @@ export function AttendanceFlow() {
               const targetName = justSubmitted.result.employee.full_name;
               setJustSubmitted(null);
               setActionType('check_out');
-              void fetchStatusByName(
-                targetName,
-                activeTimezone,
-                geo.latitude,
-                geo.longitude,
-                deviceHash
-              );
+              void fetchStatusByName(targetName, activeTimezone, deviceHash);
             }}
             onStartCheckIn={() => {
               const targetName = justSubmitted.result.employee.full_name;
               setJustSubmitted(null);
               setActionType('check_in');
-              void fetchStatusByName(
-                targetName,
-                activeTimezone,
-                geo.latitude,
-                geo.longitude,
-                deviceHash
-              );
+              void fetchStatusByName(targetName, activeTimezone, deviceHash);
             }}
           />
         ) : (isCompleted || isWaitingForCheckOut) &&
@@ -505,9 +502,7 @@ export function AttendanceFlow() {
               null
             }
             checkOutStartTime={schedulePolicy?.checkOutStartTime ?? '17:00'}
-            onResetIdentity={
-              isWaitingForCheckOut ? handleResetIdentity : undefined
-            }
+            onResetIdentity={handleResetIdentity}
           />
         ) : (
           <>
@@ -519,7 +514,7 @@ export function AttendanceFlow() {
                   type="button"
                   disabled={isCheckInLocked}
                   onClick={() => setActionType('check_in')}
-                  className={`flex min-h-10 items-center justify-center gap-1.5 rounded-lg text-sm font-semibold transition-all ${
+                  className={`flex min-h-11 items-center justify-center gap-1.5 rounded-lg text-sm font-semibold transition-all ${
                     isCheckInLocked
                       ? 'cursor-not-allowed text-zinc-400 opacity-70'
                       : effectiveActionType === 'check_in'
@@ -534,7 +529,7 @@ export function AttendanceFlow() {
                   type="button"
                   disabled={isCheckOutLocked}
                   onClick={() => setActionType('check_out')}
-                  className={`flex min-h-10 items-center justify-center gap-1.5 rounded-lg text-sm font-semibold transition-all ${
+                  className={`flex min-h-11 items-center justify-center gap-1.5 rounded-lg text-sm font-semibold transition-all ${
                     isCheckOutLocked
                       ? 'cursor-not-allowed text-zinc-400 opacity-70'
                       : effectiveActionType === 'check_out'
@@ -560,17 +555,35 @@ export function AttendanceFlow() {
                     type="text"
                     autoComplete="name"
                     value={fullName}
+                    aria-invalid={invalidField === 'fullName' || undefined}
                     onChange={(e) => {
                       const nextValue = e.target.value;
+                      // Nama berubah: respons lookup untuk nama lama diabaikan.
+                      statusSeqRef.current += 1;
                       setFullName(nextValue);
+                      setIdentityRestored(false);
+                      if (invalidField === 'fullName') setInvalidField(null);
                       if (nextValue.trim().replace(/\s+/g, ' ').length < 2) {
                         setStatusData(null);
+                        setStatusLoading(false);
                       }
                     }}
                     placeholder="Masukkan nama lengkap"
                     className="h-11 border-zinc-200 bg-zinc-50/70 text-base focus:bg-white"
                     required
                   />
+                  {identityRestored && fullName.trim().length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        handleResetIdentity();
+                        document.getElementById('input-fullname')?.focus();
+                      }}
+                      className="min-h-11 text-xs font-medium text-zinc-600 underline underline-offset-2 hover:text-zinc-950"
+                    >
+                      Bukan Anda? Ganti nama
+                    </button>
+                  )}
                 </div>
 
                 <div className="space-y-1.5">
@@ -584,7 +597,11 @@ export function AttendanceFlow() {
                     id="input-position"
                     type="text"
                     value={position}
-                    onChange={(e) => setPosition(e.target.value)}
+                    aria-invalid={invalidField === 'position' || undefined}
+                    onChange={(e) => {
+                      setPosition(e.target.value);
+                      if (invalidField === 'position') setInvalidField(null);
+                    }}
                     placeholder="Masukkan jabatan"
                     className="h-11 border-zinc-200 bg-zinc-50/70 text-base focus:bg-white"
                     required
@@ -664,14 +681,9 @@ export function AttendanceFlow() {
               onSuccess={(result, previewDataUrl) => {
                 setJustSubmitted({ result, previewDataUrl });
               }}
+              onMissingField={handleMissingField}
               onConflictRefresh={() =>
-                void fetchStatusByName(
-                  fullName,
-                  activeTimezone,
-                  geo.latitude,
-                  geo.longitude,
-                  deviceHash
-                )
+                void fetchStatusByName(fullName, activeTimezone, deviceHash)
               }
             />
           </>

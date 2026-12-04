@@ -1,16 +1,25 @@
 interface RateBucket {
   timestamps: number[];
+  windowMs: number;
 }
+
+const PRUNE_INTERVAL_MS = 60_000;
+const MAX_BUCKETS = 10_000;
 
 const buckets = new Map<string, RateBucket>();
 let lastPruneAt = 0;
 
-function pruneExpiredBuckets(now: number, windowMs: number): void {
-  if (now - lastPruneAt < windowMs) return;
+// Setiap bucket dipangkas memakai jendelanya sendiri. Memakai jendela milik
+// pemanggil membuat request publik (60 detik) ikut menghapus penghitung
+// login admin (15 menit).
+function pruneExpiredBuckets(now: number, force = false): void {
+  if (!force && now - lastPruneAt < PRUNE_INTERVAL_MS) return;
   lastPruneAt = now;
 
   for (const [key, bucket] of buckets.entries()) {
-    const active = bucket.timestamps.filter((ts) => now - ts < windowMs);
+    const active = bucket.timestamps.filter(
+      (ts) => now - ts < bucket.windowMs
+    );
     if (active.length === 0) {
       buckets.delete(key);
     } else {
@@ -19,21 +28,37 @@ function pruneExpiredBuckets(now: number, windowMs: number): void {
   }
 }
 
+function ensureCapacity(now: number): void {
+  if (buckets.size < MAX_BUCKETS) return;
+  pruneExpiredBuckets(now, true);
+  while (buckets.size >= MAX_BUCKETS) {
+    const oldestKey = buckets.keys().next().value;
+    if (oldestKey === undefined) break;
+    buckets.delete(oldestKey);
+  }
+}
+
 /**
  * Pembatas jumlah request berbasis sliding window per key (misalnya per IP).
  */
 export function checkRateLimit(
-  key: string,
+  rawKey: string,
   maxRequests: number,
   windowMs: number,
   now = Date.now()
 ): { allowed: boolean; remaining: number; retryAfterSeconds: number } {
-  pruneExpiredBuckets(now, windowMs);
+  pruneExpiredBuckets(now);
 
+  const key = rawKey.slice(0, 256);
   const existing = buckets.get(key);
+  const bucketWindowMs = Math.max(existing?.windowMs ?? 0, windowMs);
   const recent = existing
     ? existing.timestamps.filter((ts) => now - ts < windowMs)
     : [];
+
+  if (!existing) {
+    ensureCapacity(now);
+  }
 
   if (recent.length >= maxRequests) {
     const oldest = recent[0] ?? now;
@@ -41,7 +66,7 @@ export function checkRateLimit(
       1,
       Math.ceil((windowMs - (now - oldest)) / 1000)
     );
-    buckets.set(key, { timestamps: recent });
+    buckets.set(key, { timestamps: recent, windowMs: bucketWindowMs });
     return {
       allowed: false,
       remaining: 0,
@@ -50,7 +75,7 @@ export function checkRateLimit(
   }
 
   recent.push(now);
-  buckets.set(key, { timestamps: recent });
+  buckets.set(key, { timestamps: recent, windowMs: bucketWindowMs });
 
   return {
     allowed: true,

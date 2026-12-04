@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { usePathname, useRouter } from 'next/navigation';
+import { usePathname } from 'next/navigation';
 import { ClipboardList, LogOut, Send, Settings, Users } from 'lucide-react';
 import { useState } from 'react';
 import { Button } from '@/components/ui/button';
@@ -23,7 +23,6 @@ function getAdminInitials(name: string): string {
 
 export function AdminNav({ adminName }: { adminName: string }) {
   const pathname = usePathname();
-  const router = useRouter();
   const [signingOut, setSigningOut] = useState(false);
 
   const handleLogout = async () => {
@@ -31,8 +30,9 @@ export function AdminNav({ adminName }: { adminName: string }) {
     try {
       await fetch('/api/admin/logout', { method: 'POST' });
     } finally {
-      router.push(ADMIN_PORTAL_PATH);
-      router.refresh();
+      // Navigasi penuh (bukan router.push) agar state klien dan cache router
+      // halaman admin, termasuk isian form login sebelumnya, ikut dibuang.
+      window.location.replace(ADMIN_PORTAL_PATH);
     }
   };
 

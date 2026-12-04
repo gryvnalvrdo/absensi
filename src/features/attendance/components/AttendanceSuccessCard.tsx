@@ -1,7 +1,16 @@
 'use client';
 
+import { useState } from 'react';
 import { CheckCircle2, Clock, LogIn, LogOut, MapPin } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import { DailyCompletionBadge } from '@/components/shared/StatusBadge';
 import {
   getDailyCompletionStatus,
@@ -54,6 +63,7 @@ export function AttendanceSuccessCard({
   onStartCheckIn,
   onResetIdentity,
 }: AttendanceSuccessCardProps) {
+  const [confirmCheckOutOpen, setConfirmCheckOutOpen] = useState(false);
   const isSummary = 'is_check_out_only' in log;
   const checkOutOnly = isSummary ? log.is_check_out_only : isCheckOutOnlyLog(log);
   const completion: DailyCompletionStatus = isSummary
@@ -111,7 +121,14 @@ export function AttendanceSuccessCard({
             </p>
           </div>
         </div>
-        <DailyCompletionBadge status={completion} />
+        {completion === 'check_in_only' ? (
+          <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-zinc-200 bg-zinc-50 px-2.5 py-0.5 text-xs font-medium text-zinc-700">
+            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+            Sudah Masuk
+          </span>
+        ) : (
+          <DailyCompletionBadge status={completion} />
+        )}
       </div>
 
       {previewDataUrl && (
@@ -183,7 +200,7 @@ export function AttendanceSuccessCard({
               </p>
             )}
             {displayDms && (
-              <p className="font-mono text-[11px] text-zinc-500">
+              <p className="font-mono text-xs text-zinc-500">
                 {displayDms}
               </p>
             )}
@@ -199,7 +216,7 @@ export function AttendanceSuccessCard({
               Sudah Absen Masuk
             </span>
             {checkOutWaitText && (
-              <span className="shrink-0 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-[11px] font-semibold text-amber-800">
+              <span className="shrink-0 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-xs font-semibold text-amber-800">
                 {checkOutWaitText}
               </span>
             )}
@@ -212,14 +229,58 @@ export function AttendanceSuccessCard({
       )}
 
       {completion === 'check_in_only' && checkOutOpen && onStartCheckOut && (
-        <Button
-          type="button"
-          onClick={onStartCheckOut}
-          className="min-h-12 w-full bg-emerald-700 text-base font-semibold text-white hover:bg-emerald-800"
-        >
-          <LogOut className="mr-2 h-4 w-4" />
-          Lanjut Absen Pulang
-        </Button>
+        <>
+          <Button
+            type="button"
+            onClick={() => setConfirmCheckOutOpen(true)}
+            className="min-h-12 w-full bg-emerald-700 text-base font-semibold text-white hover:bg-emerald-800"
+          >
+            <LogOut className="mr-2 h-4 w-4" />
+            Lanjut Absen Pulang
+          </Button>
+
+          <Dialog
+            open={confirmCheckOutOpen}
+            onOpenChange={setConfirmCheckOutOpen}
+          >
+            <DialogContent
+              showCloseButton={false}
+              className="border-zinc-200 bg-white sm:max-w-sm"
+            >
+              <DialogHeader>
+                <DialogTitle className="text-zinc-950">
+                  Lanjut ke absen pulang?
+                </DialogTitle>
+                <DialogDescription className="text-zinc-500">
+                  Anda tercatat absen masuk pukul{' '}
+                  {formatTimeId(log.check_in_at, checkInTz)}. Lanjutkan hanya
+                  jika Anda memang akan pulang sekarang.
+                </DialogDescription>
+              </DialogHeader>
+              <DialogFooter>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => setConfirmCheckOutOpen(false)}
+                  className="min-h-11"
+                >
+                  Batal
+                </Button>
+                <Button
+                  type="button"
+                  onClick={() => {
+                    setConfirmCheckOutOpen(false);
+                    onStartCheckOut();
+                  }}
+                  className="min-h-11 bg-emerald-700 font-semibold text-white hover:bg-emerald-800"
+                >
+                  <LogOut className="mr-2 h-4 w-4" />
+                  Ya, Lanjutkan
+                </Button>
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>
+        </>
       )}
 
       {completion === 'check_out_only' && onStartCheckIn && (

@@ -7,8 +7,11 @@ import { isSameOriginRequest } from '@/lib/security/originCheck';
 import { createAdminSupabaseClient } from '@/lib/supabase/admin';
 import {
   findEmployeeByNormalizedName,
+  isAllowedPersonName,
   normalizePersonText,
+  PERSON_NAME_RULE_MESSAGE,
 } from '@/lib/supabase/employeeLookup';
+import { fetchAllRows } from '@/lib/supabase/pagination';
 import type { EmployeeAdmin } from '@/types/attendance';
 
 const createEmployeeSchema = z.object({
@@ -73,17 +76,23 @@ export async function GET() {
 
   try {
     const adminClient = createAdminSupabaseClient();
-    const { data, error } = await adminClient
-      .from('employees')
-      .select('id, full_name, position, is_active, created_at, updated_at')
-      .order('is_active', { ascending: false })
-      .order('full_name', { ascending: true });
+    const { data, error } = await fetchAllRows<EmployeeRow>((from, to) =>
+      adminClient
+        .from('employees')
+        .select('id, full_name, position, is_active, created_at, updated_at')
+        .order('is_active', { ascending: false })
+        .order('full_name', { ascending: true })
+        .order('id', { ascending: true })
+        .range(from, to)
+    );
 
     if (error) {
       return apiError('Gagal memuat data anggota.', 500);
     }
 
-    return apiOk(((data ?? []) as EmployeeRow[]).map(toEmployeeAdmin));
+    return apiOk(data.map(toEmployeeAdmin), 200, {
+      'Cache-Control': 'private, no-store',
+    });
   } catch (err) {
     console.error('GET /api/admin/employees error:', err);
     return apiError('Terjadi kesalahan saat memuat daftar anggota.', 500);
@@ -120,6 +129,13 @@ export async function POST(request: Request) {
 
   const cleanName = normalizePersonText(parsed.data.fullName);
   const cleanPosition = normalizePersonText(parsed.data.position);
+
+  if (cleanName.length < 2 || !isAllowedPersonName(cleanName)) {
+    return apiError(PERSON_NAME_RULE_MESSAGE, 400);
+  }
+  if (cleanPosition.length < 2) {
+    return apiError('Jabatan minimal 2 karakter.', 400);
+  }
 
   try {
     const adminClient = createAdminSupabaseClient();
@@ -182,10 +198,18 @@ export async function PATCH(request: Request) {
 
   const updates: Record<string, string | boolean> = {};
   if (parsed.data.fullName !== undefined) {
-    updates.full_name = parsed.data.fullName;
+    const cleanName = normalizePersonText(parsed.data.fullName);
+    if (cleanName.length < 2 || !isAllowedPersonName(cleanName)) {
+      return apiError(PERSON_NAME_RULE_MESSAGE, 400);
+    }
+    updates.full_name = cleanName;
   }
   if (parsed.data.position !== undefined) {
-    updates.position = parsed.data.position;
+    const cleanPosition = normalizePersonText(parsed.data.position);
+    if (cleanPosition.length < 2) {
+      return apiError('Jabatan minimal 2 karakter.', 400);
+    }
+    updates.position = cleanPosition;
   }
   if (parsed.data.isActive !== undefined) {
     updates.is_active = parsed.data.isActive;
@@ -197,6 +221,23 @@ export async function PATCH(request: Request) {
 
   try {
     const adminClient = createAdminSupabaseClient();
+
+    if (typeof updates.full_name === 'string') {
+      const existing = await findEmployeeByNormalizedName(
+        adminClient,
+        updates.full_name
+      );
+      if (existing.error) {
+        return apiError('Gagal memeriksa data anggota.', 500);
+      }
+      if (existing.data && existing.data.id !== parsed.data.id) {
+        return apiError(
+          `Anggota dengan nama "${existing.data.full_name}" sudah terdaftar.`,
+          409
+        );
+      }
+    }
+
     const { data, error } = await adminClient
       .from('employees')
       .update(updates)

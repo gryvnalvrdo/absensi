@@ -1,7 +1,12 @@
 import { apiError, apiOk } from '@/lib/apiResponse';
 import { isSameOriginRequest } from '@/lib/security/originCheck';
 import { isSupabaseConfigured } from '@/lib/supabase/env';
-import { createServerSupabaseClient } from '@/lib/supabase/server';
+import {
+  clearSupabaseAuthCookies,
+  createServerSupabaseClient,
+} from '@/lib/supabase/server';
+
+const NO_STORE = { 'Cache-Control': 'private, no-store' };
 
 export async function POST(request: Request) {
   if (!isSameOriginRequest(request)) {
@@ -12,15 +17,28 @@ export async function POST(request: Request) {
   }
 
   if (!isSupabaseConfigured()) {
-    return apiOk({ signedOut: true });
+    return apiOk({ signedOut: true }, 200, NO_STORE);
   }
 
   try {
     const supabase = await createServerSupabaseClient();
-    await supabase.auth.signOut();
-    return apiOk({ signedOut: true });
+    const { error } = await supabase.auth.signOut();
+    if (error) {
+      // Saat server Auth gagal dihubungi, auth-js tidak menghapus sesi lokal.
+      // Hapus cookie secara eksplisit dan laporkan bahwa sesi di server
+      // mungkin masih aktif, alih-alih melaporkan logout berhasil.
+      console.error('POST /api/admin/logout signOut error:', error);
+      await clearSupabaseAuthCookies();
+      return apiError(
+        'Sesi di perangkat ini sudah dihapus, tetapi server gagal mengakhiri sesi. Silakan login lalu keluar lagi untuk memastikan.',
+        502,
+        NO_STORE
+      );
+    }
+    return apiOk({ signedOut: true }, 200, NO_STORE);
   } catch (err) {
     console.error('POST /api/admin/logout error:', err);
-    return apiError('Gagal keluar dari sesi admin.', 500);
+    await clearSupabaseAuthCookies();
+    return apiError('Gagal keluar dari sesi admin.', 500, NO_STORE);
   }
 }

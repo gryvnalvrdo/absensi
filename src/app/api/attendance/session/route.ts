@@ -9,6 +9,8 @@ import {
 import { loadAttendancePolicy } from '@/lib/attendance/policyStore';
 import { evaluateAttendanceScheduleWindow } from '@/lib/attendance/scheduleWindow';
 import {
+  AUTO_REGISTER_LIMIT_PER_24H,
+  MAX_ACTIVE_SESSIONS_PER_EMPLOYEE,
   RATE_LIMIT_WINDOW_MS,
   SESSION_RATE_LIMIT_MAX,
   SESSION_TOKEN_TTL_SECONDS,
@@ -28,7 +30,9 @@ import { checkRateLimit } from '@/lib/security/rateLimit';
 import { createAdminSupabaseClient } from '@/lib/supabase/admin';
 import {
   findEmployeeByNormalizedName,
+  isAllowedPersonName,
   normalizePersonText,
+  PERSON_NAME_RULE_MESSAGE,
 } from '@/lib/supabase/employeeLookup';
 import { isSupabaseAdminConfigured } from '@/lib/supabase/env';
 import { fetchAppSettings } from '@/lib/supabase/settingsHelper';
@@ -127,6 +131,13 @@ export async function POST(request: Request) {
   const normalizedName = normalizePersonText(parsed.data.fullName);
   const normalizedPosition = normalizePersonText(parsed.data.position);
 
+  if (normalizedName.length < 2 || !isAllowedPersonName(normalizedName)) {
+    return apiError(PERSON_NAME_RULE_MESSAGE, 400);
+  }
+  if (normalizedPosition.length < 2) {
+    return apiError('Jabatan minimal 2 karakter.', 400);
+  }
+
   try {
     const adminClient = createAdminSupabaseClient();
     const [existingResult, settings, policy] = await Promise.all([
@@ -183,6 +194,28 @@ export async function POST(request: Request) {
     let employeeRecord = existingResult.data;
 
     if (!employeeRecord) {
+      // Batas total pendaftaran otomatis agar request anonim tidak bisa
+      // menambah baris anggota tanpa batas.
+      const registrationWindowStart = new Date(
+        now.getTime() - 24 * 60 * 60 * 1000
+      ).toISOString();
+      const { count: recentRegistrations, error: registrationCountErr } =
+        await adminClient
+          .from('employees')
+          .select('id', { count: 'exact', head: true })
+          .gte('created_at', registrationWindowStart);
+
+      if (registrationCountErr) {
+        return apiError('Gagal memeriksa data anggota.', 500);
+      }
+
+      if ((recentRegistrations ?? 0) >= AUTO_REGISTER_LIMIT_PER_24H) {
+        return apiError(
+          'Pendaftaran anggota baru sedang dibatasi. Silakan hubungi Admin.',
+          429
+        );
+      }
+
       const { data: createdEmp, error: createEmpErr } = await adminClient
         .from('employees')
         .insert({
@@ -201,7 +234,6 @@ export async function POST(request: Request) {
         full_name: createdEmp.full_name as string,
         position: createdEmp.position as string,
         is_active: createdEmp.is_active as boolean,
-        pin_hash: null,
       };
     } else if (!employeeRecord.is_active) {
       return apiError('Anggota sedang dinonaktifkan oleh Admin.', 403);
@@ -266,23 +298,35 @@ export async function POST(request: Request) {
     }
 
     const nowIso = now.toISOString();
-    const { count: activeSessionCount, error: activeSessionErr } =
-      await adminClient
-        .from('attendance_sessions')
-        .select('token', { count: 'exact', head: true })
-        .eq('employee_id', employeeRecord.id)
-        .is('used_at', null)
-        .gt('expires_at', nowIso);
+    const { data: activeSessions, error: activeSessionErr } = await adminClient
+      .from('attendance_sessions')
+      .select('token')
+      .eq('employee_id', employeeRecord.id)
+      .is('used_at', null)
+      .gt('expires_at', nowIso)
+      .order('created_at', { ascending: false });
 
     if (activeSessionErr) {
       return apiError('Gagal memverifikasi antrean sesi kamera.', 500);
     }
 
-    if ((activeSessionCount ?? 0) >= 3) {
-      return apiError(
-        'Masih ada sesi kamera aktif. Tunggu beberapa detik lalu coba lagi.',
-        429
-      );
+    // Sesi aktif tetap dibatasi per anggota, tetapi permintaan terbaru selalu
+    // menang: sesi tertua dihanguskan, bukan permintaan baru yang ditolak.
+    // Menolak permintaan baru membuat siapa pun yang tahu nama seseorang
+    // bisa mengunci orang tersebut dari absensi.
+    const staleTokens = (activeSessions ?? [])
+      .slice(MAX_ACTIVE_SESSIONS_PER_EMPLOYEE - 1)
+      .map((row) => row.token as string);
+    if (staleTokens.length > 0) {
+      const { error: expireErr } = await adminClient
+        .from('attendance_sessions')
+        .update({ expires_at: nowIso })
+        .in('token', staleTokens)
+        .is('used_at', null);
+
+      if (expireErr) {
+        return apiError('Gagal memverifikasi antrean sesi kamera.', 500);
+      }
     }
 
     const expiresAt = new Date(

@@ -62,7 +62,7 @@ export function StatsCards({
               <span className="text-xs font-medium text-zinc-500">
                 {item.label}
               </span>
-              <span className="text-[11px] font-medium text-zinc-400">
+              <span className="text-[11px] font-medium text-zinc-500">
                 Lihat →
               </span>
             </div>

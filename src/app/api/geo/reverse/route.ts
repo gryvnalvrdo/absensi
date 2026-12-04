@@ -42,7 +42,9 @@ export async function GET(request: Request) {
   }
 
   const { lat, lng } = parsed.data;
-  const address = await reverseGeocodeLocation(lat, lng);
+  const address = await reverseGeocodeLocation(lat, lng, {
+    cacheNamespace: `public:${ip}`,
+  });
 
   return apiOk({
     address,

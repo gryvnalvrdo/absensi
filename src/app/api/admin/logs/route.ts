@@ -9,10 +9,13 @@ import {
   inferIndonesianTimezoneFromCoords,
   normalizeIndonesianTimezone,
 } from '@/lib/date/timezoneHelper';
+import { mapWithConcurrency } from '@/lib/concurrency';
 import { formatDecimalToDms } from '@/lib/geo/formatCoords';
 import { reverseGeocodeLocation } from '@/lib/geo/reverseGeocode';
 import { requireAdmin } from '@/lib/security/authGuard';
+import { isSameOriginRequest } from '@/lib/security/originCheck';
 import { createAdminSupabaseClient } from '@/lib/supabase/admin';
+import { fetchAllRows } from '@/lib/supabase/pagination';
 import { fetchAppSettings } from '@/lib/supabase/settingsHelper';
 import type {
   AdminDailyStats,
@@ -22,7 +25,18 @@ import type {
   EmployeePublic,
 } from '@/types/attendance';
 
+const GEOCODE_CONCURRENCY = 8;
+
 export async function GET(request: Request) {
+  // Cookie admin ber-SameSite=Lax ikut terkirim pada navigasi lintas situs;
+  // tolak agar situs lain tidak bisa memicu pemuatan log yang mahal.
+  if (!isSameOriginRequest(request)) {
+    return apiError(
+      'Permintaan tidak berasal dari domain aplikasi yang sah.',
+      403
+    );
+  }
+
   const auth = await requireAdmin();
   if (!auth.authorized) {
     return auth.response;
@@ -46,24 +60,30 @@ export async function GET(request: Request) {
     const adminClient = createAdminSupabaseClient();
 
     const [employeesResult, logsResult] = await Promise.all([
-      adminClient
-        .from('employees')
-        .select('id, full_name, position, is_active')
-        .order('full_name', { ascending: true }),
-      adminClient
-        .from('attendance_logs')
-        .select('*')
-        .eq('attendance_date', dateStr)
-        .order('updated_at', { ascending: false }),
+      fetchAllRows<EmployeePublic & { is_active: boolean }>((from, to) =>
+        adminClient
+          .from('employees')
+          .select('id, full_name, position, is_active')
+          .order('full_name', { ascending: true })
+          .order('id', { ascending: true })
+          .range(from, to)
+      ),
+      fetchAllRows<AttendanceLog>((from, to) =>
+        adminClient
+          .from('attendance_logs')
+          .select('*')
+          .eq('attendance_date', dateStr)
+          .order('updated_at', { ascending: false })
+          .order('id', { ascending: true })
+          .range(from, to)
+      ),
     ]);
 
     if (employeesResult.error || logsResult.error) {
       return apiError('Gagal memuat data absensi harian.', 500);
     }
 
-    const allEmployees = (employeesResult.data ?? []) as Array<
-      EmployeePublic & { is_active: boolean }
-    >;
+    const allEmployees = employeesResult.data;
     const employeeMap = new Map<string, EmployeePublic>();
     const activeEmployees: EmployeePublic[] = [];
 
@@ -79,7 +99,7 @@ export async function GET(request: Request) {
       }
     }
 
-    const rawLogs = (logsResult.data ?? []) as AttendanceLog[];
+    const rawLogs = logsResult.data;
 
     // Gabungkan seluruh anggota aktif + anggota nonaktif yang memiliki log pada tanggal tersebut (1 baris per anggota)
     const targetEmployees: EmployeePublic[] = [...activeEmployees];
@@ -96,74 +116,74 @@ export async function GET(request: Request) {
       }
     }
 
-    const enrichedByEmployeeId = new Map<string, AttendanceLogWithEmployee>();
-    await Promise.all(
-      rawLogs.map(async (log) => {
-        const hasCheckInCoords =
-          log.check_in_latitude !== null && log.check_in_longitude !== null;
-        const hasCheckOutCoords =
-          log.check_out_latitude !== null && log.check_out_longitude !== null;
-
-        const [inUrlRes, outUrlRes, checkInLocName, checkOutLocName] =
-          await Promise.all([
-            log.check_in_photo_path
-              ? adminClient.storage
-                  .from(STORAGE_BUCKET_NAME)
-                  .createSignedUrl(
-                    log.check_in_photo_path,
-                    SIGNED_URL_TTL_SECONDS
-                  )
-              : Promise.resolve({ data: null }),
-            log.check_out_photo_path
-              ? adminClient.storage
-                  .from(STORAGE_BUCKET_NAME)
-                  .createSignedUrl(
-                    log.check_out_photo_path,
-                    SIGNED_URL_TTL_SECONDS
-                  )
-              : Promise.resolve({ data: null }),
-            hasCheckInCoords
-              ? reverseGeocodeLocation(
-                  log.check_in_latitude!,
-                  log.check_in_longitude!
-                )
-              : Promise.resolve(null),
-            hasCheckOutCoords
-              ? reverseGeocodeLocation(
-                  log.check_out_latitude!,
-                  log.check_out_longitude!
-                )
-              : Promise.resolve(null),
-          ]);
-
-        const completion = getDailyCompletionStatus(log);
-        enrichedByEmployeeId.set(log.employee_id, {
-          ...log,
-          employee: employeeMap.get(log.employee_id) ?? {
-            id: log.employee_id,
-            full_name: 'Anggota Terhapus',
-            position: '-',
-          },
-          check_in_photo_url: inUrlRes.data?.signedUrl ?? null,
-          check_out_photo_url: outUrlRes.data?.signedUrl ?? null,
-          check_in_location_name: checkInLocName,
-          check_out_location_name: checkOutLocName,
-          check_in_dms: hasCheckInCoords
-            ? formatDecimalToDms(log.check_in_latitude!, log.check_in_longitude!)
-            : null,
-          check_out_dms: hasCheckOutCoords
-            ? formatDecimalToDms(
-                log.check_out_latitude!,
-                log.check_out_longitude!
-              )
-            : null,
-          work_duration_minutes:
-            completion === 'complete'
-              ? calculateWorkDurationMinutes(log.check_in_at, log.check_out_at)
-              : null,
-        });
-      })
+    // Satu panggilan Storage untuk semua foto hari itu, bukan dua per baris.
+    const photoPaths = rawLogs.flatMap((log) =>
+      [log.check_in_photo_path, log.check_out_photo_path].filter(
+        (path): path is string => Boolean(path)
+      )
     );
+    const signedUrlByPath = new Map<string, string>();
+    if (photoPaths.length > 0) {
+      const { data: signedList } = await adminClient.storage
+        .from(STORAGE_BUCKET_NAME)
+        .createSignedUrls(photoPaths, SIGNED_URL_TTL_SECONDS);
+      for (const item of signedList ?? []) {
+        if (item.path && item.signedUrl && !item.error) {
+          signedUrlByPath.set(item.path, item.signedUrl);
+        }
+      }
+    }
+
+    const enrichedByEmployeeId = new Map<string, AttendanceLogWithEmployee>();
+    await mapWithConcurrency(rawLogs, GEOCODE_CONCURRENCY, async (log) => {
+      const hasCheckInCoords =
+        log.check_in_latitude !== null && log.check_in_longitude !== null;
+      const hasCheckOutCoords =
+        log.check_out_latitude !== null && log.check_out_longitude !== null;
+
+      const [checkInLocName, checkOutLocName] = await Promise.all([
+        hasCheckInCoords
+          ? reverseGeocodeLocation(
+              log.check_in_latitude!,
+              log.check_in_longitude!
+            )
+          : Promise.resolve(null),
+        hasCheckOutCoords
+          ? reverseGeocodeLocation(
+              log.check_out_latitude!,
+              log.check_out_longitude!
+            )
+          : Promise.resolve(null),
+      ]);
+
+      const completion = getDailyCompletionStatus(log);
+      enrichedByEmployeeId.set(log.employee_id, {
+        ...log,
+        employee: employeeMap.get(log.employee_id) ?? {
+          id: log.employee_id,
+          full_name: 'Anggota Terhapus',
+          position: '-',
+        },
+        check_in_photo_url: log.check_in_photo_path
+          ? (signedUrlByPath.get(log.check_in_photo_path) ?? null)
+          : null,
+        check_out_photo_url: log.check_out_photo_path
+          ? (signedUrlByPath.get(log.check_out_photo_path) ?? null)
+          : null,
+        check_in_location_name: checkInLocName,
+        check_out_location_name: checkOutLocName,
+        check_in_dms: hasCheckInCoords
+          ? formatDecimalToDms(log.check_in_latitude!, log.check_in_longitude!)
+          : null,
+        check_out_dms: hasCheckOutCoords
+          ? formatDecimalToDms(log.check_out_latitude!, log.check_out_longitude!)
+          : null,
+        work_duration_minutes:
+          completion === 'complete'
+            ? calculateWorkDurationMinutes(log.check_in_at, log.check_out_at)
+            : null,
+      });
+    });
 
     const allRows: DailyAttendanceRow[] = targetEmployees.map((emp) => {
       const enrichedLog = enrichedByEmployeeId.get(emp.id) ?? null;
@@ -240,12 +260,16 @@ export async function GET(request: Request) {
       }
     });
 
-    return apiOk({
-      date: dateStr,
-      defaultTimezone,
-      stats,
-      rows: filteredRows,
-    });
+    return apiOk(
+      {
+        date: dateStr,
+        defaultTimezone,
+        stats,
+        rows: filteredRows,
+      },
+      200,
+      { 'Cache-Control': 'private, no-store' }
+    );
   } catch (err) {
     console.error('GET /api/admin/logs error:', err);
     return apiError('Terjadi kesalahan saat memuat log absensi.', 500);

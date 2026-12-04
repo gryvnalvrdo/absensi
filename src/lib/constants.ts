@@ -4,7 +4,9 @@ export const PHOTO_COMPRESSION_QUALITY = 0.72;
 
 export const SESSION_TOKEN_TTL_SECONDS = 60;
 export const MIN_SESSION_AGE_MS = 1_200;
-export const ADMIN_USERNAME_DOMAIN = 'absensi.id';
+// Domain untuk login admin berbasis username. Dapat diganti lewat env
+// ADMIN_USERNAME_DOMAIN (server) ke domain milik sendiri.
+export const DEFAULT_ADMIN_USERNAME_DOMAIN = 'absensi.id';
 export const ADMIN_PORTAL_PATH = '/hrgaho-panel-84k2';
 export const LOGIN_RATE_LIMIT_MAX = 5;
 export const LOGIN_RATE_LIMIT_WINDOW_MS = 15 * 60_000;
@@ -14,6 +16,8 @@ export const GPS_TIMEOUT_MS = 15_000;
 export const SUBMIT_RATE_LIMIT_MAX = 10;
 export const SESSION_RATE_LIMIT_MAX = 20;
 export const RATE_LIMIT_WINDOW_MS = 60_000;
+export const MAX_ACTIVE_SESSIONS_PER_EMPLOYEE = 3;
+export const AUTO_REGISTER_LIMIT_PER_24H = 100;
 
 export const COUNTDOWN_SECONDS = 2;
 export const STORAGE_BUCKET_NAME = 'attendance-photos';

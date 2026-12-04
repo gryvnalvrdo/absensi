@@ -52,14 +52,18 @@ export function useGeolocation(enabled: boolean): GeolocationResult {
   }, []);
 
   const resolveAddress = useCallback(async (lat: number, lng: number) => {
-    const key = `${lat.toFixed(4)},${lng.toFixed(4)}`;
+    // 4 desimal (±11 m) cukup untuk alamat dan sama dengan kunci cache server;
+    // koordinat penuh tidak perlu muncul di URL.
+    const roundedLat = lat.toFixed(4);
+    const roundedLng = lng.toFixed(4);
+    const key = `${roundedLat},${roundedLng}`;
     if (lastGeocodedKeyRef.current === key) return;
     lastGeocodedKeyRef.current = key;
 
     setAddressLoading(true);
     try {
       const res = await fetch(
-        `/api/geo/reverse?lat=${encodeURIComponent(lat)}&lng=${encodeURIComponent(lng)}`,
+        `/api/geo/reverse?lat=${encodeURIComponent(roundedLat)}&lng=${encodeURIComponent(roundedLng)}`,
         { cache: 'no-store' }
       );
       if (!res.ok) return;

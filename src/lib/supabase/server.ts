@@ -1,6 +1,10 @@
 import { createServerClient } from '@supabase/ssr';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { cookies } from 'next/headers';
+import {
+  AUTH_COOKIE_OPTIONS,
+  isSupabaseAuthCookieName,
+} from '@/lib/supabase/cookieOptions';
 import { getSupabaseAnonKey, getSupabaseUrl } from '@/lib/supabase/env';
 
 export async function createServerSupabaseClient(): Promise<SupabaseClient> {
@@ -16,6 +20,7 @@ export async function createServerSupabaseClient(): Promise<SupabaseClient> {
   const cookieStore = await cookies();
 
   return createServerClient(url, anonKey, {
+    cookieOptions: AUTH_COOKIE_OPTIONS,
     cookies: {
       getAll() {
         return cookieStore.getAll();
@@ -31,4 +36,18 @@ export async function createServerSupabaseClient(): Promise<SupabaseClient> {
       },
     },
   });
+}
+
+/**
+ * Menghapus cookie sesi Supabase dari respons saat ini. Dipakai bila signOut()
+ * gagal menghubungi server Auth, karena dalam kondisi itu auth-js tidak
+ * menghapus sesi lokal sehingga cookie admin tetap tertinggal di browser.
+ */
+export async function clearSupabaseAuthCookies(): Promise<void> {
+  const cookieStore = await cookies();
+  for (const { name } of cookieStore.getAll()) {
+    if (isSupabaseAuthCookieName(name)) {
+      cookieStore.delete({ name, path: AUTH_COOKIE_OPTIONS.path ?? '/' });
+    }
+  }
 }

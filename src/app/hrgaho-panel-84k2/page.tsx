@@ -2,9 +2,9 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { Loader2, LockKeyhole } from 'lucide-react';
+import { Eye, EyeOff, Loader2, LockKeyhole } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import type { ApiResponse } from '@/types/attendance';
@@ -13,6 +13,7 @@ export default function PrivateAdminLoginPage() {
   const router = useRouter();
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -47,7 +48,7 @@ export default function PrivateAdminLoginPage() {
   };
 
   return (
-    <div className="flex min-h-screen flex-col items-center justify-center bg-[#F9FAFB] px-4 py-8">
+    <main className="flex min-h-screen flex-col items-center justify-center bg-[#F9FAFB] px-4 py-8">
       <Card className="w-full max-w-sm border-zinc-200/90 bg-white shadow-none">
         <CardHeader className="space-y-2.5 text-center">
           <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl border border-zinc-200 bg-zinc-50 p-2">
@@ -58,9 +59,9 @@ export default function PrivateAdminLoginPage() {
               className="h-full w-full object-contain"
             />
           </div>
-          <CardTitle className="text-lg font-bold text-zinc-950">
+          <h1 className="font-heading text-lg leading-snug font-bold text-zinc-950">
             Login Admin
-          </CardTitle>
+          </h1>
         </CardHeader>
 
         <CardContent>
@@ -81,16 +82,34 @@ export default function PrivateAdminLoginPage() {
 
             <div className="space-y-1.5">
               <Label htmlFor="admin-password">Kata Sandi</Label>
-              <Input
-                id="admin-password"
-                type="password"
-                autoComplete="current-password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="••••••••"
-                className="h-11 border-zinc-200 bg-zinc-50/70 focus:bg-white"
-                required
-              />
+              <div className="relative">
+                <Input
+                  id="admin-password"
+                  type={showPassword ? 'text' : 'password'}
+                  autoComplete="current-password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="••••••••"
+                  className="h-11 border-zinc-200 bg-zinc-50/70 pr-11 focus:bg-white [&::-ms-reveal]:hidden"
+                  required
+                />
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  aria-label="Tampilkan kata sandi"
+                  aria-pressed={showPassword}
+                  aria-controls="admin-password"
+                  className="absolute top-0 right-0 size-11 text-zinc-500 hover:bg-transparent hover:text-zinc-950"
+                >
+                  {showPassword ? (
+                    <EyeOff className="h-4 w-4" />
+                  ) : (
+                    <Eye className="h-4 w-4" />
+                  )}
+                </Button>
+              </div>
             </div>
 
             {error && (
@@ -122,6 +141,6 @@ export default function PrivateAdminLoginPage() {
           </form>
         </CardContent>
       </Card>
-    </div>
+    </main>
   );
 }

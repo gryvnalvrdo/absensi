@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  Loader2,
   Pencil,
   Plus,
   Search,
@@ -9,9 +10,18 @@ import {
   UserCheck,
   UserX,
 } from 'lucide-react';
+import { cn } from 'cn';
 import { LoadingSpinner } from '@/components/shared/LoadingSpinner';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import {
   Table,
@@ -35,6 +45,10 @@ export function EmployeesManagerClient() {
   const [modalOpen, setModalOpen] = useState(false);
   const [editingEmployee, setEditingEmployee] =
     useState<EmployeeAdmin | null>(null);
+
+  const [deleteTarget, setDeleteTarget] = useState<EmployeeAdmin | null>(null);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleting, setDeleting] = useState(false);
 
   const fetchEmployees = useCallback(async () => {
     setLoading(true);
@@ -104,16 +118,17 @@ export function EmployeesManagerClient() {
     }
   };
 
-  const handleDelete = async (emp: EmployeeAdmin) => {
+  const requestDelete = (emp: EmployeeAdmin) => {
+    setDeleteTarget(emp);
+    setDeleteOpen(true);
+  };
+
+  const handleDelete = async () => {
+    const emp = deleteTarget;
+    if (!emp) return;
     setActionMessage(null);
     setError(null);
-    if (
-      !window.confirm(
-        `Hapus permanen anggota "${emp.full_name}"? (Jika sudah punya riwayat absen, gunakan Nonaktifkan.)`
-      )
-    ) {
-      return;
-    }
+    setDeleting(true);
 
     try {
       const res = await fetch(
@@ -129,7 +144,82 @@ export function EmployeesManagerClient() {
       await fetchEmployees();
     } catch {
       setError('Gagal terhubung ke server.');
+    } finally {
+      setDeleting(false);
+      setDeleteOpen(false);
     }
+  };
+
+  const renderStatusBadge = (emp: EmployeeAdmin) =>
+    emp.is_active ? (
+      <Badge className="border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-50">
+        Aktif
+      </Badge>
+    ) : (
+      <Badge variant="outline" className="border-zinc-300 text-zinc-500">
+        Nonaktif
+      </Badge>
+    );
+
+  // Kartu (HP) memakai target sentuh 44px; tabel (md+) tetap ringkas.
+  const renderActions = (emp: EmployeeAdmin, layout: 'card' | 'table') => {
+    const isCard = layout === 'card';
+    return (
+      <div
+        className={
+          isCard
+            ? 'flex items-center gap-2'
+            : 'inline-flex flex-wrap items-center justify-end gap-1.5'
+        }
+      >
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={() => {
+            setEditingEmployee(emp);
+            setModalOpen(true);
+          }}
+          className={isCard ? 'h-11 flex-1' : undefined}
+        >
+          <Pencil className="mr-1 h-3.5 w-3.5" />
+          Ubah
+        </Button>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={() => void handleToggleActive(emp)}
+          className={isCard ? 'h-11 flex-1' : undefined}
+        >
+          {emp.is_active ? (
+            <>
+              <UserX className="mr-1 h-3.5 w-3.5" />
+              Nonaktifkan
+            </>
+          ) : (
+            <>
+              <UserCheck className="mr-1 h-3.5 w-3.5" />
+              Aktifkan
+            </>
+          )}
+        </Button>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={() => requestDelete(emp)}
+          aria-label={`Hapus ${emp.full_name}`}
+          title={`Hapus ${emp.full_name}`}
+          className={cn(
+            'text-red-600 hover:bg-red-50 hover:text-red-700',
+            isCard && 'size-11'
+          )}
+        >
+          <Trash2 className="h-3.5 w-3.5" />
+        </Button>
+      </div>
+    );
   };
 
   return (
@@ -160,6 +250,7 @@ export function EmployeesManagerClient() {
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Cari nama atau jabatan..."
+              aria-label="Cari nama atau jabatan"
               className="h-8 border-zinc-200 bg-white pl-8 text-xs"
             />
           </div>
@@ -182,107 +273,83 @@ export function EmployeesManagerClient() {
             <LoadingSpinner label="Memuat data..." />
           </div>
         ) : (
-          <Table>
-            <TableHeader>
-              <TableRow className="border-b border-zinc-200/80 bg-white hover:bg-white">
-                <TableHead className="text-[11px] font-semibold tracking-wider text-zinc-400 uppercase">
-                  Nama
-                </TableHead>
-                <TableHead className="text-[11px] font-semibold tracking-wider text-zinc-400 uppercase">
-                  Jabatan
-                </TableHead>
-                <TableHead className="text-[11px] font-semibold tracking-wider text-zinc-400 uppercase">
-                  Status
-                </TableHead>
-                <TableHead className="text-right text-[11px] font-semibold tracking-wider text-zinc-400 uppercase">
-                  Aksi
-                </TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
+          <>
+            {/* Mobile Cards */}
+            <div className="divide-y divide-zinc-100 md:hidden">
               {filtered.length === 0 ? (
-                <TableRow>
-                  <TableCell
-                    colSpan={4}
-                    className="py-8 text-center text-sm text-zinc-500"
-                  >
-                    Belum ada data anggota yang sesuai.
-                  </TableCell>
-                </TableRow>
+                <div className="p-8 text-center text-sm text-zinc-500">
+                  Belum ada data anggota yang sesuai.
+                </div>
               ) : (
                 filtered.map((emp) => (
-                  <TableRow
-                    key={emp.id}
-                    className="border-b border-zinc-100 hover:bg-zinc-50/70"
-                  >
-                    <TableCell className="font-semibold text-zinc-950">
-                      {emp.full_name}
-                    </TableCell>
-                    <TableCell className="text-zinc-600">
-                      {emp.position}
-                    </TableCell>
-                    <TableCell>
-                      {emp.is_active ? (
-                        <Badge className="border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-50">
-                          Aktif
-                        </Badge>
-                      ) : (
-                        <Badge
-                          variant="outline"
-                          className="border-zinc-300 text-zinc-500"
-                        >
-                          Nonaktif
-                        </Badge>
-                      )}
-                    </TableCell>
-                    <TableCell className="text-right">
-                      <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          onClick={() => {
-                            setEditingEmployee(emp);
-                            setModalOpen(true);
-                          }}
-                        >
-                          <Pencil className="mr-1 h-3.5 w-3.5" />
-                          Ubah
-                        </Button>
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          onClick={() => void handleToggleActive(emp)}
-                        >
-                          {emp.is_active ? (
-                            <>
-                              <UserX className="mr-1 h-3.5 w-3.5" />
-                              Nonaktifkan
-                            </>
-                          ) : (
-                            <>
-                              <UserCheck className="mr-1 h-3.5 w-3.5" />
-                              Aktifkan
-                            </>
-                          )}
-                        </Button>
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          onClick={() => void handleDelete(emp)}
-                          className="text-red-600 hover:bg-red-50 hover:text-red-700"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </Button>
+                  <div key={emp.id} className="space-y-3 p-4">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="font-semibold break-words text-zinc-950">
+                          {emp.full_name}
+                        </p>
+                        <p className="text-xs text-zinc-500">{emp.position}</p>
                       </div>
-                    </TableCell>
-                  </TableRow>
+                      <div className="shrink-0">{renderStatusBadge(emp)}</div>
+                    </div>
+                    {renderActions(emp, 'card')}
+                  </div>
                 ))
               )}
-            </TableBody>
-          </Table>
+            </div>
+
+            {/* Desktop Table */}
+            <div className="hidden md:block">
+              <Table>
+                <TableHeader>
+                  <TableRow className="border-b border-zinc-200/80 bg-white hover:bg-white">
+                    <TableHead className="text-[11px] font-semibold tracking-wider text-zinc-500 uppercase">
+                      Nama
+                    </TableHead>
+                    <TableHead className="text-[11px] font-semibold tracking-wider text-zinc-500 uppercase">
+                      Jabatan
+                    </TableHead>
+                    <TableHead className="text-[11px] font-semibold tracking-wider text-zinc-500 uppercase">
+                      Status
+                    </TableHead>
+                    <TableHead className="text-right text-[11px] font-semibold tracking-wider text-zinc-500 uppercase">
+                      Aksi
+                    </TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {filtered.length === 0 ? (
+                    <TableRow>
+                      <TableCell
+                        colSpan={4}
+                        className="py-8 text-center text-sm text-zinc-500"
+                      >
+                        Belum ada data anggota yang sesuai.
+                      </TableCell>
+                    </TableRow>
+                  ) : (
+                    filtered.map((emp) => (
+                      <TableRow
+                        key={emp.id}
+                        className="border-b border-zinc-100 hover:bg-zinc-50/70"
+                      >
+                        <TableCell className="font-semibold text-zinc-950">
+                          {emp.full_name}
+                        </TableCell>
+                        <TableCell className="text-zinc-600">
+                          {emp.position}
+                        </TableCell>
+                        <TableCell>{renderStatusBadge(emp)}</TableCell>
+                        <TableCell className="text-right">
+                          {renderActions(emp, 'table')}
+                        </TableCell>
+                      </TableRow>
+                    ))
+                  )}
+                </TableBody>
+              </Table>
+            </div>
+          </>
         )}
       </div>
 
@@ -292,6 +359,49 @@ export function EmployeesManagerClient() {
         editingEmployee={editingEmployee}
         onSaved={() => void fetchEmployees()}
       />
+
+      <Dialog
+        open={deleteOpen}
+        onOpenChange={(open) => {
+          if (!deleting) setDeleteOpen(open);
+        }}
+      >
+        <DialogContent
+          showCloseButton={false}
+          className="border-zinc-200 bg-white sm:max-w-sm"
+        >
+          <DialogHeader>
+            <DialogTitle className="text-zinc-950">Hapus anggota?</DialogTitle>
+            <DialogDescription className="text-zinc-500">
+              {deleteTarget?.full_name} akan dihapus permanen. Jika sudah punya
+              riwayat absen, gunakan Nonaktifkan.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={deleting}
+              onClick={() => setDeleteOpen(false)}
+            >
+              Batal
+            </Button>
+            <Button
+              type="button"
+              disabled={deleting}
+              onClick={() => void handleDelete()}
+              className="bg-red-600 text-white hover:bg-red-700"
+            >
+              {deleting ? (
+                <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
+              ) : (
+                <Trash2 className="mr-1.5 h-4 w-4" />
+              )}
+              Hapus Permanen
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

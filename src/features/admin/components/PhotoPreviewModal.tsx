@@ -15,6 +15,7 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
@@ -45,32 +46,85 @@ interface PhotoPreviewModalProps {
 
 function ResetCheckOutButton({
   logId,
+  employeeName,
   onReset,
 }: {
   logId: string;
+  employeeName: string;
   onReset: (logId: string) => Promise<void>;
 }) {
+  const [confirmOpen, setConfirmOpen] = useState(false);
   const [resetting, setResetting] = useState(false);
+
+  const handleConfirm = async () => {
+    setResetting(true);
+    try {
+      await onReset(logId);
+    } finally {
+      setResetting(false);
+      setConfirmOpen(false);
+    }
+  };
+
   return (
-    <Button
-      type="button"
-      variant="outline"
-      size="sm"
-      disabled={resetting}
-      className="h-7 border-red-200 text-xs text-red-600 hover:bg-red-50 hover:text-red-700"
-      onClick={async () => {
-        if (!window.confirm('Reset absen pulang anggota ini agar bisa absen pulang ulang?')) return;
-        setResetting(true);
-        try {
-          await onReset(logId);
-        } finally {
-          setResetting(false);
-        }
-      }}
-    >
-      {resetting ? <Loader2 className="h-3 w-3 animate-spin" /> : <RotateCcw className="h-3 w-3" />}
-      Reset Pulang
-    </Button>
+    <>
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        disabled={resetting}
+        className="h-7 border-red-200 text-xs text-red-600 hover:bg-red-50 hover:text-red-700"
+        onClick={() => setConfirmOpen(true)}
+      >
+        {resetting ? <Loader2 className="h-3 w-3 animate-spin" /> : <RotateCcw className="h-3 w-3" />}
+        Reset Pulang
+      </Button>
+
+      <Dialog
+        open={confirmOpen}
+        onOpenChange={(open) => {
+          if (!resetting) setConfirmOpen(open);
+        }}
+      >
+        <DialogContent
+          showCloseButton={false}
+          className="border-zinc-200 bg-white sm:max-w-sm"
+        >
+          <DialogHeader>
+            <DialogTitle className="text-zinc-950">
+              Reset absen pulang?
+            </DialogTitle>
+            <DialogDescription className="text-zinc-500">
+              Catatan dan foto absen pulang {employeeName} akan dihapus agar
+              anggota bisa absen pulang ulang.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={resetting}
+              onClick={() => setConfirmOpen(false)}
+            >
+              Batal
+            </Button>
+            <Button
+              type="button"
+              disabled={resetting}
+              onClick={() => void handleConfirm()}
+              className="bg-red-600 text-white hover:bg-red-700"
+            >
+              {resetting ? (
+                <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
+              ) : (
+                <RotateCcw className="mr-1.5 h-4 w-4" />
+              )}
+              Reset Pulang
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </>
   );
 }
 
@@ -83,7 +137,7 @@ function PhotoStage({ url, alt }: { url: string; alt: string }) {
         <button
           type="button"
           onClick={() => setZoomed((prev) => !prev)}
-          className={`overflow-auto rounded-lg focus:outline-none ${
+          className={`overflow-auto rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-white/80 ${
             zoomed ? 'max-h-[68vh] w-full cursor-zoom-out' : 'cursor-zoom-in'
           }`}
           title={zoomed ? 'Klik untuk mengecilkan' : 'Klik untuk memperbesar'}
@@ -100,7 +154,7 @@ function PhotoStage({ url, alt }: { url: string; alt: string }) {
           />
         </button>
       </div>
-      <div className="flex items-center justify-between text-[11px] text-zinc-500">
+      <div className="flex items-center justify-between text-xs text-zinc-500">
         <span>Klik foto untuk perbesar / perkecil</span>
         <a
           href={url}
@@ -190,7 +244,7 @@ export function PhotoPreviewModal({
 
                 <div className="grid grid-cols-1 gap-2.5 rounded-xl border border-zinc-200/80 bg-zinc-50/70 p-3.5 text-xs text-zinc-600 sm:grid-cols-2">
                   <div>
-                    <p className="text-[11px] font-medium text-zinc-400 uppercase">
+                    <p className="text-xs font-medium text-zinc-500 uppercase">
                       Jam Masuk
                     </p>
                     <p className="mt-0.5 font-semibold text-zinc-950 tabular-nums">
@@ -198,7 +252,7 @@ export function PhotoPreviewModal({
                     </p>
                   </div>
                   <div>
-                    <p className="text-[11px] font-medium text-zinc-400 uppercase">
+                    <p className="text-xs font-medium text-zinc-500 uppercase">
                       ID Perangkat
                     </p>
                     <p className="mt-0.5 flex items-center gap-1.5 font-medium text-zinc-800">
@@ -207,7 +261,7 @@ export function PhotoPreviewModal({
                     </p>
                   </div>
                   <div className="sm:col-span-2">
-                    <p className="text-[11px] font-medium text-zinc-400 uppercase">
+                    <p className="text-xs font-medium text-zinc-500 uppercase">
                       Kamera
                     </p>
                     <p className="mt-0.5 flex items-center gap-1.5 font-medium text-zinc-800">
@@ -219,7 +273,7 @@ export function PhotoPreviewModal({
                     (log.check_in_latitude !== null &&
                       log.check_in_longitude !== null)) && (
                     <div className="border-t border-zinc-200/80 pt-2.5 sm:col-span-2">
-                      <p className="text-[11px] font-medium text-zinc-400 uppercase">
+                      <p className="text-xs font-medium text-zinc-500 uppercase">
                         Lokasi GPS Tercatat
                       </p>
                       {log.check_in_location_name && (
@@ -231,7 +285,7 @@ export function PhotoPreviewModal({
                       {log.check_in_latitude !== null &&
                         log.check_in_longitude !== null && (
                           <p className="mt-1 flex flex-wrap items-center gap-2 pl-5">
-                            <span className="font-mono text-[11px] text-zinc-600">
+                            <span className="font-mono text-xs text-zinc-600">
                               {log.check_in_dms ??
                                 `${log.check_in_latitude.toFixed(6)}, ${log.check_in_longitude.toFixed(6)}`}
                               {log.check_in_gps_accuracy !== null
@@ -267,7 +321,11 @@ export function PhotoPreviewModal({
                 </strong>
               </span>
               {log.check_out_at && onResetCheckOut ? (
-                <ResetCheckOutButton logId={log.id} onReset={onResetCheckOut} />
+                <ResetCheckOutButton
+                  logId={log.id}
+                  employeeName={log.employee.full_name}
+                  onReset={onResetCheckOut}
+                />
               ) : null}
             </div>
 
@@ -285,7 +343,7 @@ export function PhotoPreviewModal({
             {log.check_out_at && (
               <div className="grid grid-cols-1 gap-2.5 rounded-xl border border-zinc-200/80 bg-zinc-50/70 p-3.5 text-xs text-zinc-600 sm:grid-cols-2">
                 <div>
-                  <p className="text-[11px] font-medium text-zinc-400 uppercase">
+                  <p className="text-xs font-medium text-zinc-500 uppercase">
                     Jam Pulang
                   </p>
                   <p className="mt-0.5 font-semibold text-zinc-950 tabular-nums">
@@ -293,7 +351,7 @@ export function PhotoPreviewModal({
                   </p>
                 </div>
                 <div>
-                  <p className="text-[11px] font-medium text-zinc-400 uppercase">
+                  <p className="text-xs font-medium text-zinc-500 uppercase">
                     ID Perangkat
                   </p>
                   <p className="mt-0.5 flex items-center gap-1.5 font-medium text-zinc-800">
@@ -302,7 +360,7 @@ export function PhotoPreviewModal({
                   </p>
                 </div>
                 <div className="sm:col-span-2">
-                  <p className="text-[11px] font-medium text-zinc-400 uppercase">
+                  <p className="text-xs font-medium text-zinc-500 uppercase">
                     Kamera
                   </p>
                   <p className="mt-0.5 flex items-center gap-1.5 font-medium text-zinc-800">
@@ -314,7 +372,7 @@ export function PhotoPreviewModal({
                   (log.check_out_latitude !== null &&
                     log.check_out_longitude !== null)) && (
                   <div className="border-t border-zinc-200/80 pt-2.5 sm:col-span-2">
-                    <p className="text-[11px] font-medium text-zinc-400 uppercase">
+                    <p className="text-xs font-medium text-zinc-500 uppercase">
                       Lokasi GPS Tercatat
                     </p>
                     {log.check_out_location_name && (
@@ -326,7 +384,7 @@ export function PhotoPreviewModal({
                     {log.check_out_latitude !== null &&
                       log.check_out_longitude !== null && (
                         <p className="mt-1 flex flex-wrap items-center gap-2 pl-5">
-                          <span className="font-mono text-[11px] text-zinc-600">
+                          <span className="font-mono text-xs text-zinc-600">
                             {log.check_out_dms ??
                               `${log.check_out_latitude.toFixed(6)}, ${log.check_out_longitude.toFixed(6)}`}
                             {log.check_out_gps_accuracy !== null

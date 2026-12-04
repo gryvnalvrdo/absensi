@@ -1,16 +1,30 @@
 import { metric } from '@vercel/functions';
 import { NextResponse } from 'next/server';
 import { apiError } from '@/lib/apiResponse';
+import { mapWithConcurrency } from '@/lib/concurrency';
 import { getLocalDateTimeParts } from '@/lib/date/timeHelper';
 import { normalizeIndonesianTimezone } from '@/lib/date/timezoneHelper';
 import { reverseGeocodeLocation } from '@/lib/geo/reverseGeocode';
 import { requireAdmin } from '@/lib/security/authGuard';
+import { isSameOriginRequest } from '@/lib/security/originCheck';
 import { createAdminSupabaseClient } from '@/lib/supabase/admin';
+import { fetchAllRows } from '@/lib/supabase/pagination';
 import { fetchAppSettings } from '@/lib/supabase/settingsHelper';
 import { generateAttendanceCsv } from '@/features/admin/utils/csvExporter';
 import type { AttendanceLog, EmployeePublic } from '@/types/attendance';
 
+const GEOCODE_CONCURRENCY = 8;
+
 export async function GET(request: Request) {
+  // Cookie admin ber-SameSite=Lax ikut terkirim pada navigasi lintas situs;
+  // tolak agar situs lain tidak bisa memicu ekspor dan geocoding massal.
+  if (!isSameOriginRequest(request)) {
+    return apiError(
+      'Permintaan tidak berasal dari domain aplikasi yang sah.',
+      403
+    );
+  }
+
   const auth = await requireAdmin();
   if (!auth.authorized) {
     return auth.response;
@@ -49,14 +63,24 @@ export async function GET(request: Request) {
 
     const adminClient = createAdminSupabaseClient();
     const [employeesResult, logsResult] = await Promise.all([
-      adminClient.from('employees').select('id, full_name, position'),
-      adminClient
-        .from('attendance_logs')
-        .select('*')
-        .gte('attendance_date', fromDate)
-        .lte('attendance_date', toDate)
-        .order('attendance_date', { ascending: true })
-        .order('check_in_at', { ascending: true }),
+      fetchAllRows<EmployeePublic>((from, to) =>
+        adminClient
+          .from('employees')
+          .select('id, full_name, position')
+          .order('id', { ascending: true })
+          .range(from, to)
+      ),
+      fetchAllRows<AttendanceLog>((from, to) =>
+        adminClient
+          .from('attendance_logs')
+          .select('*')
+          .gte('attendance_date', fromDate)
+          .lte('attendance_date', toDate)
+          .order('attendance_date', { ascending: true })
+          .order('check_in_at', { ascending: true })
+          .order('id', { ascending: true })
+          .range(from, to)
+      ),
     ]);
 
     if (employeesResult.error || logsResult.error) {
@@ -64,20 +88,28 @@ export async function GET(request: Request) {
     }
 
     const empMap = new Map<string, EmployeePublic>();
-    for (const emp of (employeesResult.data ?? []) as EmployeePublic[]) {
+    for (const emp of employeesResult.data) {
       empMap.set(emp.id, emp);
     }
 
-    const rows = await Promise.all(
-      ((logsResult.data ?? []) as AttendanceLog[]).map(async (log) => {
+    const rows = await mapWithConcurrency(
+      logsResult.data,
+      GEOCODE_CONCURRENCY,
+      async (log) => {
+        // Unduhan yang sudah dibatalkan browser tidak perlu geocoding lagi.
+        const skipGeocode = request.signal.aborted;
         const [checkInLocationName, checkOutLocationName] = await Promise.all([
-          log.check_in_latitude !== null && log.check_in_longitude !== null
+          !skipGeocode &&
+          log.check_in_latitude !== null &&
+          log.check_in_longitude !== null
             ? reverseGeocodeLocation(
                 log.check_in_latitude,
                 log.check_in_longitude
               )
             : Promise.resolve(null),
-          log.check_out_latitude !== null && log.check_out_longitude !== null
+          !skipGeocode &&
+          log.check_out_latitude !== null &&
+          log.check_out_longitude !== null
             ? reverseGeocodeLocation(
                 log.check_out_latitude,
                 log.check_out_longitude
@@ -95,7 +127,7 @@ export async function GET(request: Request) {
           checkInLocationName,
           checkOutLocationName,
         };
-      })
+      }
     );
 
     const csvContent = generateAttendanceCsv(rows, fallbackTimezone);

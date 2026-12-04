@@ -1,5 +1,6 @@
 import { Suspense, type ReactNode } from 'react';
 import type { Metadata } from 'next';
+import { io } from 'next/cache';
 import { notFound } from 'next/navigation';
 import { LoadingSpinner } from '@/components/shared/LoadingSpinner';
 import { AdminNav } from '@/features/admin/components/AdminNav';
@@ -14,6 +15,10 @@ export const metadata: Metadata = {
 };
 
 async function AdminAuthGate({ children }: { children: ReactNode }) {
+  // Supabase membaca Date.now() setelah cookies(); dengan partialPrefetching
+  // cookies() bisa resolve saat runtime prerender, jadi tunda pemeriksaan sesi
+  // ke waktu request (lihat docs Next.js `io`: "Synchronous IO after request data").
+  await io();
   const session = await getAdminSessionOrNull();
   if (!session) {
     notFound();

@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ChevronLeft,
   ChevronRight,
@@ -79,15 +79,18 @@ export function AdminDashboardClient() {
 
   const previousVersionsRef = useRef<Map<string, string>>(new Map());
   const highlightTimeoutRef = useRef<number | null>(null);
+  // `${tanggal}|${status}` dari data yang sedang tampil, untuk melewati fetch ganda.
+  const lastQueryKeyRef = useRef<string | null>(null);
+  const requestSeqRef = useRef(0);
 
   const fetchLogs = useCallback(
     async (
       dateVal: string,
-      searchVal: string,
       statusVal: string,
       options?: { silent?: boolean }
     ) => {
       const silent = options?.silent ?? false;
+      const requestId = ++requestSeqRef.current;
       if (silent) {
         setRefreshing(true);
       } else {
@@ -98,13 +101,14 @@ export function AdminDashboardClient() {
       try {
         const params = new URLSearchParams();
         if (dateVal) params.set('date', dateVal);
-        if (searchVal.trim()) params.set('search', searchVal.trim());
         if (statusVal) params.set('status', statusVal);
 
         const res = await fetch(`/api/admin/logs?${params.toString()}`, {
           cache: 'no-store',
         });
         const json = (await res.json()) as ApiResponse<LogsPayload>;
+        // Abaikan respons lama bila sudah ada permintaan yang lebih baru.
+        if (requestId !== requestSeqRef.current) return;
 
         if (!res.ok || !json.success || !json.data) {
           if (!silent) {
@@ -114,6 +118,7 @@ export function AdminDashboardClient() {
         }
 
         const payload = json.data;
+        lastQueryKeyRef.current = `${payload.date}|${statusVal}`;
         const nextVersions = new Map<string, string>();
         const changedIds: string[] = [];
 
@@ -160,23 +165,36 @@ export function AdminDashboardClient() {
           setExportTo(payload.date);
         }
       } catch {
-        if (!silent) {
+        if (requestId === requestSeqRef.current && !silent) {
           setError('Gagal terhubung ke server.');
         }
       } finally {
-        setLoading(false);
-        setRefreshing(false);
+        if (requestId === requestSeqRef.current) {
+          setLoading(false);
+          setRefreshing(false);
+        }
       }
     },
     []
   );
 
+  // Pencarian difilter di klien; fetch ulang hanya saat tanggal/status berubah.
+  // Setelah muat awal, tanggal dari server disimpan ke selectedDate; kunci yang
+  // sama dengan data yang sedang tampil membuat efek ini tidak fetch dua kali.
   useEffect(() => {
     const timer = window.setTimeout(() => {
-      void fetchLogs(selectedDate, search, statusFilter);
+      if (lastQueryKeyRef.current === `${selectedDate}|${statusFilter}`) {
+        // Data yang tampil sudah sesuai; batalkan respons permintaan lain
+        // yang masih berjalan agar tidak menimpa tampilan ini.
+        requestSeqRef.current += 1;
+        setLoading(false);
+        setRefreshing(false);
+        return;
+      }
+      void fetchLogs(selectedDate, statusFilter);
     }, 200);
     return () => window.clearTimeout(timer);
-  }, [fetchLogs, selectedDate, search, statusFilter]);
+  }, [fetchLogs, selectedDate, statusFilter]);
 
   useEffect(() => {
     return () => {
@@ -187,8 +205,8 @@ export function AdminDashboardClient() {
   }, []);
 
   const handleRealtimeChange = useCallback(() => {
-    void fetchLogs(selectedDate, search, statusFilter, { silent: true });
-  }, [fetchLogs, selectedDate, search, statusFilter]);
+    void fetchLogs(selectedDate, statusFilter, { silent: true });
+  }, [fetchLogs, selectedDate, statusFilter]);
 
   const activeDateForRealtime = selectedDate || data?.date || '';
   const { connectionState } = useRealtimeAttendance({
@@ -232,6 +250,17 @@ export function AdminDashboardClient() {
   const selectedStatusLabel =
     filterTabs.find((opt) => opt.value === statusFilter)?.label ?? 'Semua';
 
+  const visibleRows = useMemo(() => {
+    const rows = data?.rows ?? [];
+    const query = search.trim().toLowerCase();
+    if (!query) return rows;
+    return rows.filter(
+      (row) =>
+        row.employee.full_name.toLowerCase().includes(query) ||
+        row.employee.position.toLowerCase().includes(query)
+    );
+  }, [data, search]);
+
   const handleResetCheckOut = async (logId: string) => {
     try {
       const res = await fetch('/api/admin/logs/reset-checkout', {
@@ -245,7 +274,7 @@ export function AdminDashboardClient() {
         return;
       }
       setPreviewState(null);
-      await fetchLogs(selectedDate, search, statusFilter, { silent: true });
+      await fetchLogs(selectedDate, statusFilter, { silent: true });
     } catch {
       setError('Gagal terhubung ke server.');
     }
@@ -352,7 +381,10 @@ export function AdminDashboardClient() {
                   if (val) setStatusFilter(val);
                 }}
               >
-                <SelectTrigger className="h-9 w-full border-zinc-200 bg-white">
+                <SelectTrigger
+                  aria-label="Filter status"
+                  className="h-9 w-full border-zinc-200 bg-white"
+                >
                   <SelectValue>{selectedStatusLabel}</SelectValue>
                 </SelectTrigger>
                 <SelectContent>
@@ -385,7 +417,7 @@ export function AdminDashboardClient() {
                 value={selectedDate}
                 onChange={(e) => setSelectedDate(e.target.value)}
                 aria-label="Pilih tanggal"
-                className="h-8 border-x border-zinc-200 bg-white px-2 text-xs font-medium text-zinc-900 focus:outline-none"
+                className="h-8 border-x border-zinc-200 bg-white px-2 text-xs font-medium text-zinc-900 outline-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset"
               />
               <button
                 type="button"
@@ -416,6 +448,7 @@ export function AdminDashboardClient() {
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Cari nama atau jabatan..."
+                aria-label="Cari nama atau jabatan"
                 className="h-8 border-zinc-200 bg-white pl-8 text-xs"
               />
             </div>
@@ -425,7 +458,7 @@ export function AdminDashboardClient() {
               variant="outline"
               size="icon"
               onClick={() =>
-                void fetchLogs(selectedDate, search, statusFilter, {
+                void fetchLogs(selectedDate, statusFilter, {
                   silent: Boolean(data),
                 })
               }
@@ -446,7 +479,7 @@ export function AdminDashboardClient() {
           </div>
         ) : data ? (
           <AttendanceTable
-            rows={data.rows}
+            rows={visibleRows}
             fallbackTimezone={fallbackTz}
             recentlyUpdatedIds={recentlyUpdatedIds}
             onPreviewPhoto={handlePreviewPhoto}

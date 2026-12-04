@@ -25,6 +25,7 @@ import {
   normalizeClientDeviceHash,
   resolveOrCreateDeviceCookie,
 } from '@/lib/security/deviceBinding';
+import { isSameOriginRequest } from '@/lib/security/originCheck';
 import { checkRateLimit } from '@/lib/security/rateLimit';
 import { createAdminSupabaseClient } from '@/lib/supabase/admin';
 import { findEmployeeByNormalizedName } from '@/lib/supabase/employeeLookup';
@@ -60,6 +61,13 @@ const querySchema = z
   });
 
 export async function GET(request: Request) {
+  if (!isSameOriginRequest(request)) {
+    return apiError(
+      'Permintaan tidak berasal dari domain aplikasi yang sah.',
+      403
+    );
+  }
+
   if (!isSupabaseAdminConfigured()) {
     return apiError(
       'Konfigurasi Supabase belum diatur. Silakan tambahkan environment variables terlebih dahulu.',

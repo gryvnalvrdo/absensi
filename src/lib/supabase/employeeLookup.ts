@@ -1,19 +1,26 @@
 import 'server-only';
 
 import type { SupabaseClient } from '@supabase/supabase-js';
+import {
+  isAllowedPersonName,
+  normalizePersonText,
+} from '@/lib/attendance/personName';
+
+export {
+  isAllowedPersonName,
+  normalizePersonText,
+  PERSON_NAME_RULE_MESSAGE,
+} from '@/lib/attendance/personName';
 
 export interface MatchedEmployeeRow {
   id: string;
   full_name: string;
   position: string;
   is_active: boolean;
-  pin_hash: string | null;
 }
 
-export function normalizePersonText(raw: string): string {
-  return raw.trim().replace(/\s+/g, ' ');
-}
-
+// Nama yang lolos isAllowedPersonName tidak memuat \ % _ * (wildcard
+// LIKE/PostgREST); escape ini hanya lapisan tambahan.
 function escapeIlikePattern(value: string): string {
   return value.replace(/[\\%_]/g, (ch) => `\\${ch}`);
 }
@@ -26,16 +33,19 @@ export async function findEmployeeByNormalizedName(
   adminClient: SupabaseClient,
   rawName: string
 ): Promise<{ data: MatchedEmployeeRow | null; error: Error | null }> {
-  const normalizedTarget = normalizePersonText(rawName).toLowerCase();
-  if (!normalizedTarget) {
+  const normalized = normalizePersonText(rawName);
+  if (!normalized || !isAllowedPersonName(normalized)) {
     return { data: null, error: null };
   }
+  const normalizedTarget = normalized.toLowerCase();
 
-  const escaped = escapeIlikePattern(normalizePersonText(rawName));
+  const escaped = escapeIlikePattern(normalized);
   const { data, error } = await adminClient
     .from('employees')
-    .select('id, full_name, position, is_active, pin_hash')
+    .select('id, full_name, position, is_active')
     .ilike('full_name', escaped)
+    .order('is_active', { ascending: false })
+    .order('created_at', { ascending: true })
     .limit(10);
 
   if (error) {
