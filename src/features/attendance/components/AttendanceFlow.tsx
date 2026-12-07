@@ -392,13 +392,12 @@ export function AttendanceFlow() {
             timezone={activeTimezone}
             variant="hero"
           />
-          <div className="flex flex-wrap items-center justify-center gap-2 border-t border-zinc-100 pt-3">
-            {schedulePolicy && !schedulePolicy.enforceSchedule ? (
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-[11px] font-medium text-emerald-800">
-                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" />
-                Jadwal Fleksibel (Aktif 24 Jam)
-              </span>
-            ) : (
+          <div
+            className={`flex-wrap items-center justify-center gap-2 border-t border-zinc-100 pt-3 ${
+              schedulePolicy && !schedulePolicy.enforceSchedule ? 'hidden' : 'flex'
+            }`}
+          >
+            {schedulePolicy && !schedulePolicy.enforceSchedule ? null : (
               <>
                 <span
                   className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium ${
