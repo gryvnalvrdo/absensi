@@ -1,5 +1,8 @@
 import type { DailyCompletionStatus } from '@/lib/attendance/dailyState';
-import type { PublicSchedulePolicy } from '@/lib/attendance/policyConfig';
+import type {
+  PublicGeofencePolicy,
+  PublicSchedulePolicy,
+} from '@/lib/attendance/policyConfig';
 
 export type { DailyCompletionStatus };
 
@@ -23,6 +26,7 @@ export interface EmployeePublic {
   id: string;
   full_name: string;
   position: string;
+  geofence_exempt?: boolean;
 }
 
 export interface EmployeeAdmin extends EmployeePublic {
@@ -53,6 +57,8 @@ export interface PublicOfficeSettings {
   office_name: string;
   timezone: string;
   schedulePolicy?: PublicSchedulePolicy;
+  geofencePolicy?: PublicGeofencePolicy;
+  vapidPublicKey?: string | null;
 }
 
 export interface PublicTodayLogSummary {
@@ -61,6 +67,9 @@ export interface PublicTodayLogSummary {
   check_in_at: string;
   check_out_at: string | null;
   is_check_out_only: boolean;
+  status?: AttendanceStatus;
+  is_late?: boolean;
+  late_minutes?: number;
   check_in_timezone: string | null;
   check_out_timezone: string | null;
 }
@@ -101,9 +110,13 @@ export interface AttendanceLogWithEmployee extends AttendanceLog {
   check_out_photo_url: string | null;
   check_in_location_name: string | null;
   check_out_location_name: string | null;
+  check_in_office_name?: string | null;
+  check_out_office_name?: string | null;
   check_in_dms: string | null;
   check_out_dms: string | null;
   work_duration_minutes: number | null;
+  is_late?: boolean;
+  late_minutes?: number;
 }
 
 export interface DailyAttendanceRow {
@@ -147,6 +160,7 @@ export interface AttendanceSubmitResult {
   employee: EmployeePublic;
   log: PublicTodayLogSummary;
   locationName: string;
+  matchedOfficeName?: string | null;
   dmsCoords: string;
   workDurationMinutes: number | null;
   timezone: string;
@@ -158,6 +172,7 @@ export interface AdminDailyStats {
   checkInOnlyCount: number;
   checkOutOnlyCount: number;
   absentCount: number;
+  lateCount?: number;
 }
 
 export interface ApiResponse<T> {

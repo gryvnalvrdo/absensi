@@ -13,31 +13,36 @@ export function StatsCards({
 }: StatsCardsProps) {
   const attendedCount =
     stats.completeCount + stats.checkInOnlyCount + stats.checkOutOnlyCount;
+  const lateCount = stats.lateCount ?? 0;
 
   const items = [
     {
       filter: 'all',
       label: 'Hadir',
       value: attendedCount,
+      sub: `dari ${stats.totalActiveEmployees}`,
       valueClass: 'text-zinc-950',
     },
     {
-      filter: 'complete',
-      label: 'Lengkap',
-      value: stats.completeCount,
-      valueClass: 'text-emerald-600',
+      filter: 'late',
+      label: 'Terlambat',
+      value: lateCount,
+      sub: 'lewat batas',
+      valueClass: lateCount > 0 ? 'text-amber-600' : 'text-zinc-950',
     },
     {
       filter: 'check_in_only',
       label: 'Belum Pulang',
       value: stats.checkInOnlyCount,
-      valueClass: 'text-amber-600',
+      sub: 'sudah masuk',
+      valueClass: 'text-sky-700',
     },
     {
       filter: 'absent',
       label: 'Belum Absen',
       value: stats.absentCount,
-      valueClass: 'text-zinc-950',
+      sub: 'belum tercatat',
+      valueClass: stats.absentCount > 0 ? 'text-red-600' : 'text-zinc-950',
     },
   ] as const;
 
@@ -55,22 +60,25 @@ export function StatsCards({
               )
             }
             className={`flex flex-col justify-between px-5 py-4 text-left transition-colors ${
-              isActive ? 'bg-zinc-50' : 'bg-white hover:bg-zinc-50/60'
+              isActive ? 'bg-zinc-50 ring-1 ring-zinc-900/5 ring-inset' : 'bg-white hover:bg-zinc-50/60'
             }`}
           >
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-medium text-zinc-500">
                 {item.label}
               </span>
-              <span className="text-[11px] font-medium text-zinc-500">
-                Lihat →
+              <span className="text-[11px] font-medium text-zinc-400">
+                {isActive ? 'Aktif' : 'Lihat →'}
               </span>
             </div>
-            <p
-              className={`mt-2.5 text-3xl font-bold tracking-tight tabular-nums ${item.valueClass}`}
-            >
-              {item.value}
-            </p>
+            <div className="mt-2.5 flex items-baseline gap-1.5">
+              <p
+                className={`text-3xl font-bold tracking-tight tabular-nums ${item.valueClass}`}
+              >
+                {item.value}
+              </p>
+              <span className="text-xs text-zinc-400">{item.sub}</span>
+            </div>
           </button>
         );
       })}

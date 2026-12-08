@@ -8,8 +8,14 @@ import {
   hasActualCheckOut,
   isCheckOutOnlyLog,
 } from '@/lib/attendance/dailyState';
-import { loadAttendancePolicy } from '@/lib/attendance/policyStore';
-import { evaluateAttendanceScheduleWindow } from '@/lib/attendance/scheduleWindow';
+import {
+  loadAttendancePolicy,
+  toPublicGeofencePolicy,
+} from '@/lib/attendance/policyStore';
+import {
+  evaluateAttendanceScheduleWindow,
+  evaluateCheckInLateness,
+} from '@/lib/attendance/scheduleWindow';
 import {
   MAX_PHOTO_SIZE_BYTES,
   MIN_SESSION_AGE_MS,
@@ -27,6 +33,7 @@ import {
   formatDecimalToDms,
   isValidCoordinate,
 } from '@/lib/geo/formatCoords';
+import { evaluateGeofence } from '@/lib/geo/geofence';
 import { reverseGeocodeLocation } from '@/lib/geo/reverseGeocode';
 import { broadcastAttendanceChange } from '@/lib/realtime/broadcast';
 import {
@@ -55,13 +62,19 @@ const MAX_SUBMIT_BODY_BYTES = MAX_PHOTO_SIZE_BYTES + 64 * 1024;
 
 // Pemanggil endpoint ini anonim, jadi respons hanya memuat ringkasan publik,
 // bukan baris attendance_logs mentah (GPS, sidik perangkat, catatan admin).
-function toPublicLogSummary(log: AttendanceLog): PublicTodayLogSummary {
+function toPublicLogSummary(
+  log: AttendanceLog,
+  lateness?: { isLate: boolean; lateMinutes: number }
+): PublicTodayLogSummary {
   return {
     id: log.id,
     attendance_date: log.attendance_date,
     check_in_at: log.check_in_at,
     check_out_at: log.check_out_at,
     is_check_out_only: isCheckOutOnlyLog(log),
+    status: log.status,
+    is_late: lateness?.isLate ?? log.status === 'late',
+    late_minutes: lateness?.lateMinutes ?? 0,
     check_in_timezone: null,
     check_out_timezone: null,
   };
@@ -326,8 +339,31 @@ export async function POST(request: Request) {
       );
     }
 
+    // 3b. Validasi geofencing lokasi kantor di server
+    const isExempt = policy.geofenceExemptEmployeeIds.includes(employeeId);
+    const geoEval = evaluateGeofence({
+      latitude,
+      longitude,
+      gpsAccuracy,
+      policy: toPublicGeofencePolicy(policy),
+      isExempt,
+    });
+    if (!geoEval.allowed) {
+      return apiError(
+        geoEval.reason ?? 'Anda berada di luar jangkauan lokasi kantor.',
+        403
+      );
+    }
+
     const dmsCoords = formatDecimalToDms(latitude, longitude);
-    const locationPromise = reverseGeocodeLocation(latitude, longitude);
+    const matchedOfficeName = geoEval.matchedOffice?.name ?? null;
+    const matchedDistanceLabel =
+      geoEval.matchedOffice && geoEval.distanceMeters !== null
+        ? `${geoEval.matchedOffice.name} (${geoEval.distanceMeters} m)`
+        : null;
+    const locationPromise = matchedDistanceLabel
+      ? Promise.resolve(matchedDistanceLabel)
+      : reverseGeocodeLocation(latitude, longitude);
 
     // 4. Hitung tanggal absensi berdasar zona waktu lokal & cek anomali
     const { dateStr } = getLocalDateTimeParts(now, effectiveTimezone);
@@ -376,7 +412,15 @@ export async function POST(request: Request) {
       id: employeeResult.data.id as string,
       full_name: employeeResult.data.full_name as string,
       position: employeeResult.data.position as string,
+      geofence_exempt: isExempt,
     };
+
+    const checkInLateness = evaluateCheckInLateness(
+      now,
+      effectiveTimezone,
+      policy.lateAfterTime
+    );
+    const computedCheckInStatus = checkInLateness.isLate ? 'late' : 'present';
 
     // 5A. Cabang ABSEN MASUK
     if (actionType === 'check_in') {
@@ -433,11 +477,11 @@ export async function POST(request: Request) {
           .update({
             check_in_at: nowIso,
             check_in_photo_path: photoPath,
-            status: 'present',
+            status: computedCheckInStatus,
             check_in_latitude: latitude,
             check_in_longitude: longitude,
             check_in_gps_accuracy: gpsAccuracy ?? null,
-            check_in_distance_meters: null,
+            check_in_distance_meters: geoEval.distanceMeters,
             check_in_device_hash: storedDeviceToken,
             check_in_camera_label: cameraLabel ?? null,
             check_in_user_agent: userAgent,
@@ -465,7 +509,7 @@ export async function POST(request: Request) {
         metric('attendance.submitted', 1, {
           action: 'check_in',
           outcome: 'success',
-          status: 'present',
+          status: computedCheckInStatus,
         });
         after(() =>
           broadcastAttendanceChange({ date: dateStr, source: 'check_in' })
@@ -475,8 +519,9 @@ export async function POST(request: Request) {
           {
             actionType: 'check_in',
             employee: employeePublic,
-            log: toPublicLogSummary(mergedLog),
+            log: toPublicLogSummary(mergedLog, checkInLateness),
             locationName,
+            matchedOfficeName,
             dmsCoords,
             workDurationMinutes: calculateWorkDurationMinutes(
               mergedLog.check_in_at,
@@ -495,11 +540,11 @@ export async function POST(request: Request) {
           attendance_date: dateStr,
           check_in_at: nowIso,
           check_in_photo_path: photoPath,
-          status: 'present',
+          status: computedCheckInStatus,
           check_in_latitude: latitude,
           check_in_longitude: longitude,
           check_in_gps_accuracy: gpsAccuracy ?? null,
-          check_in_distance_meters: null,
+          check_in_distance_meters: geoEval.distanceMeters,
           check_in_device_hash: storedDeviceToken,
           check_in_camera_label: cameraLabel ?? null,
           check_in_user_agent: userAgent,
@@ -523,7 +568,7 @@ export async function POST(request: Request) {
       metric('attendance.submitted', 1, {
         action: 'check_in',
         outcome: 'success',
-        status: 'present',
+        status: computedCheckInStatus,
       });
       after(() =>
         broadcastAttendanceChange({ date: dateStr, source: 'check_in' })
@@ -533,8 +578,9 @@ export async function POST(request: Request) {
         {
           actionType: 'check_in',
           employee: employeePublic,
-          log: toPublicLogSummary(log),
+          log: toPublicLogSummary(log, checkInLateness),
           locationName,
+          matchedOfficeName,
           dmsCoords,
           workDurationMinutes: null,
           timezone: effectiveTimezone,
@@ -604,7 +650,7 @@ export async function POST(request: Request) {
           check_out_latitude: latitude,
           check_out_longitude: longitude,
           check_out_gps_accuracy: gpsAccuracy ?? null,
-          check_out_distance_meters: null,
+          check_out_distance_meters: geoEval.distanceMeters,
           check_out_device_hash: storedDeviceToken,
           check_out_camera_label: cameraLabel ?? null,
           check_out_user_agent: userAgent,
@@ -642,6 +688,7 @@ export async function POST(request: Request) {
           employee: employeePublic,
           log: toPublicLogSummary(outOnlyLog),
           locationName,
+          matchedOfficeName,
           dmsCoords,
           workDurationMinutes: null,
           timezone: effectiveTimezone,
@@ -660,7 +707,7 @@ export async function POST(request: Request) {
         check_out_latitude: latitude,
         check_out_longitude: longitude,
         check_out_gps_accuracy: gpsAccuracy ?? null,
-        check_out_distance_meters: null,
+        check_out_distance_meters: geoEval.distanceMeters,
         check_out_device_hash: storedDeviceToken,
         check_out_camera_label: cameraLabel ?? null,
         check_out_user_agent: userAgent,
@@ -703,6 +750,7 @@ export async function POST(request: Request) {
         employee: employeePublic,
         log: toPublicLogSummary(updatedLog),
         locationName,
+        matchedOfficeName,
         dmsCoords,
         workDurationMinutes: calculateWorkDurationMinutes(
           updatedLog.check_in_at,

@@ -1,5 +1,10 @@
 import { apiError, apiOk } from '@/lib/apiResponse';
-import { getDailyCompletionStatus } from '@/lib/attendance/dailyState';
+import {
+  getDailyCompletionStatus,
+  isCheckOutOnlyLog,
+} from '@/lib/attendance/dailyState';
+import { loadAttendancePolicy } from '@/lib/attendance/policyStore';
+import { evaluateCheckInLateness } from '@/lib/attendance/scheduleWindow';
 import { SIGNED_URL_TTL_SECONDS, STORAGE_BUCKET_NAME } from '@/lib/constants';
 import {
   calculateWorkDurationMinutes,
@@ -11,6 +16,7 @@ import {
 } from '@/lib/date/timezoneHelper';
 import { mapWithConcurrency } from '@/lib/concurrency';
 import { formatDecimalToDms } from '@/lib/geo/formatCoords';
+import { findNearestOffice } from '@/lib/geo/geofence';
 import { reverseGeocodeLocation } from '@/lib/geo/reverseGeocode';
 import { requireAdmin } from '@/lib/security/authGuard';
 import { isSameOriginRequest } from '@/lib/security/originCheck';
@@ -43,7 +49,10 @@ export async function GET(request: Request) {
   }
 
   try {
-    const settings = await fetchAppSettings();
+    const [settings, policy] = await Promise.all([
+      fetchAppSettings(),
+      loadAttendancePolicy(),
+    ]);
     const defaultTimezone =
       normalizeIndonesianTimezone(settings.timezone) ?? 'Asia/Makassar';
     const { searchParams } = new URL(request.url);
@@ -141,20 +150,65 @@ export async function GET(request: Request) {
       const hasCheckOutCoords =
         log.check_out_latitude !== null && log.check_out_longitude !== null;
 
+      const checkInNearest = hasCheckInCoords
+        ? findNearestOffice(
+            log.check_in_latitude!,
+            log.check_in_longitude!,
+            policy.officeLocations
+          )
+        : null;
+      const checkOutNearest = hasCheckOutCoords
+        ? findNearestOffice(
+            log.check_out_latitude!,
+            log.check_out_longitude!,
+            policy.officeLocations
+          )
+        : null;
+
+      const checkInOfficeName =
+        checkInNearest &&
+        checkInNearest.distanceMeters <= checkInNearest.office.radiusMeters * 1.5
+          ? `${checkInNearest.office.name} (${checkInNearest.distanceMeters} m)`
+          : null;
+      const checkOutOfficeName =
+        checkOutNearest &&
+        checkOutNearest.distanceMeters <= checkOutNearest.office.radiusMeters * 1.5
+          ? `${checkOutNearest.office.name} (${checkOutNearest.distanceMeters} m)`
+          : null;
+
       const [checkInLocName, checkOutLocName] = await Promise.all([
-        hasCheckInCoords
-          ? reverseGeocodeLocation(
-              log.check_in_latitude!,
-              log.check_in_longitude!
-            )
-          : Promise.resolve(null),
-        hasCheckOutCoords
-          ? reverseGeocodeLocation(
-              log.check_out_latitude!,
-              log.check_out_longitude!
-            )
-          : Promise.resolve(null),
+        checkInOfficeName
+          ? Promise.resolve(checkInOfficeName)
+          : hasCheckInCoords
+            ? reverseGeocodeLocation(
+                log.check_in_latitude!,
+                log.check_in_longitude!
+              )
+            : Promise.resolve(null),
+        checkOutOfficeName
+          ? Promise.resolve(checkOutOfficeName)
+          : hasCheckOutCoords
+            ? reverseGeocodeLocation(
+                log.check_out_latitude!,
+                log.check_out_longitude!
+              )
+            : Promise.resolve(null),
       ]);
+
+      const checkInTz =
+        inferIndonesianTimezoneFromCoords(
+          log.check_in_latitude,
+          log.check_in_longitude
+        ) ?? defaultTimezone;
+      const checkOutOnly = isCheckOutOnlyLog(log);
+      const lateness =
+        !checkOutOnly && log.status !== 'manual_admin'
+          ? evaluateCheckInLateness(
+              log.check_in_at,
+              checkInTz,
+              policy.lateAfterTime
+            )
+          : { isLate: false, lateMinutes: 0 };
 
       const completion = getDailyCompletionStatus(log);
       enrichedByEmployeeId.set(log.employee_id, {
@@ -172,6 +226,8 @@ export async function GET(request: Request) {
           : null,
         check_in_location_name: checkInLocName,
         check_out_location_name: checkOutLocName,
+        check_in_office_name: checkInOfficeName,
+        check_out_office_name: checkOutOfficeName,
         check_in_dms: hasCheckInCoords
           ? formatDecimalToDms(log.check_in_latitude!, log.check_in_longitude!)
           : null,
@@ -182,6 +238,11 @@ export async function GET(request: Request) {
           completion === 'complete'
             ? calculateWorkDurationMinutes(log.check_in_at, log.check_out_at)
             : null,
+        is_late:
+          !checkOutOnly &&
+          log.status !== 'manual_admin' &&
+          (log.status === 'late' || lateness.isLate),
+        late_minutes: lateness.lateMinutes,
       });
     });
 
@@ -236,6 +297,7 @@ export async function GET(request: Request) {
       ).length,
       absentCount: allRows.filter((r) => r.completion_status === 'absent')
         .length,
+      lateCount: allRows.filter((r) => r.log?.is_late === true).length,
     };
 
     const filteredRows = allRows.filter((row) => {
@@ -247,6 +309,8 @@ export async function GET(request: Request) {
       }
 
       switch (statusFilter) {
+        case 'late':
+          return row.log?.is_late === true;
         case 'complete':
           return row.completion_status === 'complete';
         case 'check_in_only':

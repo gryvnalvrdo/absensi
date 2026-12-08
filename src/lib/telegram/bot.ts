@@ -3,6 +3,8 @@ import {
   hasActualCheckIn,
   isCheckOutOnlyLog,
 } from '@/lib/attendance/dailyState';
+import { loadAttendancePolicy } from '@/lib/attendance/policyStore';
+import { evaluateCheckInLateness } from '@/lib/attendance/scheduleWindow';
 import { STORAGE_BUCKET_NAME } from '@/lib/constants';
 import {
   calculateWorkDurationMinutes,
@@ -45,6 +47,8 @@ export {
 export type TelegramSummaryFilter =
   | 'all'
   | 'morning'
+  | 'evening'
+  | 'late'
   | 'check_in_only'
   | 'absent';
 
@@ -62,12 +66,16 @@ export function buildTelegramSummaryKeyboard(
     inline_keyboard: [
       [
         { text: 'Pagi', callback_data: `v:morning:${dateStr}` },
-        { text: 'Rekap', callback_data: `v:all:${dateStr}` },
-        { text: 'Blm Pulang', callback_data: `v:check_in_only:${dateStr}` },
+        { text: 'Ringkas', callback_data: `v:evening:${dateStr}` },
+        { text: 'Semua', callback_data: `v:all:${dateStr}` },
       ],
       [
+        { text: 'Terlambat', callback_data: `v:late:${dateStr}` },
+        { text: 'Blm Pulang', callback_data: `v:check_in_only:${dateStr}` },
         { text: 'Blm Absen', callback_data: `v:absent:${dateStr}` },
-        { text: 'Kemarin', callback_data: `v:all:${prevDateStr}` },
+      ],
+      [
+        { text: 'Kemarin', callback_data: `v:evening:${prevDateStr}` },
         { text: 'Refresh', callback_data: `v:refresh:${dateStr}` },
       ],
     ],
@@ -278,7 +286,10 @@ export async function buildDailyTelegramSummary(
   stats: AdminDailyStats;
   replyMarkup: TelegramInlineKeyboardMarkup;
 }> {
-  const config = configOverride ?? (await loadTelegramConfig());
+  const [config, policy] = await Promise.all([
+    configOverride ? Promise.resolve(configOverride) : loadTelegramConfig(),
+    loadAttendancePolicy(),
+  ]);
   const fallbackTimezone = config.timezone;
   const dateStr =
     targetDateStr && /^\d{4}-\d{2}-\d{2}$/.test(targetDateStr)
@@ -378,6 +389,17 @@ export async function buildDailyTelegramSummary(
           log.check_out_longitude
         ) ?? inTz)
       : fallbackTimezone;
+
+    const checkOutOnly = log ? isCheckOutOnlyLog(log) : false;
+    const isManualAdmin = log?.status === 'manual_admin' && !checkOutOnly;
+    const lateness =
+      log && !checkOutOnly && !isManualAdmin
+        ? evaluateCheckInLateness(log.check_in_at, inTz, policy.lateAfterTime)
+        : { isLate: false, lateMinutes: 0 };
+    const isLate =
+      Boolean(log && !checkOutOnly && !isManualAdmin) &&
+      (log?.status === 'late' || lateness.isLate);
+
     return {
       employee,
       nameDisplay: escapeTelegramHtml(toTitleCaseName(employee.full_name)),
@@ -386,9 +408,16 @@ export async function buildDailyTelegramSummary(
       status,
       inTz,
       outTz,
+      isManualAdmin,
+      isLate,
+      lateMinutes: lateness.lateMinutes,
       checkedInYesterday: yesterdayCheckInIds.has(employee.id),
     };
   });
+
+  const lateItems = items
+    .filter((i) => i.isLate && i.log)
+    .sort((a, b) => b.lateMinutes - a.lateMinutes);
 
   const stats: AdminDailyStats = {
     totalActiveEmployees: activeEmployees.length,
@@ -396,6 +425,7 @@ export async function buildDailyTelegramSummary(
     checkInOnlyCount: items.filter((i) => i.status === 'check_in_only').length,
     checkOutOnlyCount: items.filter((i) => i.status === 'check_out_only').length,
     absentCount: items.filter((i) => i.status === 'absent').length,
+    lateCount: lateItems.length,
   };
 
   const fullDateLabel = escapeTelegramHtml(
@@ -407,21 +437,11 @@ export async function buildDailyTelegramSummary(
   const lines: string[] = [];
 
   if (filter === 'morning') {
-    const checkedInItems = items
-      .filter((i) => i.log !== null && !isCheckOutOnlyLog(i.log))
-      .sort(
-        (a, b) =>
-          new Date(a.log!.check_in_at).getTime() -
-          new Date(b.log!.check_in_at).getTime()
-      );
+    const checkedInItems = items.filter(
+      (i) => i.log !== null && !isCheckOutOnlyLog(i.log)
+    );
+    const onTimeCount = checkedInItems.filter((i) => !i.isLate).length;
     const absentItems = items.filter((i) => i.status === 'absent');
-    const attendancePct =
-      stats.totalActiveEmployees > 0
-        ? Math.min(
-            100,
-            Math.round((checkedInItems.length / stats.totalActiveEmployees) * 100)
-          )
-        : 0;
     const deltaText = formatComparisonDelta(
       checkedInItems.length,
       yesterdayCheckInIds.size
@@ -431,77 +451,44 @@ export async function buildDailyTelegramSummary(
     lines.push(fullDateLabel);
     lines.push(TELEGRAM_DIVIDER);
     lines.push(
-      `🟢 Sudah Masuk: <b>${checkedInItems.length} / ${stats.totalActiveEmployees}</b> (${attendancePct}%)`
+      `🟢 Hadir: <b>${checkedInItems.length}/${stats.totalActiveEmployees}</b> • Tepat Waktu: <b>${onTimeCount}</b>`
     );
-    lines.push(`⚪ Belum Absen: <b>${absentItems.length}</b>`);
+    lines.push(
+      `🟡 Terlambat: <b>${lateItems.length}</b> • 🔴 Belum Absen: <b>${absentItems.length}</b>`
+    );
     if (config.includeYesterdayComparison) {
       lines.push(
         `📊 vs Kemarin (${prevShortDate}): <b>${checkedInItems.length}</b> vs <b>${yesterdayCheckInIds.size}</b> (${deltaText})`
       );
     }
 
-    lines.push('');
-    lines.push(`<b>Sudah Masuk (${checkedInItems.length})</b>`);
-    if (checkedInItems.length === 0) {
-      lines.push('Belum ada anggota yang absen masuk.');
+    if (lateItems.length === 0 && absentItems.length === 0) {
+      lines.push('');
+      lines.push(
+        'Semua karyawan sudah absen masuk tepat waktu hari ini.'
+      );
     } else {
-      const checkedEntries = checkedInItems.map((item, idx) => {
-        const masuk = formatTimeId(item.log!.check_in_at, item.inTz, true);
-        return `${idx + 1}. <b>${item.nameDisplay}</b> — <code>${masuk}</code>\n   <i>${item.posDisplay}</i>`;
-      });
-      lines.push(...wrapExpandableIfLong(checkedEntries));
-    }
+      if (lateItems.length > 0) {
+        lines.push('');
+        lines.push(`<b>🟡 Terlambat (${lateItems.length})</b>`);
+        const lateEntries = lateItems.map((item, idx) => {
+          const masuk = formatTimeId(item.log!.check_in_at, item.inTz, true);
+          const mLabel = item.lateMinutes > 0 ? ` (+${item.lateMinutes}m)` : '';
+          return `${idx + 1}. <b>${item.nameDisplay}</b> — <code>${masuk}</code>${mLabel}`;
+        });
+        lines.push(...wrapExpandableIfLong(lateEntries));
+      }
 
-    lines.push('');
-    lines.push(`<b>Belum Absen Pagi Ini (${absentItems.length})</b>`);
-    if (absentItems.length === 0) {
-      lines.push('Semua anggota aktif sudah absen masuk.');
-    } else {
-      absentItems.forEach((item, idx) => {
-        const prevTag =
-          config.includeYesterdayComparison && item.checkedInYesterday
-            ? ' <i>(Kemarin Hadir)</i>'
-            : '';
-        lines.push(
-          `${idx + 1}. <b>${item.nameDisplay}</b> — <i>${item.posDisplay}</i>${prevTag}`
+      if (absentItems.length > 0) {
+        lines.push('');
+        lines.push(`<b>🔴 Belum Absen (${absentItems.length})</b>`);
+        const absentEntries = absentItems.map(
+          (item, idx) => `${idx + 1}. <b>${item.nameDisplay}</b>`
         );
-      });
+        lines.push(...wrapExpandableIfLong(absentEntries));
+      }
     }
-  } else if (filter === 'check_in_only') {
-    const pendingOut = items.filter((i) => i.status === 'check_in_only');
-    lines.push('<b>BELUM ABSEN PULANG</b>');
-    lines.push(fullDateLabel);
-    lines.push(TELEGRAM_DIVIDER);
-    lines.push(`🟡 Total: <b>${pendingOut.length}</b> orang\n`);
-    if (pendingOut.length === 0) {
-      lines.push('Semua anggota yang masuk sudah absen pulang.');
-    } else {
-      const outEntries = pendingOut.map((item, idx) => {
-        const masuk = formatTimeId(item.log!.check_in_at, item.inTz, true);
-        return `${idx + 1}. <b>${item.nameDisplay}</b> — Masuk <code>${masuk}</code>\n   <i>${item.posDisplay}</i>`;
-      });
-      lines.push(...outEntries);
-    }
-  } else if (filter === 'absent') {
-    const absentItems = items.filter((i) => i.status === 'absent');
-    lines.push('<b>BELUM ABSEN</b>');
-    lines.push(fullDateLabel);
-    lines.push(TELEGRAM_DIVIDER);
-    lines.push(`⚪ Total: <b>${absentItems.length}</b> orang\n`);
-    if (absentItems.length === 0) {
-      lines.push('Seluruh anggota aktif sudah tercatat absensinya.');
-    } else {
-      absentItems.forEach((item, idx) => {
-        const prevTag =
-          config.includeYesterdayComparison && item.checkedInYesterday
-            ? ' <i>(Kemarin Hadir)</i>'
-            : '';
-        lines.push(
-          `${idx + 1}. <b>${item.nameDisplay}</b>\n   <i>${item.posDisplay}</i>${prevTag}`
-        );
-      });
-    }
-  } else {
+  } else if (filter === 'evening') {
     const completeItems = items.filter((i) => i.status === 'complete');
     const checkInOnlyItems = items.filter((i) => i.status === 'check_in_only');
     const checkOutOnlyItems = items.filter(
@@ -520,19 +507,147 @@ export async function buildDailyTelegramSummary(
     lines.push(TELEGRAM_DIVIDER);
     if (config.includeYesterdayComparison) {
       lines.push(
-        `📊 Hadir: <b>${totalPresentToday} / ${stats.totalActiveEmployees}</b> (${prevShortDate}: <b>${yesterdayCheckInIds.size}</b>, ${deltaText})`
+        `📊 Hadir: <b>${totalPresentToday}/${stats.totalActiveEmployees}</b> • Lengkap: <b>${stats.completeCount}</b> (${deltaText})`
       );
     } else {
       lines.push(
-        `📊 Hadir: <b>${totalPresentToday} / ${stats.totalActiveEmployees}</b>`
+        `📊 Hadir: <b>${totalPresentToday}/${stats.totalActiveEmployees}</b> • Lengkap: <b>${stats.completeCount}</b>`
       );
     }
     lines.push(
-      `🟢 Lengkap: <b>${stats.completeCount}</b>   🟡 Blm Pulang: <b>${stats.checkInOnlyCount}</b>   ⚪ Blm Absen: <b>${stats.absentCount}</b>`
+      `🟡 Terlambat: <b>${lateItems.length}</b> • 🟠 Blm Pulang: <b>${stats.checkInOnlyCount}</b> • 🔴 Blm Absen: <b>${stats.absentCount}</b>`
     );
-    if (stats.checkOutOnlyCount > 0) {
-      lines.push(`🟠 Pulang Tanpa Masuk: <b>${stats.checkOutOnlyCount}</b>`);
+
+    if (
+      lateItems.length === 0 &&
+      checkInOnlyItems.length === 0 &&
+      absentItems.length === 0 &&
+      checkOutOnlyItems.length === 0
+    ) {
+      lines.push('');
+      lines.push(
+        'Semua karyawan hadir tepat waktu dan sudah menyelesaikan absen pulang.'
+      );
+    } else {
+      if (lateItems.length > 0) {
+        lines.push('');
+        lines.push(`<b>🟡 Terlambat (${lateItems.length})</b>`);
+        const lateEntries = lateItems.map((item, idx) => {
+          const masuk = formatTimeId(item.log!.check_in_at, item.inTz, true);
+          const mLabel = item.lateMinutes > 0 ? ` (+${item.lateMinutes}m)` : '';
+          return `${idx + 1}. <b>${item.nameDisplay}</b> — <code>${masuk}</code>${mLabel}`;
+        });
+        lines.push(...wrapExpandableIfLong(lateEntries));
+      }
+
+      if (checkInOnlyItems.length > 0) {
+        lines.push('');
+        lines.push(`<b>🟠 Belum Pulang (${checkInOnlyItems.length})</b>`);
+        const inOnlyEntries = checkInOnlyItems.map((item, idx) => {
+          const inStr = formatTimeId(item.log!.check_in_at, item.inTz, true);
+          return `${idx + 1}. <b>${item.nameDisplay}</b> — Masuk <code>${inStr}</code>`;
+        });
+        lines.push(...wrapExpandableIfLong(inOnlyEntries));
+      }
+
+      if (checkOutOnlyItems.length > 0) {
+        lines.push('');
+        lines.push(`<b>🟠 Pulang Tanpa Masuk (${checkOutOnlyItems.length})</b>`);
+        const outOnlyEntries = checkOutOnlyItems.map((item, idx) => {
+          const outStr = formatTimeId(item.log!.check_out_at, item.outTz, true);
+          return `${idx + 1}. <b>${item.nameDisplay}</b> — Pulang <code>${outStr}</code>`;
+        });
+        lines.push(...wrapExpandableIfLong(outOnlyEntries));
+      }
+
+      if (absentItems.length > 0) {
+        lines.push('');
+        lines.push(`<b>🔴 Belum Absen (${absentItems.length})</b>`);
+        const absentEntries = absentItems.map(
+          (item, idx) => `${idx + 1}. <b>${item.nameDisplay}</b>`
+        );
+        lines.push(...wrapExpandableIfLong(absentEntries));
+      }
     }
+  } else if (filter === 'late') {
+    lines.push('<b>DAFTAR TERLAMBAT</b>');
+    lines.push(fullDateLabel);
+    lines.push(TELEGRAM_DIVIDER);
+    lines.push(
+      `🟡 Total Terlambat (&gt; ${escapeTelegramHtml(policy.lateAfterTime)}): <b>${lateItems.length}</b> orang\n`
+    );
+    if (lateItems.length === 0) {
+      lines.push('Tidak ada karyawan yang terlambat pada tanggal ini.');
+    } else {
+      const lateEntries = lateItems.map((item, idx) => {
+        const masuk = formatTimeId(item.log!.check_in_at, item.inTz, true);
+        const mLabel = item.lateMinutes > 0 ? ` (+${item.lateMinutes} menit)` : '';
+        return `${idx + 1}. <b>${item.nameDisplay}</b> — Masuk <code>${masuk}</code>${mLabel}`;
+      });
+      lines.push(...wrapExpandableIfLong(lateEntries));
+    }
+  } else if (filter === 'check_in_only') {
+    const pendingOut = items.filter((i) => i.status === 'check_in_only');
+    lines.push('<b>BELUM ABSEN PULANG</b>');
+    lines.push(fullDateLabel);
+    lines.push(TELEGRAM_DIVIDER);
+    lines.push(`🟠 Total: <b>${pendingOut.length}</b> orang\n`);
+    if (pendingOut.length === 0) {
+      lines.push('Semua anggota yang masuk sudah absen pulang.');
+    } else {
+      const outEntries = pendingOut.map((item, idx) => {
+        const masuk = formatTimeId(item.log!.check_in_at, item.inTz, true);
+        return `${idx + 1}. <b>${item.nameDisplay}</b> — Masuk <code>${masuk}</code>`;
+      });
+      lines.push(...wrapExpandableIfLong(outEntries));
+    }
+  } else if (filter === 'absent') {
+    const absentItems = items.filter((i) => i.status === 'absent');
+    lines.push('<b>BELUM ABSEN</b>');
+    lines.push(fullDateLabel);
+    lines.push(TELEGRAM_DIVIDER);
+    lines.push(`🔴 Total: <b>${absentItems.length}</b> orang\n`);
+    if (absentItems.length === 0) {
+      lines.push('Seluruh anggota aktif sudah tercatat absensinya.');
+    } else {
+      const absentEntries = absentItems.map((item, idx) => {
+        const prevTag =
+          config.includeYesterdayComparison && item.checkedInYesterday
+            ? ' <i>(Kemarin Hadir)</i>'
+            : '';
+        return `${idx + 1}. <b>${item.nameDisplay}</b>${prevTag}`;
+      });
+      lines.push(...wrapExpandableIfLong(absentEntries));
+    }
+  } else {
+    const completeItems = items.filter((i) => i.status === 'complete');
+    const checkInOnlyItems = items.filter((i) => i.status === 'check_in_only');
+    const checkOutOnlyItems = items.filter(
+      (i) => i.status === 'check_out_only'
+    );
+    const absentItems = items.filter((i) => i.status === 'absent');
+    const totalPresentToday =
+      completeItems.length + checkInOnlyItems.length + checkOutOnlyItems.length;
+    const deltaText = formatComparisonDelta(
+      totalPresentToday,
+      yesterdayCheckInIds.size
+    );
+
+    lines.push(`<b>${eveningHeader} (LENGKAP)</b>`);
+    lines.push(fullDateLabel);
+    lines.push(TELEGRAM_DIVIDER);
+    if (config.includeYesterdayComparison) {
+      lines.push(
+        `📊 Hadir: <b>${totalPresentToday}/${stats.totalActiveEmployees}</b> (${prevShortDate}: <b>${yesterdayCheckInIds.size}</b>, ${deltaText})`
+      );
+    } else {
+      lines.push(
+        `📊 Hadir: <b>${totalPresentToday}/${stats.totalActiveEmployees}</b>`
+      );
+    }
+    lines.push(
+      `🟢 Lengkap: <b>${stats.completeCount}</b>   🟡 Telat: <b>${lateItems.length}</b>   🟠 Blm Pulang: <b>${stats.checkInOnlyCount}</b>   🔴 Blm Absen: <b>${stats.absentCount}</b>`
+    );
 
     if (completeItems.length > 0) {
       lines.push('');
@@ -545,17 +660,27 @@ export async function buildDailyTelegramSummary(
           item.log!.check_out_at
         );
         const durText = mins !== null ? ` (${formatWorkDurationId(mins)})` : '';
-        return `${idx + 1}. <b>${item.nameDisplay}</b>\n   <i>${item.posDisplay}</i> • <code>${inStr} → ${outStr}</code>${durText}`;
+        const tag = item.isLate
+          ? ` [Telat +${item.lateMinutes}m]`
+          : item.isManualAdmin
+            ? ' [Admin]'
+            : '';
+        return `${idx + 1}. <b>${item.nameDisplay}</b>${tag}\n   <code>${inStr} → ${outStr}</code>${durText}`;
       });
       lines.push(...wrapExpandableIfLong(completeEntries));
     }
 
     if (checkInOnlyItems.length > 0) {
       lines.push('');
-      lines.push(`<b>🟡 Belum Pulang (${checkInOnlyItems.length})</b>`);
+      lines.push(`<b>🟠 Belum Pulang (${checkInOnlyItems.length})</b>`);
       const inOnlyEntries = checkInOnlyItems.map((item, idx) => {
         const inStr = formatTimeId(item.log!.check_in_at, item.inTz, true);
-        return `${idx + 1}. <b>${item.nameDisplay}</b>\n   <i>${item.posDisplay}</i> • Masuk <code>${inStr}</code>`;
+        const tag = item.isLate
+          ? ` [Telat +${item.lateMinutes}m]`
+          : item.isManualAdmin
+            ? ' [Admin]'
+            : '';
+        return `${idx + 1}. <b>${item.nameDisplay}</b>${tag} — Masuk <code>${inStr}</code>`;
       });
       lines.push(...wrapExpandableIfLong(inOnlyEntries));
     }
@@ -566,23 +691,18 @@ export async function buildDailyTelegramSummary(
       checkOutOnlyItems.forEach((item, idx) => {
         const outStr = formatTimeId(item.log!.check_out_at, item.outTz, true);
         lines.push(
-          `${idx + 1}. <b>${item.nameDisplay}</b>\n   <i>${item.posDisplay}</i> • Pulang <code>${outStr}</code>`
+          `${idx + 1}. <b>${item.nameDisplay}</b> — Pulang <code>${outStr}</code>`
         );
       });
     }
 
     if (absentItems.length > 0) {
       lines.push('');
-      lines.push(`<b>⚪ Belum Absen (${absentItems.length})</b>`);
-      absentItems.forEach((item, idx) => {
-        const prevTag =
-          config.includeYesterdayComparison && item.checkedInYesterday
-            ? ' <i>(Kemarin Hadir)</i>'
-            : '';
-        lines.push(
-          `${idx + 1}. <b>${item.nameDisplay}</b>\n   <i>${item.posDisplay}</i>${prevTag}`
-        );
-      });
+      lines.push(`<b>🔴 Belum Absen (${absentItems.length})</b>`);
+      const absentEntries = absentItems.map(
+        (item, idx) => `${idx + 1}. <b>${item.nameDisplay}</b>`
+      );
+      lines.push(...wrapExpandableIfLong(absentEntries));
     }
   }
 

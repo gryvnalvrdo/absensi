@@ -5,8 +5,10 @@ import {
   ChevronLeft,
   ChevronRight,
   Download,
+  Loader2,
   RefreshCw,
   Search,
+  UserCheck,
 } from 'lucide-react';
 import { LoadingSpinner } from '@/components/shared/LoadingSpinner';
 import { Button } from '@/components/ui/button';
@@ -76,6 +78,13 @@ export function AdminDashboardClient() {
   const [exportOpen, setExportOpen] = useState(false);
   const [exportFrom, setExportFrom] = useState('');
   const [exportTo, setExportTo] = useState('');
+
+  const [manualTarget, setManualTarget] = useState<DailyAttendanceRow | null>(
+    null
+  );
+  const [manualTime, setManualTime] = useState('09:00');
+  const [manualNote, setManualNote] = useState('');
+  const [manualSubmitting, setManualSubmitting] = useState(false);
 
   const previousVersionsRef = useRef<Map<string, string>>(new Map());
   const highlightTimeoutRef = useRef<number | null>(null);
@@ -239,8 +248,9 @@ export function AdminDashboardClient() {
       value: 'all',
       label: `Semua (${data?.stats.totalActiveEmployees ?? 0})`,
     },
+    { value: 'late', label: `Terlambat (${data?.stats.lateCount ?? 0})` },
     { value: 'complete', label: 'Lengkap' },
-    { value: 'check_in_only', label: 'Masuk Saja' },
+    { value: 'check_in_only', label: 'Sudah Masuk' },
     ...(data && data.stats.checkOutOnlyCount > 0
       ? [{ value: 'check_out_only', label: 'Pulang Saja' }]
       : []),
@@ -286,6 +296,45 @@ export function AdminDashboardClient() {
   ) => {
     if (!row.log) return;
     setPreviewState({ row, initialTab: tab });
+  };
+
+  const handleOpenManualCheckIn = (row: DailyAttendanceRow) => {
+    setManualTarget(row);
+    setManualTime('09:00');
+    setManualNote('');
+  };
+
+  const handleSubmitManualCheckIn = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!manualTarget) return;
+    setManualSubmitting(true);
+    setError(null);
+    try {
+      const targetDate = selectedDate || data?.date || '';
+      const res = await fetch('/api/admin/logs/manual-checkin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          employeeId: manualTarget.employee.id,
+          attendanceDate: targetDate || undefined,
+          checkInTime: manualTime,
+          adminNote: manualNote.trim() || undefined,
+        }),
+      });
+      const json = (await res.json().catch(() => null)) as {
+        error?: string;
+      } | null;
+      if (!res.ok) {
+        setError(json?.error ?? 'Gagal mencatat absen masuk manual.');
+        return;
+      }
+      setManualTarget(null);
+      await fetchLogs(selectedDate, statusFilter, { silent: true });
+    } catch {
+      setError('Gagal terhubung ke server.');
+    } finally {
+      setManualSubmitting(false);
+    }
   };
 
   return (
@@ -483,6 +532,7 @@ export function AdminDashboardClient() {
             fallbackTimezone={fallbackTz}
             recentlyUpdatedIds={recentlyUpdatedIds}
             onPreviewPhoto={handlePreviewPhoto}
+            onManualCheckIn={handleOpenManualCheckIn}
           />
         ) : null}
       </div>
@@ -548,6 +598,83 @@ export function AdminDashboardClient() {
               Unduh CSV
             </Button>
           </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={Boolean(manualTarget)}
+        onOpenChange={(open) => {
+          if (!open && !manualSubmitting) setManualTarget(null);
+        }}
+      >
+        <DialogContent className="border-zinc-200 bg-white sm:max-w-sm">
+          <form onSubmit={(e) => void handleSubmitManualCheckIn(e)}>
+            <DialogHeader>
+              <DialogTitle className="text-zinc-950">
+                Absenkan Karyawan
+              </DialogTitle>
+              <DialogDescription className="text-zinc-500">
+                Catat absen masuk tanpa foto untuk{' '}
+                <strong className="text-zinc-900">
+                  {manualTarget?.employee.full_name}
+                </strong>{' '}
+                (sudah melapor ke admin).
+              </DialogDescription>
+            </DialogHeader>
+            <div className="my-4 space-y-3">
+              <div className="space-y-1.5">
+                <Label htmlFor="manual-checkin-time" className="text-xs">
+                  Jam Masuk
+                </Label>
+                <Input
+                  id="manual-checkin-time"
+                  type="time"
+                  value={manualTime}
+                  onChange={(e) => setManualTime(e.target.value)}
+                  required
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="manual-checkin-note" className="text-xs">
+                  Catatan (Opsional)
+                </Label>
+                <Input
+                  id="manual-checkin-note"
+                  type="text"
+                  value={manualNote}
+                  onChange={(e) => setManualNote(e.target.value)}
+                  placeholder="Contoh: Sudah lapor WA ke HRD"
+                />
+              </div>
+            </div>
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={manualSubmitting}
+                onClick={() => setManualTarget(null)}
+              >
+                Batal
+              </Button>
+              <Button
+                type="submit"
+                disabled={manualSubmitting}
+                className="bg-[#18181B] text-white hover:bg-zinc-800"
+              >
+                {manualSubmitting ? (
+                  <>
+                    <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
+                    Menyimpan...
+                  </>
+                ) : (
+                  <>
+                    <UserCheck className="mr-1.5 h-4 w-4" />
+                    Simpan Absen
+                  </>
+                )}
+              </Button>
+            </DialogFooter>
+          </form>
         </DialogContent>
       </Dialog>
     </div>

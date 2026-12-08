@@ -125,11 +125,15 @@ export async function POST(request: Request) {
     const filter: TelegramSummaryFilter =
       rawAction === 'morning'
         ? 'morning'
-        : rawAction === 'check_in_only'
-          ? 'check_in_only'
-          : rawAction === 'absent'
-            ? 'absent'
-            : 'all';
+        : rawAction === 'evening'
+          ? 'evening'
+          : rawAction === 'late'
+            ? 'late'
+            : rawAction === 'check_in_only'
+              ? 'check_in_only'
+              : rawAction === 'absent'
+                ? 'absent'
+                : 'all';
 
     try {
       const config = await loadTelegramConfig();
@@ -238,9 +242,14 @@ export async function POST(request: Request) {
       const yesterdayStr = shiftIsoDateString(todayStr, -1);
       const summary = await buildDailyTelegramSummary(
         yesterdayStr,
-        'all',
+        'evening',
         config
       );
+      await sendTelegramMessage(chatId, summary.text, {
+        replyMarkup: summary.replyMarkup,
+      });
+    } else if (command === '/terlambat' || command === '/telat') {
+      const summary = await buildDailyTelegramSummary(argDate, 'late', config);
       await sendTelegramMessage(chatId, summary.text, {
         replyMarkup: summary.replyMarkup,
       });
@@ -265,10 +274,11 @@ export async function POST(request: Request) {
           '<b>Bot Rekap Absensi HR</b>',
           '',
           '/rekap — Rekap lengkap hari ini',
-          '/pagi — Rekap absen masuk pagi',
-          '/kemarin — Rekap lengkap hari kemarin',
+          '/pagi — Terlambat &amp; belum absen pagi',
+          '/terlambat — Daftar karyawan terlambat',
           '/belum_pulang — Anggota yang belum pulang',
           '/belum_absen — Anggota yang belum absen',
+          '/kemarin — Ringkasan hari kemarin',
           '/id — Cek Chat ID Telegram',
           '',
           '<i>Tip: Tambahkan tanggal setelah perintah, misalnya /rekap 2026-12-03</i>',

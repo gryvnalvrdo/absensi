@@ -1,13 +1,16 @@
 import 'server-only';
-import { createAdminSupabaseClient } from '@/lib/supabase/admin';
 import {
   DEFAULT_ATTENDANCE_POLICY,
+  DEFAULT_OFFICE_LOCATIONS,
   parseClockToSeconds,
+  toPublicGeofencePolicy,
   toPublicSchedulePolicy,
   type AttendancePolicyConfig,
+  type OfficeLocation,
 } from '@/lib/attendance/policyConfig';
+import { createAdminSupabaseClient } from '@/lib/supabase/admin';
 
-export { toPublicSchedulePolicy };
+export { toPublicGeofencePolicy, toPublicSchedulePolicy };
 
 const CONFIG_BUCKET = 'app-config';
 const POLICY_PATH = 'attendance-policy.json';
@@ -30,6 +33,78 @@ async function ensureConfigBucket(
   }
 }
 
+function sanitizeClock(
+  value: string | undefined,
+  fallback: string
+): string {
+  return value && parseClockToSeconds(value) !== null ? value.trim() : fallback;
+}
+
+function sanitizeOfficeLocations(rawList: unknown): OfficeLocation[] {
+  if (!Array.isArray(rawList) || rawList.length === 0) {
+    return DEFAULT_OFFICE_LOCATIONS.map((o) => ({ ...o }));
+  }
+
+  const seenIds = new Set<string>();
+  const sanitized: OfficeLocation[] = [];
+
+  for (let idx = 0; idx < rawList.length && sanitized.length < 20; idx += 1) {
+    const item = rawList[idx] as Partial<OfficeLocation> | null;
+    if (!item || typeof item !== 'object') continue;
+
+    const name =
+      typeof item.name === 'string' && item.name.trim().length >= 2
+        ? item.name.trim().slice(0, 80)
+        : `Kantor ${idx + 1}`;
+    const lat = Number(item.latitude);
+    const lng = Number(item.longitude);
+    if (
+      !Number.isFinite(lat) ||
+      !Number.isFinite(lng) ||
+      lat < -90 ||
+      lat > 90 ||
+      lng < -180 ||
+      lng > 180 ||
+      (lat === 0 && lng === 0)
+    ) {
+      continue;
+    }
+
+    const rawRadius = Number(item.radiusMeters);
+    const radiusMeters = Number.isFinite(rawRadius)
+      ? Math.max(5, Math.min(5000, Math.round(rawRadius)))
+      : 50;
+
+    let id =
+      typeof item.id === 'string' && item.id.trim().length > 0
+        ? item.id.trim().slice(0, 64)
+        : `kantor-${idx + 1}`;
+    if (seenIds.has(id)) {
+      id = `${id}-${idx + 1}`;
+    }
+    seenIds.add(id);
+
+    sanitized.push({
+      id,
+      name,
+      latitude: lat,
+      longitude: lng,
+      radiusMeters,
+      enabled: typeof item.enabled === 'boolean' ? item.enabled : true,
+    });
+  }
+
+  return sanitized.length > 0
+    ? sanitized
+    : DEFAULT_OFFICE_LOCATIONS.map((o) => ({ ...o }));
+}
+
+function normalizeDateOrNull(val: unknown): string | null {
+  return typeof val === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(val.trim())
+    ? val.trim()
+    : null;
+}
+
 function normalizePolicy(
   raw: Partial<AttendancePolicyConfig> | null
 ): AttendancePolicyConfig {
@@ -38,27 +113,27 @@ function normalizePolicy(
       ? raw.companyName.trim().slice(0, 80)
       : DEFAULT_ATTENDANCE_POLICY.companyName;
 
-  const checkInStartTime =
-    raw?.checkInStartTime && parseClockToSeconds(raw.checkInStartTime) !== null
-      ? raw.checkInStartTime
-      : DEFAULT_ATTENDANCE_POLICY.checkInStartTime;
-
-  const checkInEndTime =
-    raw?.checkInEndTime && parseClockToSeconds(raw.checkInEndTime) !== null
-      ? raw.checkInEndTime
-      : DEFAULT_ATTENDANCE_POLICY.checkInEndTime;
-
-  const checkOutStartTime =
-    raw?.checkOutStartTime &&
-    parseClockToSeconds(raw.checkOutStartTime) !== null
-      ? raw.checkOutStartTime
-      : DEFAULT_ATTENDANCE_POLICY.checkOutStartTime;
-
   const retention =
     typeof raw?.photoRetentionDays === 'number' &&
     ALLOWED_RETENTION_DAYS.has(raw.photoRetentionDays)
       ? raw.photoRetentionDays
       : DEFAULT_ATTENDANCE_POLICY.photoRetentionDays;
+
+  const rawMaxAcc = Number(raw?.maxGpsAccuracyMeters);
+  const maxGpsAccuracyMeters =
+    Number.isFinite(rawMaxAcc) && rawMaxAcc >= 0
+      ? Math.min(5000, Math.round(rawMaxAcc))
+      : DEFAULT_ATTENDANCE_POLICY.maxGpsAccuracyMeters;
+
+  const geofenceExemptEmployeeIds = Array.isArray(raw?.geofenceExemptEmployeeIds)
+    ? Array.from(
+        new Set(
+          raw.geofenceExemptEmployeeIds.filter(
+            (id): id is string => typeof id === 'string' && id.trim().length > 0
+          )
+        )
+      )
+    : [];
 
   return {
     companyName,
@@ -66,9 +141,51 @@ function normalizePolicy(
       typeof raw?.enforceSchedule === 'boolean'
         ? raw.enforceSchedule
         : DEFAULT_ATTENDANCE_POLICY.enforceSchedule,
-    checkInStartTime,
-    checkInEndTime,
-    checkOutStartTime,
+    lockCheckInWindow:
+      typeof raw?.lockCheckInWindow === 'boolean'
+        ? raw.lockCheckInWindow
+        : DEFAULT_ATTENDANCE_POLICY.lockCheckInWindow,
+    lateAfterTime: sanitizeClock(
+      raw?.lateAfterTime,
+      DEFAULT_ATTENDANCE_POLICY.lateAfterTime
+    ),
+    lockCheckOutBeforeStart:
+      typeof raw?.lockCheckOutBeforeStart === 'boolean'
+        ? raw.lockCheckOutBeforeStart
+        : DEFAULT_ATTENDANCE_POLICY.lockCheckOutBeforeStart,
+    checkInStartTime: sanitizeClock(
+      raw?.checkInStartTime,
+      DEFAULT_ATTENDANCE_POLICY.checkInStartTime
+    ),
+    checkInEndTime: sanitizeClock(
+      raw?.checkInEndTime,
+      DEFAULT_ATTENDANCE_POLICY.checkInEndTime
+    ),
+    checkOutStartTime: sanitizeClock(
+      raw?.checkOutStartTime,
+      DEFAULT_ATTENDANCE_POLICY.checkOutStartTime
+    ),
+    enforceGeofence:
+      typeof raw?.enforceGeofence === 'boolean'
+        ? raw.enforceGeofence
+        : DEFAULT_ATTENDANCE_POLICY.enforceGeofence,
+    maxGpsAccuracyMeters,
+    officeLocations: sanitizeOfficeLocations(raw?.officeLocations),
+    geofenceExemptEmployeeIds,
+    webPushEnabled:
+      typeof raw?.webPushEnabled === 'boolean'
+        ? raw.webPushEnabled
+        : DEFAULT_ATTENDANCE_POLICY.webPushEnabled,
+    morningReminderTime: sanitizeClock(
+      raw?.morningReminderTime,
+      DEFAULT_ATTENDANCE_POLICY.morningReminderTime
+    ),
+    eveningReminderTime: sanitizeClock(
+      raw?.eveningReminderTime,
+      DEFAULT_ATTENDANCE_POLICY.eveningReminderTime
+    ),
+    lastMorningPushDate: normalizeDateOrNull(raw?.lastMorningPushDate),
+    lastEveningPushDate: normalizeDateOrNull(raw?.lastEveningPushDate),
     enforceSingleDevicePerDay:
       typeof raw?.enforceSingleDevicePerDay === 'boolean'
         ? raw.enforceSingleDevicePerDay

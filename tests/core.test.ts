@@ -374,13 +374,15 @@ test('deviceBinding enforces same-device check-out and 1-device-1-person matchin
 });
 
 test('evaluateAttendanceScheduleWindow enforces 08:30-09:00 check-in and >= 17:00 check-out across Indonesian timezones', () => {
+  const lockedPolicy = { lockCheckInWindow: true };
   // WITA = UTC+8:
-  // 08:29:59 WITA = 00:29:59Z -> closed
+  // 08:29:59 WITA = 00:29:59Z -> closed when lockCheckInWindow is true
   assert.equal(
     evaluateAttendanceScheduleWindow(
       new Date('2026-12-04T00:29:59Z'),
       'check_in',
-      'Asia/Makassar'
+      'Asia/Makassar',
+      { policy: lockedPolicy }
     ).allowed,
     false
   );
@@ -389,7 +391,8 @@ test('evaluateAttendanceScheduleWindow enforces 08:30-09:00 check-in and >= 17:0
     evaluateAttendanceScheduleWindow(
       new Date('2026-12-04T00:30:00Z'),
       'check_in',
-      'Asia/Makassar'
+      'Asia/Makassar',
+      { policy: lockedPolicy }
     ).allowed,
     true
   );
@@ -398,7 +401,8 @@ test('evaluateAttendanceScheduleWindow enforces 08:30-09:00 check-in and >= 17:0
     evaluateAttendanceScheduleWindow(
       new Date('2026-12-04T01:00:59Z'),
       'check_in',
-      'Asia/Makassar'
+      'Asia/Makassar',
+      { policy: lockedPolicy }
     ).allowed,
     true
   );
@@ -407,7 +411,8 @@ test('evaluateAttendanceScheduleWindow enforces 08:30-09:00 check-in and >= 17:0
     evaluateAttendanceScheduleWindow(
       new Date('2026-12-04T01:01:00Z'),
       'check_in',
-      'Asia/Makassar'
+      'Asia/Makassar',
+      { policy: lockedPolicy }
     ).allowed,
     false
   );
@@ -416,7 +421,7 @@ test('evaluateAttendanceScheduleWindow enforces 08:30-09:00 check-in and >= 17:0
       new Date('2026-12-04T01:01:30Z'),
       'check_in',
       'Asia/Makassar',
-      { allowCheckInSubmitGrace: true }
+      { allowCheckInSubmitGrace: true, policy: lockedPolicy }
     ).allowed,
     true
   );
@@ -425,7 +430,7 @@ test('evaluateAttendanceScheduleWindow enforces 08:30-09:00 check-in and >= 17:0
       new Date('2026-12-04T01:02:30Z'),
       'check_in',
       'Asia/Makassar',
-      { allowCheckInSubmitGrace: true }
+      { allowCheckInSubmitGrace: true, policy: lockedPolicy }
     ).allowed,
     false
   );
@@ -451,15 +456,18 @@ test('evaluateAttendanceScheduleWindow enforces 08:30-09:00 check-in and >= 17:0
   // At 01:00:00Z: WITA is 09:00 (check-in open), WIB is 08:00 (too early), WIT is 10:00 (closed)
   const snapWita = getScheduleWindowSnapshot(
     new Date('2026-12-04T01:00:00Z'),
-    'Asia/Makassar'
+    'Asia/Makassar',
+    lockedPolicy
   );
   const snapWib = getScheduleWindowSnapshot(
     new Date('2026-12-04T01:00:00Z'),
-    'Asia/Jakarta'
+    'Asia/Jakarta',
+    lockedPolicy
   );
   const snapWit = getScheduleWindowSnapshot(
     new Date('2026-12-04T01:00:00Z'),
-    'Asia/Jayapura'
+    'Asia/Jayapura',
+    lockedPolicy
   );
   assert.equal(snapWita.checkInOpen, true);
   assert.equal(snapWib.checkInOpen, false);
@@ -474,7 +482,8 @@ test('evaluateAttendanceScheduleWindow enforces 08:30-09:00 check-in and >= 17:0
 
   const morningSnap = getScheduleWindowSnapshot(
     new Date('2026-12-04T00:15:00Z'), // 08:15 WITA
-    'Asia/Makassar'
+    'Asia/Makassar',
+    lockedPolicy
   );
   assert.equal(morningSnap.checkInOpen, false);
   assert.equal(morningSnap.checkInWaitText, '15 menit lagi');
@@ -577,8 +586,24 @@ import { splitTelegramHtmlChunks as splitChunksForPolicyTest } from '../src/lib/
 test('dynamic schedule policy', () => {
   const policy = { enforceSchedule: true, checkInStartTime: '07:30', checkInEndTime: '08:30', checkOutStartTime: '14:00' };
   const at = (hhmm: string) => new Date(`2026-12-04T${hhmm}:00+08:00`);
-  assert.equal(evaluateAttendanceScheduleWindow(at('07:45'), 'check_in', 'Asia/Makassar', { policy }).allowed, true);
-  assert.equal(evaluateAttendanceScheduleWindow(at('07:00'), 'check_in', 'Asia/Makassar', { policy }).allowed, false);
+  assert.equal(
+    evaluateAttendanceScheduleWindow(at('07:45'), 'check_in', 'Asia/Makassar', {
+      policy: { ...policy, lockCheckInWindow: true },
+    }).allowed,
+    true
+  );
+  assert.equal(
+    evaluateAttendanceScheduleWindow(at('07:00'), 'check_in', 'Asia/Makassar', {
+      policy: { ...policy, lockCheckInWindow: true },
+    }).allowed,
+    false
+  );
+  assert.equal(
+    evaluateAttendanceScheduleWindow(at('07:00'), 'check_in', 'Asia/Makassar', {
+      policy: { ...policy, lockCheckInWindow: false },
+    }).allowed,
+    true
+  );
   assert.equal(evaluateAttendanceScheduleWindow(at('13:00'), 'check_out', 'Asia/Makassar', { policy }).allowed, false);
   assert.equal(evaluateAttendanceScheduleWindow(at('14:30'), 'check_out', 'Asia/Makassar', { policy }).allowed, true);
   const flex = evaluateAttendanceScheduleWindow(at('03:00'), 'check_in', 'Asia/Makassar', { policy: { enforceSchedule: false } });
@@ -691,4 +716,133 @@ test('mapWithConcurrency preserves order and never exceeds the limit', async () 
   });
   assert.deepEqual(results, [50, 10, 40, 20, 30, 0]);
   assert.ok(peak <= 2);
+});
+
+import { DEFAULT_OFFICE_LOCATIONS } from '../src/lib/attendance/policyConfig';
+import {
+  buildIsoTimestampInTimezone,
+  evaluateCheckInLateness,
+} from '../src/lib/attendance/scheduleWindow';
+import {
+  evaluateGeofence,
+  parseGoogleMapsCoords,
+} from '../src/lib/geo/geofence';
+
+test('evaluateGeofence verifies 2 office locations, accuracy limit, and exempt employees', () => {
+  const geoPolicy = {
+    enforceGeofence: true,
+    maxGpsAccuracyMeters: 100,
+    officeLocations: DEFAULT_OFFICE_LOCATIONS,
+  };
+
+  // Di dalam Kantor Amurang (5m)
+  const inAmurang = evaluateGeofence({
+    latitude: 1.18442,
+    longitude: 124.57381,
+    gpsAccuracy: 8,
+    policy: geoPolicy,
+  });
+  assert.equal(inAmurang.allowed, true);
+  assert.equal(inAmurang.matchedOffice?.name, 'Kantor Amurang');
+
+  // Di dalam Kantor Kotamobagu (~22m)
+  const inKtg = evaluateGeofence({
+    latitude: 0.7403,
+    longitude: 124.31415,
+    gpsAccuracy: 16,
+    policy: geoPolicy,
+  });
+  assert.equal(inKtg.allowed, true);
+  assert.equal(inKtg.matchedOffice?.name, 'Kantor Kotamobagu');
+
+  // Di luar radius (>120m dari Amurang)
+  const outside = evaluateGeofence({
+    latitude: 1.1856,
+    longitude: 124.57381,
+    gpsAccuracy: 10,
+    policy: geoPolicy,
+  });
+  assert.equal(outside.allowed, false);
+  assert.ok((outside.distanceMeters ?? 0) > 100);
+
+  // GPS lemah (>100m accuracy) ditolak meski koordinat di titik kantor
+  const poorGps = evaluateGeofence({
+    latitude: 1.1843826,
+    longitude: 124.5738108,
+    gpsAccuracy: 500,
+    policy: geoPolicy,
+  });
+  assert.equal(poorGps.allowed, false);
+
+  // Karyawan Bebas Lokasi tetap lolos walau ~160km jauhnya
+  const exemptRes = evaluateGeofence({
+    latitude: 0.8108,
+    longitude: 122.8772,
+    gpsAccuracy: 2000,
+    policy: geoPolicy,
+    isExempt: true,
+  });
+  assert.equal(exemptRes.allowed, true);
+  assert.equal(exemptRes.exempt, true);
+});
+
+test('parseGoogleMapsCoords extracts lat/lng from URLs and raw text', () => {
+  assert.deepEqual(
+    parseGoogleMapsCoords('https://www.google.com/maps?q=1.1843826,124.5738108&z=17&hl=en'),
+    { latitude: 1.1843826, longitude: 124.5738108 }
+  );
+  assert.deepEqual(
+    parseGoogleMapsCoords('https://maps.google.com/@0.7404942,124.3141152,17z'),
+    { latitude: 0.7404942, longitude: 124.3141152 }
+  );
+  assert.deepEqual(parseGoogleMapsCoords('1.1843826, 124.5738108'), {
+    latitude: 1.1843826,
+    longitude: 124.5738108,
+  });
+  assert.equal(parseGoogleMapsCoords('not a coordinate'), null);
+});
+
+test('evaluateCheckInLateness and buildIsoTimestampInTimezone compute WITA timestamps accurately', () => {
+  assert.deepEqual(
+    evaluateCheckInLateness('2026-12-08T08:59:00+08:00', 'Asia/Makassar', '09:00'),
+    { isLate: false, lateMinutes: 0 }
+  );
+  assert.deepEqual(
+    evaluateCheckInLateness('2026-12-08T09:00:59+08:00', 'Asia/Makassar', '09:00'),
+    { isLate: false, lateMinutes: 0 }
+  );
+  assert.deepEqual(
+    evaluateCheckInLateness('2026-12-08T09:01:00+08:00', 'Asia/Makassar', '09:00'),
+    { isLate: true, lateMinutes: 1 }
+  );
+  assert.deepEqual(
+    evaluateCheckInLateness('2026-12-08T09:15:30+08:00', 'Asia/Makassar', '09:00'),
+    { isLate: true, lateMinutes: 15 }
+  );
+  assert.equal(
+    buildIsoTimestampInTimezone('2026-12-08', '09:00', 'Asia/Makassar'),
+    '2026-12-08T01:00:00.000Z'
+  );
+});
+
+test('dailyState treats manual_admin check-in without CHECK_OUT_ONLY_MARKER as checked in', () => {
+  const manualInPendingOut = {
+    status: 'manual_admin' as const,
+    check_in_photo_path: null,
+    check_in_latitude: null,
+    check_out_at: null,
+    anomaly_note: null,
+  };
+  assert.equal(isCheckOutOnlyLog(manualInPendingOut), false);
+  assert.equal(getDailyCompletionStatus(manualInPendingOut), 'check_in_only');
+
+  const manualInComplete = {
+    status: 'manual_admin' as const,
+    check_in_photo_path: null,
+    check_in_latitude: null,
+    check_out_at: '2026-12-08T09:05:00Z',
+    anomaly_note: null,
+  };
+  assert.equal(isCheckOutOnlyLog(manualInComplete), false);
+  assert.equal(getDailyCompletionStatus(manualInComplete), 'complete');
 });

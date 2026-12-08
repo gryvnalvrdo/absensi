@@ -1,6 +1,10 @@
 import { after } from 'next/server';
 import { z } from 'zod';
 import { apiError, apiOk } from '@/lib/apiResponse';
+import {
+  loadAttendancePolicy,
+  saveAttendancePolicy,
+} from '@/lib/attendance/policyStore';
 import { broadcastAttendanceChange } from '@/lib/realtime/broadcast';
 import { requireAdmin } from '@/lib/security/authGuard';
 import { isSameOriginRequest } from '@/lib/security/originCheck';
@@ -25,6 +29,7 @@ const createEmployeeSchema = z.object({
     .trim()
     .min(2, 'Jabatan minimal 2 karakter.')
     .max(120, 'Jabatan maksimal 120 karakter.'),
+  geofenceExempt: z.boolean().optional(),
 });
 
 const updateEmployeeSchema = z.object({
@@ -42,6 +47,7 @@ const updateEmployeeSchema = z.object({
     .max(120)
     .optional(),
   isActive: z.boolean().optional(),
+  geofenceExempt: z.boolean().optional(),
 });
 
 const deleteSchema = z.object({
@@ -57,12 +63,16 @@ interface EmployeeRow {
   updated_at: string;
 }
 
-function toEmployeeAdmin(row: EmployeeRow): EmployeeAdmin {
+function toEmployeeAdmin(
+  row: EmployeeRow,
+  exemptSet?: Set<string>
+): EmployeeAdmin {
   return {
     id: row.id,
     full_name: row.full_name,
     position: row.position,
     is_active: row.is_active,
+    geofence_exempt: exemptSet ? exemptSet.has(row.id) : false,
     created_at: row.created_at,
     updated_at: row.updated_at,
   };
@@ -76,23 +86,31 @@ export async function GET() {
 
   try {
     const adminClient = createAdminSupabaseClient();
-    const { data, error } = await fetchAllRows<EmployeeRow>((from, to) =>
-      adminClient
-        .from('employees')
-        .select('id, full_name, position, is_active, created_at, updated_at')
-        .order('is_active', { ascending: false })
-        .order('full_name', { ascending: true })
-        .order('id', { ascending: true })
-        .range(from, to)
-    );
+    const [{ data, error }, policy] = await Promise.all([
+      fetchAllRows<EmployeeRow>((from, to) =>
+        adminClient
+          .from('employees')
+          .select('id, full_name, position, is_active, created_at, updated_at')
+          .order('is_active', { ascending: false })
+          .order('full_name', { ascending: true })
+          .order('id', { ascending: true })
+          .range(from, to)
+      ),
+      loadAttendancePolicy(),
+    ]);
 
     if (error) {
       return apiError('Gagal memuat data anggota.', 500);
     }
 
-    return apiOk(data.map(toEmployeeAdmin), 200, {
-      'Cache-Control': 'private, no-store',
-    });
+    const exemptSet = new Set(policy.geofenceExemptEmployeeIds);
+    return apiOk(
+      data.map((row) => toEmployeeAdmin(row, exemptSet)),
+      200,
+      {
+        'Cache-Control': 'private, no-store',
+      }
+    );
   } catch (err) {
     console.error('GET /api/admin/employees error:', err);
     return apiError('Terjadi kesalahan saat memuat daftar anggota.', 500);
@@ -160,8 +178,24 @@ export async function POST(request: Request) {
       return apiError('Gagal menambahkan anggota baru.', 500);
     }
 
+    let isExempt = false;
+    if (parsed.data.geofenceExempt) {
+      const policy = await loadAttendancePolicy();
+      if (!policy.geofenceExemptEmployeeIds.includes(data.id as string)) {
+        policy.geofenceExemptEmployeeIds.push(data.id as string);
+        await saveAttendancePolicy(policy);
+      }
+      isExempt = true;
+    }
+
     after(() => broadcastAttendanceChange({ date: '', source: 'employee' }));
-    return apiOk(toEmployeeAdmin(data as EmployeeRow), 201);
+    return apiOk(
+      toEmployeeAdmin(
+        data as EmployeeRow,
+        isExempt ? new Set([data.id as string]) : undefined
+      ),
+      201
+    );
   } catch (err) {
     console.error('POST /api/admin/employees error:', err);
     return apiError('Terjadi kesalahan saat menyimpan anggota baru.', 500);
@@ -215,7 +249,9 @@ export async function PATCH(request: Request) {
     updates.is_active = parsed.data.isActive;
   }
 
-  if (Object.keys(updates).length === 0) {
+  const hasExemptChange = parsed.data.geofenceExempt !== undefined;
+
+  if (Object.keys(updates).length === 0 && !hasExemptChange) {
     return apiError('Tidak ada perubahan data yang dikirim.', 400);
   }
 
@@ -238,12 +274,19 @@ export async function PATCH(request: Request) {
       }
     }
 
-    const { data, error } = await adminClient
-      .from('employees')
-      .update(updates)
-      .eq('id', parsed.data.id)
-      .select('id, full_name, position, is_active, created_at, updated_at')
-      .maybeSingle();
+    const { data, error } =
+      Object.keys(updates).length > 0
+        ? await adminClient
+            .from('employees')
+            .update(updates)
+            .eq('id', parsed.data.id)
+            .select('id, full_name, position, is_active, created_at, updated_at')
+            .maybeSingle()
+        : await adminClient
+            .from('employees')
+            .select('id, full_name, position, is_active, created_at, updated_at')
+            .eq('id', parsed.data.id)
+            .maybeSingle();
 
     if (error) {
       return apiError('Gagal memperbarui data anggota.', 500);
@@ -253,8 +296,25 @@ export async function PATCH(request: Request) {
       return apiError('Anggota tidak ditemukan.', 404);
     }
 
+    const policy = await loadAttendancePolicy();
+    if (hasExemptChange) {
+      const nextSet = new Set(policy.geofenceExemptEmployeeIds);
+      if (parsed.data.geofenceExempt) {
+        nextSet.add(parsed.data.id);
+      } else {
+        nextSet.delete(parsed.data.id);
+      }
+      policy.geofenceExemptEmployeeIds = Array.from(nextSet);
+      await saveAttendancePolicy(policy);
+    }
+
     after(() => broadcastAttendanceChange({ date: '', source: 'employee' }));
-    return apiOk(toEmployeeAdmin(data as EmployeeRow));
+    return apiOk(
+      toEmployeeAdmin(
+        data as EmployeeRow,
+        new Set(policy.geofenceExemptEmployeeIds)
+      )
+    );
   } catch (err) {
     console.error('PATCH /api/admin/employees error:', err);
     return apiError('Terjadi kesalahan saat memperbarui data anggota.', 500);

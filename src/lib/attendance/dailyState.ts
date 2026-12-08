@@ -29,10 +29,7 @@ export function isCheckOutOnlyLog(
   if (log.check_in_photo_path !== null || log.check_in_latitude !== null) {
     return false;
   }
-  if (log.anomaly_note?.includes(CHECK_OUT_ONLY_MARKER)) {
-    return true;
-  }
-  return log.status === 'manual_admin';
+  return Boolean(log.anomaly_note?.includes(CHECK_OUT_ONLY_MARKER));
 }
 
 export function hasActualCheckIn(

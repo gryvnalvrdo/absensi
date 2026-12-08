@@ -1,61 +1,73 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
+  ChevronRight,
   Clock,
   LogIn,
   LogOut,
+  Search,
   ShieldAlert,
+  UserCheck,
 } from 'lucide-react';
 import { InAppBrowserBanner } from '@/components/shared/InAppBrowserBanner';
 import { LiveClock } from '@/components/shared/LiveClock';
 import { LoadingSpinner } from '@/components/shared/LoadingSpinner';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { AttendanceSuccessCard } from '@/features/attendance/components/AttendanceSuccessCard';
 import { CameraAutoCapture } from '@/features/attendance/components/CameraAutoCapture';
 import { GpsStatusBanner } from '@/features/attendance/components/GpsStatusBanner';
+import { WebPushBanner } from '@/features/attendance/components/WebPushBanner';
 import { useDeviceHash } from '@/features/attendance/hooks/useDeviceHash';
 import { useGeolocation } from '@/features/attendance/hooks/useGeolocation';
-import { getScheduleWindowSnapshot } from '@/lib/attendance/scheduleWindow';
+import {
+  evaluateCheckInLateness,
+  getScheduleWindowSnapshot,
+} from '@/lib/attendance/scheduleWindow';
 import { LAST_IDENTITY_STORAGE_KEY } from '@/lib/constants';
 import { formatTimeId, getTimezoneShortLabel } from '@/lib/date/timeHelper';
 import {
   detectBrowserIndonesianTimezone,
   resolveIndonesianTimezone,
 } from '@/lib/date/timezoneHelper';
+import { evaluateGeofence } from '@/lib/geo/geofence';
 import type {
   ApiResponse,
   AttendanceActionType,
   AttendanceStatusResponse,
   AttendanceSubmitResult,
+  EmployeePublic,
   PublicOfficeSettings,
 } from '@/types/attendance';
 
+function getInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return '?';
+  if (parts.length === 1) return parts[0]!.slice(0, 2).toUpperCase();
+  return `${parts[0]![0] ?? ''}${parts[parts.length - 1]![0] ?? ''}`.toUpperCase();
+}
+
 export function AttendanceFlow() {
   const [settings, setSettings] = useState<PublicOfficeSettings | null>(null);
+  const [employees, setEmployees] = useState<EmployeePublic[]>([]);
   const [serverNow, setServerNow] = useState<string | null>(null);
   const [liveClockMs, setLiveClockMs] = useState<number | null>(null);
   const [browserTimezone, setBrowserTimezone] = useState<string | null>(null);
   const [initialLoading, setInitialLoading] = useState(true);
   const [initialError, setInitialError] = useState<string | null>(null);
 
-  const [fullName, setFullName] = useState('');
-  const [position, setPosition] = useState('');
-  const [identityRestored, setIdentityRestored] = useState(false);
-  const [invalidField, setInvalidField] = useState<
-    'fullName' | 'position' | null
-  >(null);
+  const [selectedEmployee, setSelectedEmployee] =
+    useState<EmployeePublic | null>(null);
+  const [pickerSearch, setPickerSearch] = useState('');
+  const [pickerExpanded, setPickerExpanded] = useState(false);
   const [actionType, setActionType] = useState<AttendanceActionType>('check_in');
 
   const [statusData, setStatusData] = useState<AttendanceStatusResponse | null>(
     null
   );
   const [statusLoading, setStatusLoading] = useState(false);
-  // Nomor urut lookup status; respons lama (nama sebelumnya / sebelum reset
-  // identitas) diabaikan agar tidak mengembalikan data orang lain.
   const statusSeqRef = useRef(0);
 
   const [justSubmitted, setJustSubmitted] = useState<{
@@ -108,31 +120,46 @@ export function AttendanceFlow() {
     fallbackTimezone: settings?.timezone,
   });
 
-  // Koordinat GPS sengaja tidak dikirim: zona waktu sudah dihitung dari
-  // koordinat di sisi klien (tz), dan URL GET bisa tercatat di log server.
-  const fetchStatusByName = useCallback(
-    async (nameValue: string, tzValue: string, deviceHashValue?: string) => {
-      const cleanName = nameValue.trim().replace(/\s+/g, ' ');
-      if (cleanName.length < 2) {
-        setStatusData(null);
-        return;
-      }
+  const activeEmployee = statusData?.employee ?? selectedEmployee;
 
+  const geofenceResult = useMemo(() => {
+    if (
+      geo.state !== 'ready' ||
+      geo.latitude === null ||
+      geo.longitude === null ||
+      !settings?.geofencePolicy
+    ) {
+      return null;
+    }
+    return evaluateGeofence({
+      latitude: geo.latitude,
+      longitude: geo.longitude,
+      gpsAccuracy: geo.accuracy,
+      policy: settings.geofencePolicy,
+      isExempt: Boolean(activeEmployee?.geofence_exempt),
+    });
+  }, [activeEmployee, geo, settings]);
+
+  const fetchStatusByEmployee = useCallback(
+    async (
+      emp: EmployeePublic,
+      tzValue: string,
+      deviceHashValue?: string
+    ) => {
       const requestId = ++statusSeqRef.current;
       setStatusLoading(true);
       try {
         const params = new URLSearchParams({
-          fullName: cleanName,
+          employeeId: emp.id,
           tz: tzValue,
         });
         if (deviceHashValue && deviceHashValue.trim().length >= 12) {
           params.set('deviceHash', deviceHashValue.trim());
         }
 
-        const res = await fetch(
-          `/api/attendance/status?${params.toString()}`,
-          { cache: 'no-store' }
-        );
+        const res = await fetch(`/api/attendance/status?${params.toString()}`, {
+          cache: 'no-store',
+        });
         const json = (await res.json()) as ApiResponse<AttendanceStatusResponse>;
         if (requestId !== statusSeqRef.current) {
           return;
@@ -143,13 +170,14 @@ export function AttendanceFlow() {
         }
 
         setStatusData(json.data);
-        setSettings(json.data.settings);
+        setSettings((prev) => ({
+          ...json.data!.settings,
+          vapidPublicKey: prev?.vapidPublicKey ?? null,
+        }));
         setServerNow(json.data.serverNow);
 
-        if (json.data.employee && json.data.employee.position) {
-          setPosition((prev) =>
-            prev.trim().length === 0 ? json.data!.employee!.position : prev
-          );
+        if (json.data.employee) {
+          setSelectedEmployee(json.data.employee);
         }
 
         if (json.data.completionStatus === 'check_in_only') {
@@ -161,7 +189,7 @@ export function AttendanceFlow() {
           setActionType('check_in');
         }
       } catch {
-        // Abaikan error sementara saat mengetik
+        // Abaikan error sementara
       } finally {
         if (requestId === statusSeqRef.current) {
           setStatusLoading(false);
@@ -188,6 +216,7 @@ export function AttendanceFlow() {
           cache: 'no-store',
         });
         const json = (await res.json()) as ApiResponse<{
+          employees: EmployeePublic[];
           settings: PublicOfficeSettings;
           serverNow: string;
         }>;
@@ -202,6 +231,8 @@ export function AttendanceFlow() {
         }
 
         if (cancelled) return;
+        const activeList = json.data.employees ?? [];
+        setEmployees(activeList);
         setSettings(json.data.settings);
         setServerNow(json.data.serverNow);
 
@@ -209,18 +240,26 @@ export function AttendanceFlow() {
         if (rawSaved) {
           try {
             const parsed = JSON.parse(rawSaved) as {
+              employeeId?: string;
               fullName?: string;
-              position?: string;
             };
-            if (typeof parsed.fullName === 'string' && parsed.fullName.trim()) {
-              setFullName(parsed.fullName);
-              setIdentityRestored(true);
+            let matched: EmployeePublic | undefined;
+            if (parsed.employeeId) {
+              matched = activeList.find((e) => e.id === parsed.employeeId);
             }
-            if (typeof parsed.position === 'string' && parsed.position.trim()) {
-              setPosition(parsed.position);
+            if (!matched && parsed.fullName) {
+              const target = parsed.fullName.trim().toLowerCase();
+              matched = activeList.find(
+                (e) => e.full_name.trim().toLowerCase() === target
+              );
+            }
+            if (matched) {
+              setSelectedEmployee(matched);
+            } else {
+              window.localStorage.removeItem(LAST_IDENTITY_STORAGE_KEY);
             }
           } catch {
-            // Abaikan data tersimpan yang rusak
+            // Abaikan JSON rusak
           }
         }
       } catch {
@@ -243,23 +282,17 @@ export function AttendanceFlow() {
   }, []);
 
   useEffect(() => {
-    if (justSubmitted) return;
-    const cleanName = fullName.trim().replace(/\s+/g, ' ');
-    if (cleanName.length < 2) {
-      return;
-    }
-
+    if (justSubmitted || !selectedEmployee) return;
     const timer = window.setTimeout(() => {
-      void fetchStatusByName(cleanName, activeTimezone, deviceHash);
-    }, 450);
-
+      void fetchStatusByEmployee(selectedEmployee, activeTimezone, deviceHash);
+    }, 150);
     return () => window.clearTimeout(timer);
   }, [
     activeTimezone,
     deviceHash,
-    fetchStatusByName,
-    fullName,
+    fetchStatusByEmployee,
     justSubmitted,
+    selectedEmployee,
   ]);
 
   useEffect(() => {
@@ -276,16 +309,26 @@ export function AttendanceFlow() {
   }, [serverNow]);
 
   useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const cleanName = fullName.trim();
-    const cleanPos = position.trim();
-    if (cleanName || cleanPos) {
-      window.localStorage.setItem(
-        LAST_IDENTITY_STORAGE_KEY,
-        JSON.stringify({ fullName, position })
-      );
-    }
-  }, [fullName, position]);
+    if (typeof window === 'undefined' || !selectedEmployee) return;
+    window.localStorage.setItem(
+      LAST_IDENTITY_STORAGE_KEY,
+      JSON.stringify({
+        employeeId: selectedEmployee.id,
+        fullName: selectedEmployee.full_name,
+        position: selectedEmployee.position,
+      })
+    );
+  }, [selectedEmployee]);
+
+  const filteredEmployees = useMemo(() => {
+    const q = pickerSearch.trim().toLowerCase();
+    if (!q) return employees;
+    return employees.filter(
+      (emp) =>
+        emp.full_name.toLowerCase().includes(q) ||
+        emp.position.toLowerCase().includes(q)
+    );
+  }, [employees, pickerSearch]);
 
   const headerTitle =
     settings?.office_name && settings.office_name !== 'Lokasi Utama'
@@ -308,6 +351,15 @@ export function AttendanceFlow() {
           schedulePolicy
         )
       : effectiveSchedule;
+
+  const isPastLateCutoff = useMemo(() => {
+    if (liveClockMs === null || !schedulePolicy?.enforceSchedule) return false;
+    return evaluateCheckInLateness(
+      new Date(liveClockMs),
+      activeTimezone,
+      schedulePolicy.lateAfterTime
+    ).isLate;
+  }, [activeTimezone, liveClockMs, schedulePolicy]);
 
   const scheduleClosedReason =
     activeScheduleForTz
@@ -332,13 +384,22 @@ export function AttendanceFlow() {
     : scheduleClosedReason ??
       (statusData && !statusData.canSubmit ? statusData.blockReason : null);
 
+  const handleSelectEmployee = (emp: EmployeePublic) => {
+    statusSeqRef.current += 1;
+    setSelectedEmployee(emp);
+    setPickerSearch('');
+    setPickerExpanded(false);
+    setStatusData(null);
+    setJustSubmitted(null);
+    setActionType('check_in');
+  };
+
   const handleResetIdentity = () => {
     statusSeqRef.current += 1;
     setStatusLoading(false);
-    setFullName('');
-    setPosition('');
-    setIdentityRestored(false);
-    setInvalidField(null);
+    setSelectedEmployee(null);
+    setPickerSearch('');
+    setPickerExpanded(true);
     setStatusData(null);
     setJustSubmitted(null);
     setActionType('check_in');
@@ -347,20 +408,12 @@ export function AttendanceFlow() {
     }
   };
 
-  const handleMissingField = (field: 'fullName' | 'position') => {
-    setInvalidField(field);
-    document
-      .getElementById(field === 'fullName' ? 'input-fullname' : 'input-position')
-      ?.focus();
-  };
-
   const activeTzShort = getTimezoneShortLabel(activeTimezone);
 
   return (
     <div className="flex min-h-screen flex-col bg-[#F9FAFB]">
       <InAppBrowserBanner />
 
-      {/* Slim, airy modern top navigation bar */}
       <header className="sticky top-0 z-20 border-b border-zinc-200/80 bg-white/95 backdrop-blur-md">
         <div className="mx-auto flex h-14 max-w-md items-center justify-between gap-3 px-4">
           <div className="flex min-w-0 items-center gap-2.5">
@@ -370,11 +423,9 @@ export function AttendanceFlow() {
               alt="Logo Absensi"
               className="h-7 w-7 shrink-0 object-contain"
             />
-            <div className="min-w-0">
-              <h1 className="truncate text-sm font-bold tracking-tight text-zinc-950">
-                {headerTitle}
-              </h1>
-            </div>
+            <h1 className="truncate text-sm font-bold tracking-tight text-zinc-950">
+              {headerTitle}
+            </h1>
           </div>
 
           <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-zinc-200 bg-zinc-50 px-2.5 py-1 text-[11px] font-semibold text-zinc-700">
@@ -385,20 +436,17 @@ export function AttendanceFlow() {
       </header>
 
       <main className="mx-auto w-full max-w-md flex-1 space-y-3.5 px-4 pt-4 pb-8">
-        {/* Clean White Hero Clock & Schedule Card */}
+        {/* Hero Clock Card */}
         <section className="space-y-3.5 rounded-2xl border border-zinc-200/80 bg-white px-4 py-5 shadow-[0_1px_2px_rgba(16,24,40,0.04)]">
           <LiveClock
             serverNowIso={serverNow}
             timezone={activeTimezone}
             variant="hero"
           />
-          <div
-            className={`flex-wrap items-center justify-center gap-2 border-t border-zinc-100 pt-3 ${
-              schedulePolicy && !schedulePolicy.enforceSchedule ? 'hidden' : 'flex'
-            }`}
-          >
-            {schedulePolicy && !schedulePolicy.enforceSchedule ? null : (
-              <>
+
+          {schedulePolicy && schedulePolicy.enforceSchedule && (
+            <div className="flex flex-wrap items-center justify-center gap-2 border-t border-zinc-100 pt-3">
+              {schedulePolicy.lockCheckInWindow ? (
                 <span
                   className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium ${
                     effectiveSchedule?.checkInOpen
@@ -413,11 +461,29 @@ export function AttendanceFlow() {
                         : 'bg-zinc-400'
                     }`}
                   />
-                  Masuk{' '}
-                  {schedulePolicy
-                    ? `${schedulePolicy.checkInStartTime}–${schedulePolicy.checkInEndTime}`
-                    : '08:30–09:00'}
+                  Masuk {schedulePolicy.checkInStartTime}–
+                  {schedulePolicy.checkInEndTime}
                 </span>
+              ) : (
+                <span
+                  className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium ${
+                    isPastLateCutoff
+                      ? 'border-amber-200 bg-amber-50 text-amber-800'
+                      : 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                  }`}
+                >
+                  <span
+                    className={`h-1.5 w-1.5 rounded-full ${
+                      isPastLateCutoff ? 'bg-amber-500' : 'bg-emerald-500'
+                    }`}
+                  />
+                  {isPastLateCutoff
+                    ? `Lewat ${schedulePolicy.lateAfterTime} (Terlambat)`
+                    : `Tepat waktu ≤ ${schedulePolicy.lateAfterTime}`}
+                </span>
+              )}
+
+              {schedulePolicy.lockCheckOutBeforeStart && (
                 <span
                   className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium ${
                     effectiveSchedule?.checkOutOpen
@@ -432,13 +498,20 @@ export function AttendanceFlow() {
                         : 'bg-zinc-400'
                     }`}
                   />
-                  Pulang ≥{' '}
-                  {schedulePolicy?.checkOutStartTime ?? '17:00'}
+                  Pulang ≥ {schedulePolicy.checkOutStartTime}
                 </span>
-              </>
-            )}
-          </div>
+              )}
+            </div>
+          )}
         </section>
+
+        {!initialLoading && !initialError && (
+          <WebPushBanner
+            vapidPublicKey={settings?.vapidPublicKey}
+            employeeId={activeEmployee?.id}
+            employeeName={activeEmployee?.full_name}
+          />
+        )}
 
         {initialLoading ? (
           <div className="rounded-2xl border border-zinc-200/80 bg-white p-8 shadow-[0_1px_2px_rgba(16,24,40,0.04)]">
@@ -474,16 +547,20 @@ export function AttendanceFlow() {
             }
             checkOutStartTime={schedulePolicy?.checkOutStartTime ?? '17:00'}
             onStartCheckOut={() => {
-              const targetName = justSubmitted.result.employee.full_name;
+              const target = activeEmployee;
               setJustSubmitted(null);
               setActionType('check_out');
-              void fetchStatusByName(targetName, activeTimezone, deviceHash);
+              if (target) {
+                void fetchStatusByEmployee(target, activeTimezone, deviceHash);
+              }
             }}
             onStartCheckIn={() => {
-              const targetName = justSubmitted.result.employee.full_name;
+              const target = activeEmployee;
               setJustSubmitted(null);
               setActionType('check_in');
-              void fetchStatusByName(targetName, activeTimezone, deviceHash);
+              if (target) {
+                void fetchStatusByEmployee(target, activeTimezone, deviceHash);
+              }
             }}
           />
         ) : (isCompleted || isWaitingForCheckOut) &&
@@ -505,7 +582,7 @@ export function AttendanceFlow() {
           />
         ) : (
           <>
-            <GpsStatusBanner geo={geo} />
+            <GpsStatusBanner geo={geo} geofenceResult={geofenceResult} />
 
             <section className="space-y-4 rounded-2xl border border-zinc-200/80 bg-white p-4 shadow-[0_1px_2px_rgba(16,24,40,0.04)]">
               <div className="grid grid-cols-2 gap-1.5 rounded-xl bg-zinc-100 p-1">
@@ -541,75 +618,112 @@ export function AttendanceFlow() {
                 </button>
               </div>
 
-              <div className="space-y-3">
-                <div className="space-y-1.5">
-                  <Label
-                    htmlFor="input-fullname"
-                    className="text-xs font-semibold text-zinc-700"
+              {/* Whitelist Employee Picker */}
+              {activeEmployee && !pickerExpanded ? (
+                <div className="flex items-center justify-between gap-3 rounded-xl border border-zinc-200/80 bg-zinc-50/70 px-3.5 py-3">
+                  <div className="flex min-w-0 items-center gap-3">
+                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-zinc-950 text-xs font-bold text-white">
+                      {getInitials(activeEmployee.full_name)}
+                    </div>
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <p className="truncate text-sm font-semibold text-zinc-950">
+                          {activeEmployee.full_name}
+                        </p>
+                        <UserCheck className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                      </div>
+                      <p className="truncate text-xs text-zinc-500">
+                        {activeEmployee.position}
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setPickerExpanded(true)}
+                    className="shrink-0 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-zinc-700 hover:bg-zinc-100 hover:text-zinc-950"
                   >
-                    Nama Lengkap <span className="text-red-500">*</span>
-                  </Label>
-                  <Input
-                    id="input-fullname"
-                    type="text"
-                    autoComplete="name"
-                    value={fullName}
-                    aria-invalid={invalidField === 'fullName' || undefined}
-                    onChange={(e) => {
-                      const nextValue = e.target.value;
-                      // Nama berubah: respons lookup untuk nama lama diabaikan.
-                      statusSeqRef.current += 1;
-                      setFullName(nextValue);
-                      setIdentityRestored(false);
-                      if (invalidField === 'fullName') setInvalidField(null);
-                      if (nextValue.trim().replace(/\s+/g, ' ').length < 2) {
-                        setStatusData(null);
-                        setStatusLoading(false);
-                      }
-                    }}
-                    placeholder="Masukkan nama lengkap"
-                    className="h-11 border-zinc-200 bg-zinc-50/70 text-base focus:bg-white"
-                    required
-                  />
-                  {identityRestored && fullName.trim().length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        handleResetIdentity();
-                        document.getElementById('input-fullname')?.focus();
-                      }}
-                      className="min-h-11 text-xs font-medium text-zinc-600 underline underline-offset-2 hover:text-zinc-950"
-                    >
-                      Bukan Anda? Ganti nama
-                    </button>
-                  )}
+                    Ganti
+                  </button>
                 </div>
+              ) : (
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-semibold text-zinc-700">
+                      Pilih Nama Karyawan
+                    </span>
+                    {activeEmployee && (
+                      <button
+                        type="button"
+                        onClick={() => setPickerExpanded(false)}
+                        className="text-xs font-medium text-zinc-500 hover:text-zinc-900"
+                      >
+                        Batal
+                      </button>
+                    )}
+                  </div>
 
-                <div className="space-y-1.5">
-                  <Label
-                    htmlFor="input-position"
-                    className="text-xs font-semibold text-zinc-700"
-                  >
-                    Jabatan / Divisi <span className="text-red-500">*</span>
-                  </Label>
-                  <Input
-                    id="input-position"
-                    type="text"
-                    value={position}
-                    aria-invalid={invalidField === 'position' || undefined}
-                    onChange={(e) => {
-                      setPosition(e.target.value);
-                      if (invalidField === 'position') setInvalidField(null);
-                    }}
-                    placeholder="Masukkan jabatan"
-                    className="h-11 border-zinc-200 bg-zinc-50/70 text-base focus:bg-white"
-                    required
-                  />
+                  <div className="relative">
+                    <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-zinc-400" />
+                    <Input
+                      id="input-employee-search"
+                      type="search"
+                      value={pickerSearch}
+                      onChange={(e) => setPickerSearch(e.target.value)}
+                      placeholder="Cari nama Anda..."
+                      className="h-10 border-zinc-200 bg-zinc-50/70 pl-9 text-sm focus:bg-white"
+                    />
+                  </div>
+
+                  <div className="max-h-56 divide-y divide-zinc-100 overflow-y-auto rounded-xl border border-zinc-200/80 bg-white">
+                    {filteredEmployees.length === 0 ? (
+                      <p className="px-3 py-5 text-center text-xs text-zinc-500">
+                        Nama tidak ditemukan dalam daftar aktif.
+                      </p>
+                    ) : (
+                      filteredEmployees.map((emp) => {
+                        const isSelected = activeEmployee?.id === emp.id;
+                        return (
+                          <button
+                            key={emp.id}
+                            type="button"
+                            onClick={() => handleSelectEmployee(emp)}
+                            className={`flex w-full items-center justify-between gap-2 px-3 py-2.5 text-left transition-colors ${
+                              isSelected
+                                ? 'bg-zinc-950 text-white'
+                                : 'hover:bg-zinc-50'
+                            }`}
+                          >
+                            <div className="min-w-0">
+                              <p
+                                className={`truncate text-sm font-semibold ${
+                                  isSelected ? 'text-white' : 'text-zinc-900'
+                                }`}
+                              >
+                                {emp.full_name}
+                              </p>
+                              <p
+                                className={`truncate text-[11px] ${
+                                  isSelected ? 'text-zinc-300' : 'text-zinc-500'
+                                }`}
+                              >
+                                {emp.position}
+                              </p>
+                            </div>
+                            <ChevronRight
+                              className={`h-4 w-4 shrink-0 ${
+                                isSelected ? 'text-white' : 'text-zinc-400'
+                              }`}
+                            />
+                          </button>
+                        );
+                      })
+                    )}
+                  </div>
                 </div>
-              </div>
+              )}
 
-              {statusLoading && fullName.trim().length >= 2 && (
-                <p className="text-xs text-zinc-400">Memeriksa...</p>
+              {statusLoading && activeEmployee && (
+                <p className="text-xs text-zinc-400">Memeriksa status...</p>
               )}
 
               {!statusLoading &&
@@ -670,20 +784,31 @@ export function AttendanceFlow() {
             </section>
 
             <CameraAutoCapture
-              fullName={fullName}
-              position={position}
+              employeeId={activeEmployee?.id}
+              fullName={activeEmployee?.full_name ?? ''}
+              position={activeEmployee?.position ?? ''}
               actionType={effectiveActionType}
               geo={geo}
+              geofenceResult={geofenceResult}
               deviceHash={deviceHash}
               timezone={activeTimezone}
               statusBlockReason={activeBlockReason}
               onSuccess={(result, previewDataUrl) => {
                 setJustSubmitted({ result, previewDataUrl });
               }}
-              onMissingField={handleMissingField}
-              onConflictRefresh={() =>
-                void fetchStatusByName(fullName, activeTimezone, deviceHash)
-              }
+              onMissingField={() => {
+                setPickerExpanded(true);
+                document.getElementById('input-employee-search')?.focus();
+              }}
+              onConflictRefresh={() => {
+                if (activeEmployee) {
+                  void fetchStatusByEmployee(
+                    activeEmployee,
+                    activeTimezone,
+                    deviceHash
+                  );
+                }
+              }}
             />
           </>
         )}

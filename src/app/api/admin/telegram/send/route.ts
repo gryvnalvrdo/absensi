@@ -14,8 +14,8 @@ import {
 
 const sendBodySchema = z.object({
   type: z
-    .enum(['all', 'morning', 'check_in_only', 'absent'])
-    .default('all'),
+    .enum(['all', 'morning', 'evening', 'late', 'check_in_only', 'absent'])
+    .default('evening'),
   date: z
     .string()
     .regex(/^\d{4}-\d{2}-\d{2}$/, 'Format tanggal harus YYYY-MM-DD.')

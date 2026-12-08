@@ -1,9 +1,30 @@
+export interface OfficeLocation {
+  id: string;
+  name: string;
+  latitude: number;
+  longitude: number;
+  radiusMeters: number;
+  enabled: boolean;
+}
+
 export interface AttendancePolicyConfig {
   companyName: string;
   enforceSchedule: boolean;
+  lockCheckInWindow: boolean;
+  lateAfterTime: string;
+  lockCheckOutBeforeStart: boolean;
   checkInStartTime: string;
   checkInEndTime: string;
   checkOutStartTime: string;
+  enforceGeofence: boolean;
+  maxGpsAccuracyMeters: number;
+  officeLocations: OfficeLocation[];
+  geofenceExemptEmployeeIds: string[];
+  webPushEnabled: boolean;
+  morningReminderTime: string;
+  eveningReminderTime: string;
+  lastMorningPushDate: string | null;
+  lastEveningPushDate: string | null;
   enforceSingleDevicePerDay: boolean;
   photoRetentionDays: number;
   updatedAt: string;
@@ -12,17 +33,56 @@ export interface AttendancePolicyConfig {
 export type PublicSchedulePolicy = Pick<
   AttendancePolicyConfig,
   | 'enforceSchedule'
+  | 'lockCheckInWindow'
+  | 'lateAfterTime'
+  | 'lockCheckOutBeforeStart'
   | 'checkInStartTime'
   | 'checkInEndTime'
   | 'checkOutStartTime'
 >;
 
+export type PublicGeofencePolicy = Pick<
+  AttendancePolicyConfig,
+  'enforceGeofence' | 'maxGpsAccuracyMeters' | 'officeLocations'
+>;
+
+export const DEFAULT_OFFICE_LOCATIONS: OfficeLocation[] = [
+  {
+    id: 'kantor-amurang',
+    name: 'Kantor Amurang',
+    latitude: 1.1843826,
+    longitude: 124.5738108,
+    radiusMeters: 50,
+    enabled: true,
+  },
+  {
+    id: 'kantor-kotamobagu',
+    name: 'Kantor Kotamobagu',
+    latitude: 0.7404942,
+    longitude: 124.3141152,
+    radiusMeters: 50,
+    enabled: true,
+  },
+];
+
 export const DEFAULT_ATTENDANCE_POLICY: AttendancePolicyConfig = {
   companyName: 'Absensi Karyawan',
   enforceSchedule: true,
+  lockCheckInWindow: false,
+  lateAfterTime: '09:00',
+  lockCheckOutBeforeStart: true,
   checkInStartTime: '08:30',
   checkInEndTime: '09:00',
   checkOutStartTime: '17:00',
+  enforceGeofence: true,
+  maxGpsAccuracyMeters: 100,
+  officeLocations: DEFAULT_OFFICE_LOCATIONS.map((o) => ({ ...o })),
+  geofenceExemptEmployeeIds: [],
+  webPushEnabled: true,
+  morningReminderTime: '08:30',
+  eveningReminderTime: '17:00',
+  lastMorningPushDate: null,
+  lastEveningPushDate: null,
   enforceSingleDevicePerDay: true,
   photoRetentionDays: 90,
   updatedAt: '',
@@ -51,8 +111,21 @@ export function toPublicSchedulePolicy(
 ): PublicSchedulePolicy {
   return {
     enforceSchedule: policy.enforceSchedule,
+    lockCheckInWindow: policy.lockCheckInWindow,
+    lateAfterTime: policy.lateAfterTime,
+    lockCheckOutBeforeStart: policy.lockCheckOutBeforeStart,
     checkInStartTime: policy.checkInStartTime,
     checkInEndTime: policy.checkInEndTime,
     checkOutStartTime: policy.checkOutStartTime,
+  };
+}
+
+export function toPublicGeofencePolicy(
+  policy: AttendancePolicyConfig
+): PublicGeofencePolicy {
+  return {
+    enforceGeofence: policy.enforceGeofence,
+    maxGpsAccuracyMeters: policy.maxGpsAccuracyMeters,
+    officeLocations: policy.officeLocations.filter((o) => o.enabled),
   };
 }

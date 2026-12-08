@@ -18,6 +18,7 @@ import {
   type CapturedPhotoResult,
 } from '@/features/attendance/utils/captureAndCompress';
 import { COUNTDOWN_SECONDS } from '@/lib/constants';
+import type { GeofenceEvaluationResult } from '@/lib/geo/geofence';
 import type {
   ApiResponse,
   AttendanceActionType,
@@ -26,10 +27,12 @@ import type {
 } from '@/types/attendance';
 
 interface CameraAutoCaptureProps {
+  employeeId?: string | null;
   fullName: string;
   position: string;
   actionType: AttendanceActionType;
   geo: GeolocationResult;
+  geofenceResult?: GeofenceEvaluationResult | null;
   deviceHash: string;
   timezone: string;
   statusBlockReason?: string | null;
@@ -49,10 +52,12 @@ interface PendingSubmission {
 }
 
 export function CameraAutoCapture({
+  employeeId,
   fullName,
   position,
   actionType,
   geo,
+  geofenceResult,
   deviceHash,
   timezone,
   statusBlockReason,
@@ -191,42 +196,42 @@ export function CameraAutoCapture({
     geo.longitude !== null;
   const isDeviceReady = deviceHash.trim().length >= 12;
   const isCameraReady = isCameraRequested && cameraState === 'live';
+  const geofenceBlockReason =
+    isGpsValid && geofenceResult && !geofenceResult.allowed
+      ? (geofenceResult.reason ?? 'Di luar area kantor.')
+      : null;
+  const effectiveBlockReason = statusBlockReason ?? geofenceBlockReason;
 
-  const missingRequirementMessage = statusBlockReason
-    ? statusBlockReason
+  const missingRequirementMessage = effectiveBlockReason
+    ? effectiveBlockReason
     : !isNameValid
-      ? 'Isi Nama Lengkap terlebih dahulu.'
-      : !isPositionValid
-        ? 'Isi Jabatan terlebih dahulu.'
-        : !isGpsValid
-          ? 'Lokasi belum tercatat — wajib deteksi GPS agar bisa dikirim.'
-          : !isDeviceReady
-            ? 'Menyiapkan identitas perangkat...'
-            : !isCameraRequested
-              ? 'Ketuk "Buka Kamera" untuk mengambil foto langsung.'
-              : cameraState !== 'live'
-                ? 'Menunggu kamera siap...'
-                : null;
+      ? 'Pilih nama karyawan terlebih dahulu.'
+      : !isGpsValid
+        ? 'Lokasi GPS belum tercatat.'
+        : !isDeviceReady
+          ? 'Menyiapkan identitas perangkat...'
+          : !isCameraRequested
+            ? 'Ketuk "Buka Kamera" untuk mengambil foto langsung.'
+            : cameraState !== 'live'
+              ? 'Menunggu kamera siap...'
+              : null;
 
   const canPressSubmit =
     phase === 'ready' &&
-    !statusBlockReason &&
+    !effectiveBlockReason &&
     isNameValid &&
-    isPositionValid &&
     isGpsValid &&
     isDeviceReady &&
     isCameraReady;
 
-  // Bila yang kurang hanya isian nama/jabatan, tombol tetap bisa diklik
-  // (aria-disabled) agar klik menandai dan memfokuskan field yang kurang.
   const isOnlyIdentityMissing =
     phase === 'ready' &&
-    !statusBlockReason &&
+    !effectiveBlockReason &&
     (!isNameValid || !isPositionValid);
 
   const handleStartCapture = async () => {
     if (!canPressSubmit || !videoRef.current) {
-      if (!statusBlockReason) {
+      if (!effectiveBlockReason) {
         if (!isNameValid) {
           onMissingField?.('fullName');
         } else if (!isPositionValid) {
@@ -255,6 +260,7 @@ export function CameraAutoCapture({
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        employeeId: employeeId || undefined,
         fullName: normalizedName,
         position: normalizedPosition,
         actionType,
@@ -262,6 +268,7 @@ export function CameraAutoCapture({
         clientTimezone: timezone,
         latitude: geo.latitude!,
         longitude: geo.longitude!,
+        gpsAccuracy: geo.accuracy ?? undefined,
       }),
     }).then(async (sessionRes) => {
       const sessionJson = (await sessionRes.json()) as ApiResponse<{
@@ -489,13 +496,13 @@ export function CameraAutoCapture({
                 <Camera className="h-6 w-6 text-zinc-700" />
               </div>
               <p className="max-w-xs text-xs text-zinc-500">
-                {statusBlockReason
-                  ? 'Terkunci di luar jadwal absensi.'
-                  : 'Nyalakan kamera untuk mengambil foto.'}
+                {effectiveBlockReason
+                  ? effectiveBlockReason
+                  : 'Nyalakan kamera untuk mengambil foto live.'}
               </p>
               <Button
                 type="button"
-                disabled={Boolean(statusBlockReason)}
+                disabled={Boolean(effectiveBlockReason)}
                 onClick={() => {
                   setErrorMessage(null);
                   setIsCameraRequested(true);
@@ -503,7 +510,7 @@ export function CameraAutoCapture({
                 className="min-h-11 bg-zinc-950 px-5 text-sm font-semibold text-white hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <Camera className="mr-2 h-4 w-4" />
-                {statusBlockReason ? 'Kamera Terkunci' : 'Buka Kamera'}
+                {effectiveBlockReason ? 'Kamera Terkunci' : 'Buka Kamera'}
               </Button>
             </div>
           ) : cameraState === 'permission_denied' ? (

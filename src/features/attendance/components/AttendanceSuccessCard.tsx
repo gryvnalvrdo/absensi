@@ -161,9 +161,20 @@ export function AttendanceSuccessCard({
               Tidak Absen Masuk
             </span>
           ) : (
-            <span className="font-semibold tabular-nums text-zinc-950">
-              {formatTimeId(log.check_in_at, checkInTz)}
-            </span>
+            <div className="flex items-center gap-1.5">
+              {isSummary && log.is_late ? (
+                <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800 ring-1 ring-amber-200">
+                  Terlambat{log.late_minutes ? ` +${log.late_minutes}m` : ''}
+                </span>
+              ) : isSummary && log.status === 'manual_admin' ? (
+                <span className="rounded-full bg-zinc-100 px-2 py-0.5 text-[11px] font-medium text-zinc-700 ring-1 ring-zinc-200">
+                  Admin
+                </span>
+              ) : null}
+              <span className="font-semibold tabular-nums text-zinc-950">
+                {formatTimeId(log.check_in_at, checkInTz)}
+              </span>
+            </div>
           )}
         </div>
 

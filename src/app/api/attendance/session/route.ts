@@ -6,10 +6,12 @@ import {
   hasActualCheckOut,
   isCheckOutOnlyLog,
 } from '@/lib/attendance/dailyState';
-import { loadAttendancePolicy } from '@/lib/attendance/policyStore';
+import {
+  loadAttendancePolicy,
+  toPublicGeofencePolicy,
+} from '@/lib/attendance/policyStore';
 import { evaluateAttendanceScheduleWindow } from '@/lib/attendance/scheduleWindow';
 import {
-  AUTO_REGISTER_LIMIT_PER_24H,
   MAX_ACTIVE_SESSIONS_PER_EMPLOYEE,
   RATE_LIMIT_WINDOW_MS,
   SESSION_RATE_LIMIT_MAX,
@@ -18,6 +20,7 @@ import {
 import { getLocalDateTimeParts } from '@/lib/date/timeHelper';
 import { resolveIndonesianTimezone } from '@/lib/date/timezoneHelper';
 import { isValidCoordinate } from '@/lib/geo/formatCoords';
+import { evaluateGeofence } from '@/lib/geo/geofence';
 import {
   attachDeviceCookie,
   hasOtherEmployeeDeviceConflict,
@@ -38,36 +41,39 @@ import { isSupabaseAdminConfigured } from '@/lib/supabase/env';
 import { fetchAppSettings } from '@/lib/supabase/settingsHelper';
 import type { AttendanceLog, EmployeePublic } from '@/types/attendance';
 
-const sessionSchema = z.object({
-  fullName: z
-    .string()
-    .trim()
-    .min(2, 'Nama lengkap minimal 2 karakter.')
-    .max(120, 'Nama lengkap maksimal 120 karakter.')
-    .regex(/[a-zA-Z]/, 'Nama lengkap harus mengandung huruf yang valid.'),
-  position: z
-    .string()
-    .trim()
-    .min(2, 'Jabatan minimal 2 karakter.')
-    .max(120, 'Jabatan maksimal 120 karakter.'),
-  actionType: z.enum(['check_in', 'check_out'], {
-    error: 'Jenis absensi harus check_in atau check_out.',
-  }),
-  deviceHash: z
-    .string({ error: 'Identitas perangkat belum siap.' })
-    .trim()
-    .min(12, 'Identitas perangkat belum siap. Muat ulang halaman lalu coba lagi.')
-    .max(128),
-  clientTimezone: z.string().trim().max(64).optional(),
-  latitude: z.coerce
-    .number({ error: 'Lokasi GPS wajib terdeteksi sebelum membuka sesi.' })
-    .min(-90)
-    .max(90),
-  longitude: z.coerce
-    .number({ error: 'Lokasi GPS wajib terdeteksi sebelum membuka sesi.' })
-    .min(-180)
-    .max(180),
-});
+const sessionSchema = z
+  .object({
+    employeeId: z.string().uuid('ID anggota tidak valid.').optional(),
+    fullName: z
+      .string()
+      .trim()
+      .min(2, 'Nama lengkap minimal 2 karakter.')
+      .max(120, 'Nama lengkap maksimal 120 karakter.')
+      .regex(/[a-zA-Z]/, 'Nama lengkap harus mengandung huruf yang valid.')
+      .optional(),
+    position: z.string().trim().max(120).optional(),
+    actionType: z.enum(['check_in', 'check_out'], {
+      error: 'Jenis absensi harus check_in atau check_out.',
+    }),
+    deviceHash: z
+      .string({ error: 'Identitas perangkat belum siap.' })
+      .trim()
+      .min(12, 'Identitas perangkat belum siap. Muat ulang halaman lalu coba lagi.')
+      .max(128),
+    clientTimezone: z.string().trim().max(64).optional(),
+    latitude: z.coerce
+      .number({ error: 'Lokasi GPS wajib terdeteksi sebelum membuka sesi.' })
+      .min(-90)
+      .max(90),
+    longitude: z.coerce
+      .number({ error: 'Lokasi GPS wajib terdeteksi sebelum membuka sesi.' })
+      .min(-180)
+      .max(180),
+    gpsAccuracy: z.coerce.number().min(0).max(50_000).optional(),
+  })
+  .refine((v) => Boolean(v.employeeId || v.fullName), {
+    message: 'Pilih nama anggota terlebih dahulu.',
+  });
 
 export async function POST(request: Request) {
   if (!isSameOriginRequest(request)) {
@@ -128,20 +134,24 @@ export async function POST(request: Request) {
   const { cookieId, isNew } = resolveOrCreateDeviceCookie(request);
   const existingCookieId = isNew ? null : cookieId;
 
-  const normalizedName = normalizePersonText(parsed.data.fullName);
-  const normalizedPosition = normalizePersonText(parsed.data.position);
+  const normalizedName = parsed.data.fullName
+    ? normalizePersonText(parsed.data.fullName)
+    : '';
 
-  if (normalizedName.length < 2 || !isAllowedPersonName(normalizedName)) {
+  if (!parsed.data.employeeId && (normalizedName.length < 2 || !isAllowedPersonName(normalizedName))) {
     return apiError(PERSON_NAME_RULE_MESSAGE, 400);
-  }
-  if (normalizedPosition.length < 2) {
-    return apiError('Jabatan minimal 2 karakter.', 400);
   }
 
   try {
     const adminClient = createAdminSupabaseClient();
     const [existingResult, settings, policy] = await Promise.all([
-      findEmployeeByNormalizedName(adminClient, normalizedName),
+      parsed.data.employeeId
+        ? adminClient
+            .from('employees')
+            .select('id, full_name, position, is_active')
+            .eq('id', parsed.data.employeeId)
+            .maybeSingle()
+        : findEmployeeByNormalizedName(adminClient, normalizedName),
       fetchAppSettings(),
       loadAttendancePolicy(),
     ]);
@@ -191,52 +201,33 @@ export async function POST(request: Request) {
       );
     }
 
-    let employeeRecord = existingResult.data;
+    const employeeRecord = existingResult.data;
 
     if (!employeeRecord) {
-      // Batas total pendaftaran otomatis agar request anonim tidak bisa
-      // menambah baris anggota tanpa batas.
-      const registrationWindowStart = new Date(
-        now.getTime() - 24 * 60 * 60 * 1000
-      ).toISOString();
-      const { count: recentRegistrations, error: registrationCountErr } =
-        await adminClient
-          .from('employees')
-          .select('id', { count: 'exact', head: true })
-          .gte('created_at', registrationWindowStart);
-
-      if (registrationCountErr) {
-        return apiError('Gagal memeriksa data anggota.', 500);
-      }
-
-      if ((recentRegistrations ?? 0) >= AUTO_REGISTER_LIMIT_PER_24H) {
-        return apiError(
-          'Pendaftaran anggota baru sedang dibatasi. Silakan hubungi Admin.',
-          429
-        );
-      }
-
-      const { data: createdEmp, error: createEmpErr } = await adminClient
-        .from('employees')
-        .insert({
-          full_name: normalizedName,
-          position: normalizedPosition,
-          is_active: true,
-        })
-        .select('id, full_name, position, is_active')
-        .single();
-
-      if (createEmpErr || !createdEmp) {
-        return apiError('Gagal mendaftarkan identitas anggota.', 500);
-      }
-      employeeRecord = {
-        id: createdEmp.id as string,
-        full_name: createdEmp.full_name as string,
-        position: createdEmp.position as string,
-        is_active: createdEmp.is_active as boolean,
-      };
+      return apiError(
+        'Nama Anda tidak terdaftar dalam daftar absensi. Hubungi Admin HRD.',
+        403
+      );
     } else if (!employeeRecord.is_active) {
       return apiError('Anggota sedang dinonaktifkan oleh Admin.', 403);
+    }
+
+    // 3. Validasi geofencing lokasi kantor di server
+    const isExempt = policy.geofenceExemptEmployeeIds.includes(
+      employeeRecord.id as string
+    );
+    const geoEval = evaluateGeofence({
+      latitude: parsed.data.latitude,
+      longitude: parsed.data.longitude,
+      gpsAccuracy: parsed.data.gpsAccuracy,
+      policy: toPublicGeofencePolicy(policy),
+      isExempt,
+    });
+    if (!geoEval.allowed) {
+      return apiError(
+        geoEval.reason ?? 'Anda berada di luar jangkauan lokasi kantor.',
+        403
+      );
     }
 
     const { data: todayLogRaw, error: logError } = await adminClient
@@ -360,9 +351,10 @@ export async function POST(request: Request) {
     });
 
     const employeePublic: EmployeePublic = {
-      id: employeeRecord.id,
-      full_name: employeeRecord.full_name,
-      position: employeeRecord.position,
+      id: employeeRecord.id as string,
+      full_name: employeeRecord.full_name as string,
+      position: employeeRecord.position as string,
+      geofence_exempt: isExempt,
     };
 
     const response = apiOk({

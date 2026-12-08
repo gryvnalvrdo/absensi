@@ -6,9 +6,13 @@ import {
 } from '@/lib/attendance/dailyState';
 import {
   loadAttendancePolicy,
+  toPublicGeofencePolicy,
   toPublicSchedulePolicy,
 } from '@/lib/attendance/policyStore';
-import { getScheduleWindowSnapshot } from '@/lib/attendance/scheduleWindow';
+import {
+  evaluateCheckInLateness,
+  getScheduleWindowSnapshot,
+} from '@/lib/attendance/scheduleWindow';
 import { RATE_LIMIT_WINDOW_MS } from '@/lib/constants';
 import {
   calculateWorkDurationMinutes,
@@ -119,6 +123,7 @@ export async function GET(request: Request) {
       ...toPublicOfficeSettings(settings),
       office_name: policy.companyName,
       schedulePolicy: toPublicSchedulePolicy(policy),
+      geofencePolicy: toPublicGeofencePolicy(policy),
     };
     const now = new Date();
     const { cookieId, isNew } = resolveOrCreateDeviceCookie(request);
@@ -153,24 +158,6 @@ export async function GET(request: Request) {
     const employeeRow = employeeLookup.data;
 
     if (!employeeRow) {
-      const deviceUsedByOther =
-        policy.enforceSingleDevicePerDay && (clientHash || cookieToCheck)
-          ? await hasOtherEmployeeDeviceConflict(
-              adminClient,
-              dateStr,
-              null,
-              clientHash,
-              cookieToCheck
-            )
-          : false;
-
-      const newEmpCanSubmit = !deviceUsedByOther && schedule.checkInOpen;
-      const newEmpBlockReason = deviceUsedByOther
-        ? 'Perangkat ini sudah digunakan untuk absensi anggota lain hari ini. Satu perangkat hanya dapat digunakan oleh 1 anggota per hari untuk mencegah titip absen.'
-        : !schedule.checkInOpen
-          ? schedule.checkInReason
-          : null;
-
       const payload: AttendanceStatusResponse = {
         found: false,
         employee: null,
@@ -178,9 +165,9 @@ export async function GET(request: Request) {
         phase: 'needs_check_in',
         completionStatus: 'absent',
         effectiveTimezone,
-        actionType: 'check_in',
-        canSubmit: newEmpCanSubmit,
-        blockReason: newEmpBlockReason,
+        actionType: null,
+        canSubmit: false,
+        blockReason: 'Nama Anda tidak terdaftar dalam daftar absensi aktif.',
         schedule: {
           checkInOpen: schedule.checkInOpen,
           checkOutOpen: schedule.checkOutOpen,
@@ -314,6 +301,15 @@ export async function GET(request: Request) {
         )
       : null;
 
+    const lateness =
+      rawLog && !checkOutOnly && rawLog.status !== 'manual_admin'
+        ? evaluateCheckInLateness(
+            rawLog.check_in_at,
+            checkInTz ?? effectiveTimezone,
+            policy.lateAfterTime
+          )
+        : { isLate: false, lateMinutes: 0 };
+
     const todayLogSummary: PublicTodayLogSummary | null = rawLog
       ? {
           id: rawLog.id,
@@ -321,6 +317,12 @@ export async function GET(request: Request) {
           check_in_at: rawLog.check_in_at,
           check_out_at: rawLog.check_out_at,
           is_check_out_only: checkOutOnly,
+          status: rawLog.status,
+          is_late:
+            !checkOutOnly &&
+            rawLog.status !== 'manual_admin' &&
+            (rawLog.status === 'late' || lateness.isLate),
+          late_minutes: lateness.lateMinutes,
           check_in_timezone: checkInTz,
           check_out_timezone: checkOutTz,
         }
@@ -337,6 +339,9 @@ export async function GET(request: Request) {
         id: employeeRow.id as string,
         full_name: employeeRow.full_name as string,
         position: employeeRow.position as string,
+        geofence_exempt: policy.geofenceExemptEmployeeIds.includes(
+          employeeRow.id as string
+        ),
       } satisfies EmployeePublic,
       settings: publicSettings,
       phase,

@@ -15,9 +15,9 @@ export function DailyCompletionBadge({
       );
     case 'check_in_only':
       return (
-        <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-xs font-medium text-amber-800">
-          <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
-          Masuk Saja
+        <span className="inline-flex items-center gap-1.5 rounded-full border border-sky-200 bg-sky-50 px-2.5 py-0.5 text-xs font-medium text-sky-800">
+          <span className="h-1.5 w-1.5 rounded-full bg-sky-500" />
+          Sudah Masuk
         </span>
       );
     case 'check_out_only':
@@ -35,4 +35,20 @@ export function DailyCompletionBadge({
         </span>
       );
   }
+}
+
+export function LatenessBadge({ lateMinutes }: { lateMinutes?: number }) {
+  return (
+    <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
+      Terlambat{lateMinutes && lateMinutes > 0 ? ` +${lateMinutes}m` : ''}
+    </span>
+  );
+}
+
+export function ManualAdminBadge() {
+  return (
+    <span className="inline-flex items-center gap-1 rounded-full border border-zinc-200 bg-zinc-100 px-2 py-0.5 text-[11px] font-medium text-zinc-700">
+      Absen Admin
+    </span>
+  );
 }

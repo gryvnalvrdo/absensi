@@ -312,7 +312,7 @@ export function TelegramManagerClient() {
   };
 
   const handleSendNow = async (
-    type: 'morning' | 'all',
+    type: 'morning' | 'evening' | 'all',
     chatId?: string
   ) => {
     const key = chatId ? `${type}:${chatId}` : type;
@@ -503,15 +503,15 @@ export function TelegramManagerClient() {
           <Button
             type="button"
             disabled={sendingType !== null || loading}
-            onClick={() => void handleSendNow('all')}
+            onClick={() => void handleSendNow('evening')}
             className="h-9 rounded-lg bg-[#18181B] px-3.5 text-xs font-semibold text-white hover:bg-zinc-800"
           >
-            {sendingType === 'all' ? (
+            {sendingType === 'evening' ? (
               <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
             ) : (
               <Send className="mr-1.5 h-3.5 w-3.5" />
             )}
-            Kirim Harian
+            Kirim Ringkas
           </Button>
         </div>
       </div>

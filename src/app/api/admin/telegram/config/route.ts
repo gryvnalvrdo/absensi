@@ -42,7 +42,7 @@ async function buildConfigPayload() {
   const config = await loadTelegramConfig();
   const [morningSummary, eveningSummary] = await Promise.all([
     buildDailyTelegramSummary(undefined, 'morning', config),
-    buildDailyTelegramSummary(undefined, 'all', config),
+    buildDailyTelegramSummary(undefined, 'evening', config),
   ]);
 
   return {
@@ -134,7 +134,7 @@ export async function PUT(request: Request) {
 
     const [morningSummary, eveningSummary] = await Promise.all([
       buildDailyTelegramSummary(undefined, 'morning', updated),
-      buildDailyTelegramSummary(undefined, 'all', updated),
+      buildDailyTelegramSummary(undefined, 'evening', updated),
     ]);
 
     return apiOk({

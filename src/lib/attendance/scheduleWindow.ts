@@ -10,8 +10,8 @@ import {
 import type { AttendanceActionType } from '@/types/attendance';
 
 export const CHECK_IN_START_SECONDS = 8 * 3600 + 30 * 60; // 08:30:00
-export const CHECK_IN_END_SECONDS = 9 * 3600 + 59; // 09:00:59 (menit 09:00 masih diterima)
-export const CHECK_IN_GRACE_END_SECONDS = 9 * 3600 + 149; // 09:02:29 (toleransi selesai countdown/upload)
+export const CHECK_IN_END_SECONDS = 9 * 3600 + 59; // 09:00:59
+export const CHECK_IN_GRACE_END_SECONDS = 9 * 3600 + 149; // 09:02:29
 export const CHECK_OUT_START_SECONDS = 17 * 3600; // 17:00:00
 
 export interface ScheduleEvaluationResult {
@@ -50,8 +50,54 @@ export function formatWaitDurationId(remainingSeconds: number): string {
   return `${minutes} menit lagi`;
 }
 
+export function evaluateCheckInLateness(
+  checkInAt: Date | string,
+  timezone: string,
+  lateAfterTime = DEFAULT_ATTENDANCE_POLICY.lateAfterTime
+): { isLate: boolean; lateMinutes: number } {
+  const date = typeof checkInAt === 'string' ? new Date(checkInAt) : checkInAt;
+  if (Number.isNaN(date.getTime())) {
+    return { isLate: false, lateMinutes: 0 };
+  }
+  const cutoffSec =
+    parseClockToSeconds(lateAfterTime) ?? 9 * 3600;
+  const { timeSeconds } = getLocalDateTimeParts(date, timezone);
+  const lateMinutes = Math.floor((timeSeconds - cutoffSec) / 60);
+  if (lateMinutes >= 1) {
+    return { isLate: true, lateMinutes };
+  }
+  return { isLate: false, lateMinutes: 0 };
+}
+
+export function buildIsoTimestampInTimezone(
+  dateStr: string,
+  hhmm: string,
+  timezone: string
+): string {
+  const safeTime = parseClockToSeconds(hhmm) !== null ? hhmm.trim() : '09:00';
+  const offset =
+    timezone === 'Asia/Jakarta'
+      ? '+07:00'
+      : timezone === 'Asia/Jayapura'
+        ? '+09:00'
+        : '+08:00';
+  return new Date(`${dateStr}T${safeTime}:00${offset}`).toISOString();
+}
+
 function resolveScheduleBounds(policy?: Partial<PublicSchedulePolicy>) {
-  const enforce = policy?.enforceSchedule ?? DEFAULT_ATTENDANCE_POLICY.enforceSchedule;
+  const enforce =
+    policy?.enforceSchedule ?? DEFAULT_ATTENDANCE_POLICY.enforceSchedule;
+  const lockCheckInWindow =
+    policy?.lockCheckInWindow ?? DEFAULT_ATTENDANCE_POLICY.lockCheckInWindow;
+  const lockCheckOutBeforeStart =
+    policy?.lockCheckOutBeforeStart ??
+    DEFAULT_ATTENDANCE_POLICY.lockCheckOutBeforeStart;
+
+  const lateAfterTime =
+    policy?.lateAfterTime && parseClockToSeconds(policy.lateAfterTime) !== null
+      ? policy.lateAfterTime
+      : DEFAULT_ATTENDANCE_POLICY.lateAfterTime;
+
   const checkInStartTime =
     policy?.checkInStartTime &&
     parseClockToSeconds(policy.checkInStartTime) !== null
@@ -78,6 +124,9 @@ function resolveScheduleBounds(policy?: Partial<PublicSchedulePolicy>) {
 
   return {
     enforce,
+    lockCheckInWindow,
+    lockCheckOutBeforeStart,
+    lateAfterTime,
     checkInStartTime,
     checkInEndTime,
     checkOutStartTime,
@@ -113,6 +162,16 @@ export function evaluateAttendanceScheduleWindow(
   const tzLabel = getTimezoneShortLabel(timezone);
 
   if (actionType === 'check_in') {
+    if (!bounds.lockCheckInWindow) {
+      return {
+        allowed: true,
+        reason: null,
+        windowLabel: `Tepat waktu ≤ ${bounds.lateAfterTime}`,
+        opensInSeconds: null,
+        waitText: null,
+      };
+    }
+
     const windowLabel = `${bounds.checkInStartTime} – ${bounds.checkInEndTime}`;
     const endLimit = options?.allowCheckInSubmitGrace
       ? bounds.checkInGraceEndSec
@@ -150,6 +209,16 @@ export function evaluateAttendanceScheduleWindow(
   }
 
   const outLabel = `Mulai ${bounds.checkOutStartTime}`;
+  if (!bounds.lockCheckOutBeforeStart) {
+    return {
+      allowed: true,
+      reason: null,
+      windowLabel: 'Fleksibel',
+      opensInSeconds: null,
+      waitText: null,
+    };
+  }
+
   if (timeSeconds < bounds.checkOutStartSec) {
     const remaining = bounds.checkOutStartSec - timeSeconds;
     const waitText = formatWaitDurationId(remaining);

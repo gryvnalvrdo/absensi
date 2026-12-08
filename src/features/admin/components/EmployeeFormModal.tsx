@@ -33,6 +33,9 @@ function EmployeeFormBody({
 }) {
   const [fullName, setFullName] = useState(editingEmployee?.full_name ?? '');
   const [position, setPosition] = useState(editingEmployee?.position ?? '');
+  const [geofenceExempt, setGeofenceExempt] = useState(
+    Boolean(editingEmployee?.geofence_exempt)
+  );
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -51,10 +54,12 @@ function EmployeeFormBody({
                 id: editingEmployee!.id,
                 fullName: fullName.trim(),
                 position: position.trim(),
+                geofenceExempt,
               }
             : {
                 fullName: fullName.trim(),
                 position: position.trim(),
+                geofenceExempt,
               }
         ),
       });
@@ -96,6 +101,26 @@ function EmployeeFormBody({
           placeholder="Contoh: Staf Operasional"
           required
         />
+      </div>
+
+      <div className="flex items-center justify-between rounded-lg border border-zinc-200 px-3 py-2.5">
+        <div>
+          <p className="text-xs font-medium text-zinc-900">Bebas Lokasi Kantor</p>
+          <p className="text-[11px] text-zinc-500">
+            Aktifkan untuk karyawan lapangan atau luar cabang
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => setGeofenceExempt((prev) => !prev)}
+          className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+            geofenceExempt
+              ? 'bg-sky-600 text-white'
+              : 'bg-zinc-100 text-zinc-600'
+          }`}
+        >
+          {geofenceExempt ? 'Ya' : 'Tidak'}
+        </button>
       </div>
 
       {error && (

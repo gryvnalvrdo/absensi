@@ -6,6 +6,7 @@ import {
   ExternalLink,
   Eye,
   MapPin,
+  UserCheck,
   ZoomIn,
 } from 'lucide-react';
 import { cn } from 'cn';
@@ -17,7 +18,11 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import { DailyCompletionBadge } from '@/components/shared/StatusBadge';
+import {
+  DailyCompletionBadge,
+  LatenessBadge,
+  ManualAdminBadge,
+} from '@/components/shared/StatusBadge';
 import { CHECK_OUT_ONLY_MARKER } from '@/lib/attendance/dailyState';
 import { formatTimeId, formatWorkDurationId } from '@/lib/date/timeHelper';
 import type {
@@ -33,9 +38,16 @@ interface AttendanceTableProps {
     row: DailyAttendanceRow,
     tab: 'check_in' | 'check_out'
   ) => void;
+  onManualCheckIn?: (row: DailyAttendanceRow) => void;
 }
 
-// Penanda "[Tanpa Absen Masuk]" tidak dihitung karena sudah tampil sebagai status "Pulang Saja".
+function getInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return '?';
+  if (parts.length === 1) return parts[0]!.slice(0, 2).toUpperCase();
+  return `${parts[0]![0] ?? ''}${parts[parts.length - 1]![0] ?? ''}`.toUpperCase();
+}
+
 function getAnomalySummary(note: string | null | undefined): string | null {
   if (!note) return null;
   const parts = note
@@ -60,7 +72,7 @@ function AnomalyBadge({ summary }: { summary: string }) {
   return (
     <span
       title={summary}
-      className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-800"
+      className="inline-flex items-center gap-1 rounded-full border border-red-200 bg-red-50 px-2 py-0.5 text-[11px] font-medium text-red-700"
     >
       <AlertTriangle className="h-3 w-3 shrink-0" />
       Anomali
@@ -118,14 +130,41 @@ function DetailButton({
   );
 }
 
+function ManualCheckInButton({
+  employeeName,
+  onClick,
+  className,
+}: {
+  employeeName: string;
+  onClick: () => void;
+  className?: string;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-label={`Absenkan ${employeeName}`}
+      className={cn(
+        'inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-zinc-800 outline-none hover:border-zinc-300 hover:bg-zinc-50 focus-visible:ring-3 focus-visible:ring-ring/50',
+        className
+      )}
+    >
+      <UserCheck className="h-3.5 w-3.5 text-emerald-600" />
+      Absenkan
+    </button>
+  );
+}
+
 function LocationSummary({
   label,
+  officeName,
   locationName,
   dms,
   lat,
   lng,
 }: {
   label?: string;
+  officeName?: string | null;
   locationName: string | null;
   dms: string | null;
   lat: number | null;
@@ -135,28 +174,30 @@ function LocationSummary({
     return null;
   }
 
+  const displayText = officeName ?? locationName ?? dms;
+
   return (
-    <div className="max-w-[230px] space-y-0.5 text-xs">
-      <div className="flex items-center gap-1 text-zinc-700">
-        {label && (
-          <span className="shrink-0 font-medium text-zinc-500">{label}:</span>
-        )}
-        <p className="truncate font-medium" title={locationName ?? dms ?? ''}>
-          {locationName ?? dms}
-        </p>
-      </div>
-      <div className="flex items-center gap-2 text-[10px] text-zinc-500">
-        {dms && <span className="truncate font-mono">{dms}</span>}
-        <a
-          href={`https://www.google.com/maps?q=${lat},${lng}`}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="inline-flex shrink-0 items-center gap-0.5 font-medium text-zinc-600 underline decoration-zinc-300 underline-offset-2 hover:text-zinc-950"
-        >
-          Peta
-          <ExternalLink className="h-2.5 w-2.5" />
-        </a>
-      </div>
+    <div className="flex items-center gap-1.5 text-xs">
+      {label && (
+        <span className="shrink-0 text-[11px] font-medium text-zinc-400">
+          {label}:
+        </span>
+      )}
+      <p
+        className="max-w-[200px] truncate font-medium text-zinc-700"
+        title={displayText ?? ''}
+      >
+        {displayText}
+      </p>
+      <a
+        href={`https://www.google.com/maps?q=${lat},${lng}`}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="inline-flex shrink-0 items-center gap-0.5 text-[11px] font-medium text-zinc-500 underline decoration-zinc-300 underline-offset-2 hover:text-zinc-950"
+      >
+        Peta
+        <ExternalLink className="h-2.5 w-2.5" />
+      </a>
     </div>
   );
 }
@@ -179,7 +220,7 @@ function PhotoThumbnail({
       type="button"
       onClick={onClick}
       title={caption}
-      className="group relative flex min-h-11 min-w-11 flex-col items-center justify-center gap-0.5 rounded-lg outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+      className="group relative flex min-h-10 min-w-10 flex-col items-center justify-center gap-0.5 rounded-lg outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
     >
       <div className="relative h-9 w-9 overflow-hidden rounded-lg border border-zinc-200 bg-zinc-100 transition-all duration-150 group-hover:scale-105 group-hover:border-zinc-400">
         {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -206,6 +247,7 @@ export function AttendanceTable({
   fallbackTimezone,
   recentlyUpdatedIds,
   onPreviewPhoto,
+  onManualCheckIn,
 }: AttendanceTableProps) {
   return (
     <div>
@@ -222,6 +264,11 @@ export function AttendanceTable({
             const checkOutTz = row.check_out_timezone ?? checkInTz;
             const isRecent = recentlyUpdatedIds?.has(employee.id) ?? false;
             const anomalySummary = getAnomalySummary(log?.anomaly_note);
+            const isManualIn =
+              log?.status === 'manual_admin' && status !== 'check_out_only';
+            const canManualIn =
+              Boolean(onManualCheckIn) &&
+              (status === 'absent' || status === 'check_out_only');
 
             return (
               <div
@@ -231,21 +278,33 @@ export function AttendanceTable({
                 }`}
               >
                 <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <div className="flex items-center gap-1.5">
-                      <p className="font-semibold text-zinc-950">
-                        {employee.full_name}
-                      </p>
-                      {isRecent && (
-                        <span className="rounded-full bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-800">
-                          Baru
-                        </span>
-                      )}
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-zinc-100 text-xs font-bold text-zinc-700">
+                      {getInitials(employee.full_name)}
                     </div>
-                    <p className="text-xs text-zinc-500">{employee.position}</p>
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <p className="truncate font-semibold text-zinc-950">
+                          {employee.full_name}
+                        </p>
+                        {isRecent && (
+                          <span className="rounded-full bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-800">
+                            Baru
+                          </span>
+                        )}
+                      </div>
+                      <p className="truncate text-xs text-zinc-500">
+                        {employee.position}
+                      </p>
+                    </div>
                   </div>
+
                   <div className="flex shrink-0 flex-col items-end gap-1">
                     <DailyCompletionBadge status={status} />
+                    {log?.is_late && (
+                      <LatenessBadge lateMinutes={log.late_minutes} />
+                    )}
+                    {isManualIn && <ManualAdminBadge />}
                     {anomalySummary && <AnomalyBadge summary={anomalySummary} />}
                   </div>
                 </div>
@@ -282,7 +341,9 @@ export function AttendanceTable({
                     <div className="flex items-start gap-1.5 text-xs text-zinc-500">
                       <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-zinc-400" />
                       <span className="truncate">
-                        {log.check_out_location_name ??
+                        {log.check_out_office_name ??
+                          log.check_in_office_name ??
+                          log.check_out_location_name ??
                           log.check_in_location_name ??
                           log.check_out_dms ??
                           log.check_in_dms}
@@ -290,37 +351,42 @@ export function AttendanceTable({
                     </div>
                   )}
 
-                {log && (
-                  <div className="flex items-center justify-end gap-2 pt-0.5">
-                    {log.check_in_photo_url || log.check_out_photo_url ? (
-                      <>
-                        <PhotoThumbnail
-                          url={log.check_in_photo_url}
-                          alt={`Foto masuk ${employee.full_name}`}
-                          caption="Masuk"
-                          onClick={() => onPreviewPhoto(row, 'check_in')}
-                        />
-                        <PhotoThumbnail
-                          url={log.check_out_photo_url}
-                          alt={`Foto pulang ${employee.full_name}`}
-                          caption="Pulang"
-                          onClick={() => onPreviewPhoto(row, 'check_out')}
-                        />
-                      </>
-                    ) : (
-                      <DetailButton
-                        employeeName={employee.full_name}
-                        onClick={() =>
-                          onPreviewPhoto(
-                            row,
-                            status === 'check_out_only' ? 'check_out' : 'check_in'
-                          )
-                        }
-                        className="min-h-11 px-3.5"
+                <div className="flex items-center justify-end gap-2 pt-0.5">
+                  {canManualIn && onManualCheckIn && (
+                    <ManualCheckInButton
+                      employeeName={employee.full_name}
+                      onClick={() => onManualCheckIn(row)}
+                      className="h-10 px-3"
+                    />
+                  )}
+                  {log && (log.check_in_photo_url || log.check_out_photo_url) ? (
+                    <>
+                      <PhotoThumbnail
+                        url={log.check_in_photo_url}
+                        alt={`Foto masuk ${employee.full_name}`}
+                        caption="Masuk"
+                        onClick={() => onPreviewPhoto(row, 'check_in')}
                       />
-                    )}
-                  </div>
-                )}
+                      <PhotoThumbnail
+                        url={log.check_out_photo_url}
+                        alt={`Foto pulang ${employee.full_name}`}
+                        caption="Pulang"
+                        onClick={() => onPreviewPhoto(row, 'check_out')}
+                      />
+                    </>
+                  ) : log ? (
+                    <DetailButton
+                      employeeName={employee.full_name}
+                      onClick={() =>
+                        onPreviewPhoto(
+                          row,
+                          status === 'check_out_only' ? 'check_out' : 'check_in'
+                        )
+                      }
+                      className="h-10 px-3"
+                    />
+                  ) : null}
+                </div>
               </div>
             );
           })
@@ -345,7 +411,7 @@ export function AttendanceTable({
                 Lokasi
               </TableHead>
               <TableHead className="text-right text-[11px] font-semibold tracking-wider text-zinc-500 uppercase">
-                Foto
+                Aksi
               </TableHead>
             </TableRow>
           </TableHeader>
@@ -366,6 +432,11 @@ export function AttendanceTable({
                 const checkOutTz = row.check_out_timezone ?? checkInTz;
                 const isRecent = recentlyUpdatedIds?.has(employee.id) ?? false;
                 const anomalySummary = getAnomalySummary(log?.anomaly_note);
+                const isManualIn =
+                  log?.status === 'manual_admin' && status !== 'check_out_only';
+                const canManualIn =
+                  Boolean(onManualCheckIn) &&
+                  (status === 'absent' || status === 'check_out_only');
 
                 return (
                   <TableRow
@@ -375,26 +446,35 @@ export function AttendanceTable({
                     }`}
                   >
                     <TableCell>
-                      <div>
-                        <div className="flex items-center gap-1.5">
-                          <p className="font-semibold text-zinc-950">
-                            {employee.full_name}
-                          </p>
-                          {isRecent && (
-                            <span className="rounded-full bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-800">
-                              Baru
-                            </span>
-                          )}
+                      <div className="flex items-center gap-3">
+                        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-zinc-100 text-[11px] font-bold text-zinc-700">
+                          {getInitials(employee.full_name)}
                         </div>
-                        <p className="mt-0.5 text-xs text-zinc-500">
-                          {employee.position}
-                        </p>
+                        <div>
+                          <div className="flex items-center gap-1.5">
+                            <p className="font-semibold text-zinc-950">
+                              {employee.full_name}
+                            </p>
+                            {isRecent && (
+                              <span className="rounded-full bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-800">
+                                Baru
+                              </span>
+                            )}
+                          </div>
+                          <p className="mt-0.5 text-xs text-zinc-500">
+                            {employee.position}
+                          </p>
+                        </div>
                       </div>
                     </TableCell>
 
                     <TableCell>
-                      <div className="flex flex-col items-start gap-1">
+                      <div className="flex flex-wrap items-center gap-1">
                         <DailyCompletionBadge status={status} />
+                        {log?.is_late && (
+                          <LatenessBadge lateMinutes={log.late_minutes} />
+                        )}
+                        {isManualIn && <ManualAdminBadge />}
                         {anomalySummary && (
                           <AnomalyBadge summary={anomalySummary} />
                         )}
@@ -403,7 +483,7 @@ export function AttendanceTable({
 
                     <TableCell>
                       {!log ? (
-                        <span className="text-xs text-zinc-500">-</span>
+                        <span className="text-xs text-zinc-400">-</span>
                       ) : (
                         <div className="space-y-1">
                           <div className="flex flex-wrap items-center gap-1.5 text-sm font-medium tabular-nums text-zinc-900">
@@ -417,7 +497,7 @@ export function AttendanceTable({
                               {log.check_out_at ? (
                                 formatTimeId(log.check_out_at, checkOutTz)
                               ) : (
-                                <span className="text-xs font-normal text-zinc-500">
+                                <span className="text-xs font-normal text-zinc-400">
                                   -
                                 </span>
                               )}
@@ -436,11 +516,12 @@ export function AttendanceTable({
 
                     <TableCell>
                       {!log ? (
-                        <span className="text-xs text-zinc-500">-</span>
+                        <span className="text-xs text-zinc-400">-</span>
                       ) : (
                         <div className="space-y-1">
                           <LocationSummary
                             label={status === 'complete' ? 'Masuk' : undefined}
+                            officeName={log.check_in_office_name}
                             locationName={log.check_in_location_name}
                             dms={log.check_in_dms}
                             lat={log.check_in_latitude}
@@ -448,6 +529,7 @@ export function AttendanceTable({
                           />
                           <LocationSummary
                             label={status === 'complete' ? 'Pulang' : undefined}
+                            officeName={log.check_out_office_name}
                             locationName={log.check_out_location_name}
                             dms={log.check_out_dms}
                             lat={log.check_out_latitude}
@@ -455,45 +537,53 @@ export function AttendanceTable({
                           />
                           {log.check_in_latitude === null &&
                             log.check_out_latitude === null && (
-                              <span className="text-xs text-zinc-500">-</span>
+                              <span className="text-xs text-zinc-400">
+                                {isManualIn ? 'Tanpa GPS (Admin)' : '-'}
+                              </span>
                             )}
                         </div>
                       )}
                     </TableCell>
 
                     <TableCell className="text-right">
-                      {!log ? (
-                        <span className="text-xs text-zinc-500">-</span>
-                      ) : (
-                        <div className="inline-flex items-center justify-end gap-2">
-                          <PhotoThumbnail
-                            url={log.check_in_photo_url}
-                            alt={`Foto masuk ${employee.full_name}`}
-                            caption="Masuk"
-                            onClick={() => onPreviewPhoto(row, 'check_in')}
+                      <div className="inline-flex items-center justify-end gap-2">
+                        {canManualIn && onManualCheckIn && (
+                          <ManualCheckInButton
+                            employeeName={employee.full_name}
+                            onClick={() => onManualCheckIn(row)}
                           />
-                          <PhotoThumbnail
-                            url={log.check_out_photo_url}
-                            alt={`Foto pulang ${employee.full_name}`}
-                            caption="Pulang"
-                            onClick={() => onPreviewPhoto(row, 'check_out')}
-                          />
-                          {!log.check_in_photo_url &&
-                            !log.check_out_photo_url && (
-                              <DetailButton
-                                employeeName={employee.full_name}
-                                onClick={() =>
-                                  onPreviewPhoto(
-                                    row,
-                                    status === 'check_out_only'
-                                      ? 'check_out'
-                                      : 'check_in'
-                                  )
-                                }
-                              />
-                            )}
-                        </div>
-                      )}
+                        )}
+                        {log && (
+                          <>
+                            <PhotoThumbnail
+                              url={log.check_in_photo_url}
+                              alt={`Foto masuk ${employee.full_name}`}
+                              caption="Masuk"
+                              onClick={() => onPreviewPhoto(row, 'check_in')}
+                            />
+                            <PhotoThumbnail
+                              url={log.check_out_photo_url}
+                              alt={`Foto pulang ${employee.full_name}`}
+                              caption="Pulang"
+                              onClick={() => onPreviewPhoto(row, 'check_out')}
+                            />
+                            {!log.check_in_photo_url &&
+                              !log.check_out_photo_url && (
+                                <DetailButton
+                                  employeeName={employee.full_name}
+                                  onClick={() =>
+                                    onPreviewPhoto(
+                                      row,
+                                      status === 'check_out_only'
+                                        ? 'check_out'
+                                        : 'check_in'
+                                    )
+                                  }
+                                />
+                              )}
+                          </>
+                        )}
+                      </div>
                     </TableCell>
                   </TableRow>
                 );

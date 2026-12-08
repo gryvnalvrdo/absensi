@@ -154,8 +154,7 @@ function PhotoStage({ url, alt }: { url: string; alt: string }) {
           />
         </button>
       </div>
-      <div className="flex items-center justify-between text-xs text-zinc-500">
-        <span>Klik foto untuk perbesar / perkecil</span>
+      <div className="flex justify-end text-xs text-zinc-500">
         <a
           href={url}
           target="_blank"
@@ -236,6 +235,15 @@ export function PhotoPreviewModal({
                     url={log.check_in_photo_url}
                     alt={`Foto masuk ${log.employee.full_name}`}
                   />
+                ) : log.status === 'manual_admin' ? (
+                  <div className="rounded-xl border border-dashed border-zinc-200 bg-zinc-50 p-5 text-center text-xs text-zinc-600">
+                    <p className="font-semibold text-zinc-800">
+                      Diabsenkan oleh Admin tanpa foto
+                    </p>
+                    {log.admin_note && (
+                      <p className="mt-1 text-zinc-500">{log.admin_note}</p>
+                    )}
+                  </div>
                 ) : (
                   <div className="rounded-xl border border-dashed border-zinc-200 bg-zinc-50 p-6 text-center text-xs text-zinc-500">
                     Tidak ada foto masuk.

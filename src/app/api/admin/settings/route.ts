@@ -6,6 +6,7 @@ import {
   loadAttendancePolicy,
   saveAttendancePolicy,
 } from '@/lib/attendance/policyStore';
+import { loadPushSubscribers } from '@/lib/push/pushStore';
 import { broadcastAttendanceChange } from '@/lib/realtime/broadcast';
 import { requireAdmin } from '@/lib/security/authGuard';
 import { isSameOriginRequest } from '@/lib/security/originCheck';
@@ -17,6 +18,19 @@ const clockFieldSchema = z
     message: 'Format jam harus HH:MM (contoh 08:30).',
   });
 
+const officeLocationSchema = z.object({
+  id: z.string().trim().min(1).max(64),
+  name: z
+    .string()
+    .trim()
+    .min(2, 'Nama kantor minimal 2 karakter.')
+    .max(80, 'Nama kantor maksimal 80 karakter.'),
+  latitude: z.number().min(-90).max(90),
+  longitude: z.number().min(-180).max(180),
+  radiusMeters: z.number().int().min(5).max(5000),
+  enabled: z.boolean(),
+});
+
 const updateSettingsSchema = z
   .object({
     companyName: z
@@ -25,32 +39,49 @@ const updateSettingsSchema = z
       .min(2, 'Nama perusahaan minimal 2 karakter.')
       .max(80, 'Nama perusahaan maksimal 80 karakter.'),
     enforceSchedule: z.boolean(),
+    lockCheckInWindow: z.boolean(),
+    lateAfterTime: clockFieldSchema,
+    lockCheckOutBeforeStart: z.boolean(),
     checkInStartTime: clockFieldSchema,
     checkInEndTime: clockFieldSchema,
     checkOutStartTime: clockFieldSchema,
+    enforceGeofence: z.boolean(),
+    maxGpsAccuracyMeters: z.number().int().min(0).max(5000),
+    officeLocations: z
+      .array(officeLocationSchema)
+      .min(1, 'Minimal harus ada 1 titik lokasi kantor.')
+      .max(20),
+    webPushEnabled: z.boolean(),
+    morningReminderTime: clockFieldSchema,
+    eveningReminderTime: clockFieldSchema,
     enforceSingleDevicePerDay: z.boolean(),
-    photoRetentionDays: z.number().refine((v) => [0, 30, 60, 90, 180].includes(v), {
-      message: 'Retensi foto harus 0, 30, 60, 90, atau 180 hari.',
-    }),
+    photoRetentionDays: z
+      .number()
+      .refine((v) => [0, 30, 60, 90, 180].includes(v), {
+        message: 'Retensi foto harus 0, 30, 60, 90, atau 180 hari.',
+      }),
   })
   .superRefine((val, ctx) => {
-    const startSec = parseClockToSeconds(val.checkInStartTime) ?? 0;
-    const endSec = parseClockToSeconds(val.checkInEndTime) ?? 0;
-    const outSec = parseClockToSeconds(val.checkOutStartTime) ?? 0;
+    if (val.lockCheckInWindow) {
+      const startSec = parseClockToSeconds(val.checkInStartTime) ?? 0;
+      const endSec = parseClockToSeconds(val.checkInEndTime) ?? 0;
+      const outSec = parseClockToSeconds(val.checkOutStartTime) ?? 0;
 
-    if (endSec <= startSec) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        message: 'Jam selesai absen masuk harus lebih besar dari jam mulai.',
-        path: ['checkInEndTime'],
-      });
-    }
-    if (outSec <= endSec) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        message: 'Jam absen pulang harus lebih besar dari jam selesai absen masuk.',
-        path: ['checkOutStartTime'],
-      });
+      if (endSec <= startSec) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: 'Jam selesai absen masuk harus lebih besar dari jam mulai.',
+          path: ['checkInEndTime'],
+        });
+      }
+      if (val.lockCheckOutBeforeStart && outSec <= endSec) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message:
+            'Jam absen pulang harus lebih besar dari jam selesai absen masuk.',
+          path: ['checkOutStartTime'],
+        });
+      }
     }
   });
 
@@ -61,8 +92,11 @@ export async function GET() {
   }
 
   try {
-    const policy = await loadAttendancePolicy();
-    return apiOk({ policy });
+    const [policy, subscribers] = await Promise.all([
+      loadAttendancePolicy(),
+      loadPushSubscribers(),
+    ]);
+    return apiOk({ policy, subscriberCount: subscribers.length });
   } catch (err) {
     console.error('GET /api/admin/settings error:', err);
     return apiError('Gagal memuat pengaturan aplikasi.', 500);
@@ -98,8 +132,12 @@ export async function PUT(request: Request) {
   }
 
   try {
+    const current = await loadAttendancePolicy();
     const saved = await saveAttendancePolicy({
       ...parsed.data,
+      geofenceExemptEmployeeIds: current.geofenceExemptEmployeeIds,
+      lastMorningPushDate: current.lastMorningPushDate,
+      lastEveningPushDate: current.lastEveningPushDate,
       updatedAt: '',
     });
 
