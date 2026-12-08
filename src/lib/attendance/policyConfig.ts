@@ -8,6 +8,11 @@ export interface OfficeLocation {
   mapsUrl?: string;
 }
 
+export interface OfficeHoliday {
+  date: string;
+  name: string;
+}
+
 export interface AttendancePolicyConfig {
   companyName: string;
   enforceSchedule: boolean;
@@ -21,6 +26,7 @@ export interface AttendancePolicyConfig {
   maxGpsAccuracyMeters: number;
   officeLocations: OfficeLocation[];
   geofenceExemptEmployeeIds: string[];
+  holidays: OfficeHoliday[];
   webPushEnabled: boolean;
   morningReminderTime: string;
   eveningReminderTime: string;
@@ -81,6 +87,7 @@ export const DEFAULT_ATTENDANCE_POLICY: AttendancePolicyConfig = {
   maxGpsAccuracyMeters: 100,
   officeLocations: DEFAULT_OFFICE_LOCATIONS.map((o) => ({ ...o })),
   geofenceExemptEmployeeIds: [],
+  holidays: [],
   webPushEnabled: true,
   morningReminderTime: '08:30',
   eveningReminderTime: '17:00',
@@ -131,4 +138,56 @@ export function toPublicGeofencePolicy(
     maxGpsAccuracyMeters: policy.maxGpsAccuracyMeters,
     officeLocations: policy.officeLocations.filter((o) => o.enabled),
   };
+}
+
+export function findHolidayOnDate(
+  dateStr: string,
+  holidays: OfficeHoliday[]
+): OfficeHoliday | null {
+  const clean = dateStr.trim();
+  if (!clean) return null;
+  return holidays.find((h) => h.date === clean) ?? null;
+}
+
+export function countWorkingDaysInMonth(
+  year: number,
+  month1Based: number,
+  activeDays: 'all' | 'mon_fri' | 'mon_sat',
+  holidays: OfficeHoliday[],
+  upToDateStr?: string
+): number {
+  if (
+    !Number.isFinite(year) ||
+    !Number.isFinite(month1Based) ||
+    month1Based < 1 ||
+    month1Based > 12
+  ) {
+    return 0;
+  }
+
+  const holidayDates = new Set(holidays.map((h) => h.date));
+  const daysInMonth = new Date(Date.UTC(year, month1Based, 0)).getUTCDate();
+  const monthPadded = String(month1Based).padStart(2, '0');
+  let count = 0;
+
+  for (let day = 1; day <= daysInMonth; day += 1) {
+    const dayPadded = String(day).padStart(2, '0');
+    const dateStr = `${year}-${monthPadded}-${dayPadded}`;
+    if (upToDateStr && dateStr > upToDateStr) {
+      break;
+    }
+    if (holidayDates.has(dateStr)) {
+      continue;
+    }
+    const dow = new Date(Date.UTC(year, month1Based - 1, day)).getUTCDay(); // 0=Sun..6=Sat
+    if (activeDays === 'mon_sat' && dow === 0) {
+      continue;
+    }
+    if (activeDays === 'mon_fri' && (dow === 0 || dow === 6)) {
+      continue;
+    }
+    count += 1;
+  }
+
+  return count;
 }

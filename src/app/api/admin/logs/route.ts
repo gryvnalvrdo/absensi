@@ -3,6 +3,7 @@ import {
   getDailyCompletionStatus,
   isCheckOutOnlyLog,
 } from '@/lib/attendance/dailyState';
+import { findHolidayOnDate } from '@/lib/attendance/policyConfig';
 import { loadAttendancePolicy } from '@/lib/attendance/policyStore';
 import { evaluateCheckInLateness } from '@/lib/attendance/scheduleWindow';
 import { SIGNED_URL_TTL_SECONDS, STORAGE_BUCKET_NAME } from '@/lib/constants';
@@ -452,6 +453,7 @@ export async function GET(request: Request) {
       {
         date: dateStr,
         defaultTimezone,
+        holiday: findHolidayOnDate(dateStr, policy.holidays),
         selectedOffice: effectiveOfficeFilter,
         offices,
         stats,

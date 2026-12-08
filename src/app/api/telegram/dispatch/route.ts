@@ -4,10 +4,16 @@ import {
   hasActualCheckOut,
 } from '@/lib/attendance/dailyState';
 import {
+  findHolidayOnDate,
+} from '@/lib/attendance/policyConfig';
+import {
   loadAttendancePolicy,
   saveAttendancePolicy,
 } from '@/lib/attendance/policyStore';
-import { getLocalDateTimeParts } from '@/lib/date/timeHelper';
+import {
+  getLocalDateTimeParts,
+  getTimezoneShortLabel,
+} from '@/lib/date/timeHelper';
 import { sendWebPushReminder } from '@/lib/push/pushStore';
 import { createAdminSupabaseClient } from '@/lib/supabase/admin';
 import {
@@ -58,6 +64,20 @@ async function handleDispatch(request: Request) {
     const tgCheck = isTelegramConfigured(config);
     const recipients = getApprovedRecipientChatIds(config);
     const due = evaluateDynamicScheduleDue(config, now);
+    const tzLabel = getTimezoneShortLabel(config.timezone);
+    const holidayToday = findHolidayOnDate(due.todayStr, policy.holidays);
+
+    if (holidayToday) {
+      return apiOk({
+        date: due.todayStr,
+        skippedHoliday: holidayToday.name,
+        morningSent: 0,
+        eveningSent: 0,
+        pushMorningSent: 0,
+        pushEveningSent: 0,
+        cleanup,
+      });
+    }
 
     // 1. Pengiriman rekap Telegram otomatis (pagi & sore ringkas)
     if (tgCheck.configured && recipients.length > 0) {
@@ -171,7 +191,7 @@ async function handleDispatch(request: Request) {
         if (morningPushDue) {
           const pushRes = await sendWebPushReminder({
             title: `Pengingat Absen Masuk — ${policy.companyName}`,
-            body: `Jangan lupa absen masuk sebelum pukul ${policy.lateAfterTime} WITA.`,
+            body: `Jangan lupa absen masuk sebelum pukul ${policy.lateAfterTime} ${tzLabel}.`,
             url: '/',
             tag: `absensi-morning-${pushTodayStr}`,
             excludeEmployeeIds: checkedInIds,
@@ -184,7 +204,7 @@ async function handleDispatch(request: Request) {
         if (eveningPushDue) {
           const pushRes = await sendWebPushReminder({
             title: `Pengingat Absen Pulang — ${policy.companyName}`,
-            body: `Sudah waktunya absen pulang (${policy.checkOutStartTime} WITA). Buka aplikasi untuk absen pulang.`,
+            body: `Sudah waktunya absen pulang (${policy.checkOutStartTime} ${tzLabel}). Buka aplikasi untuk absen pulang.`,
             url: '/',
             tag: `absensi-evening-${pushTodayStr}`,
             onlyEmployeeIds: needCheckOutIds,

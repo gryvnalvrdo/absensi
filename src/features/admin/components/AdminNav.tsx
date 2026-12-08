@@ -2,17 +2,31 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { ClipboardList, LogOut, Send, Settings, Users } from 'lucide-react';
+import {
+  CalendarRange,
+  ClipboardList,
+  ExternalLink,
+  LogOut,
+  Send,
+  Settings,
+  Users,
+} from 'lucide-react';
 import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { ADMIN_PORTAL_PATH } from '@/lib/constants';
 
-const NAV_ITEMS = [
-  { href: '/admin', label: 'Rekap Harian', shortLabel: 'Rekap', icon: ClipboardList },
+const ATTENDANCE_NAV_ITEMS = [
+  { href: '/admin', label: 'Rekap Harian', shortLabel: 'Harian', icon: ClipboardList },
+  { href: '/admin/bulanan', label: 'Rekap Bulanan', shortLabel: 'Bulanan', icon: CalendarRange },
+] as const;
+
+const MANAGEMENT_NAV_ITEMS = [
   { href: '/admin/anggota', label: 'Data Anggota', shortLabel: 'Anggota', icon: Users },
   { href: '/admin/telegram', label: 'Bot Telegram', shortLabel: 'Telegram', icon: Send },
   { href: '/admin/pengaturan', label: 'Pengaturan', shortLabel: 'Setelan', icon: Settings },
 ] as const;
+
+const ALL_NAV_ITEMS = [...ATTENDANCE_NAV_ITEMS, ...MANAGEMENT_NAV_ITEMS] as const;
 
 function getAdminInitials(name: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean);
@@ -58,42 +72,84 @@ export function AdminNav({ adminName }: { adminName: string }) {
             </div>
           </Link>
 
-          <div className="space-y-1.5">
-            <p className="px-2.5 text-[10px] font-semibold tracking-wider text-zinc-400 uppercase">
-              Menu Utama
-            </p>
-            <nav className="space-y-1">
-              {NAV_ITEMS.map((item) => {
-                const Icon = item.icon;
-                const isActive =
-                  item.href === '/admin'
-                    ? pathname === '/admin'
-                    : pathname.startsWith(item.href);
+          <div className="space-y-5">
+            <div className="space-y-1.5">
+              <p className="px-2.5 text-[10px] font-semibold tracking-wider text-zinc-400 uppercase">
+                Kehadiran
+              </p>
+              <nav className="space-y-1">
+                {ATTENDANCE_NAV_ITEMS.map((item) => {
+                  const Icon = item.icon;
+                  const isActive =
+                    item.href === '/admin'
+                      ? pathname === '/admin'
+                      : pathname.startsWith(item.href);
 
-                return (
-                  <Link
-                    key={item.href}
-                    href={item.href}
-                    className={`flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm transition-colors ${
-                      isActive
-                        ? 'bg-[#18181B] font-semibold text-white'
-                        : 'font-medium text-zinc-600 hover:bg-zinc-100 hover:text-zinc-950'
-                    }`}
-                  >
-                    <Icon
-                      className={`h-4 w-4 ${
-                        isActive ? 'text-white' : 'text-zinc-400'
+                  return (
+                    <Link
+                      key={item.href}
+                      href={item.href}
+                      className={`flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm transition-colors ${
+                        isActive
+                          ? 'bg-[#18181B] font-semibold text-white'
+                          : 'font-medium text-zinc-600 hover:bg-zinc-100 hover:text-zinc-950'
                       }`}
-                    />
-                    {item.label}
-                  </Link>
-                );
-              })}
-            </nav>
+                    >
+                      <Icon
+                        className={`h-4 w-4 ${
+                          isActive ? 'text-white' : 'text-zinc-400'
+                        }`}
+                      />
+                      {item.label}
+                    </Link>
+                  );
+                })}
+              </nav>
+            </div>
+
+            <div className="space-y-1.5">
+              <p className="px-2.5 text-[10px] font-semibold tracking-wider text-zinc-400 uppercase">
+                Manajemen
+              </p>
+              <nav className="space-y-1">
+                {MANAGEMENT_NAV_ITEMS.map((item) => {
+                  const Icon = item.icon;
+                  const isActive = pathname.startsWith(item.href);
+
+                  return (
+                    <Link
+                      key={item.href}
+                      href={item.href}
+                      className={`flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm transition-colors ${
+                        isActive
+                          ? 'bg-[#18181B] font-semibold text-white'
+                          : 'font-medium text-zinc-600 hover:bg-zinc-100 hover:text-zinc-950'
+                      }`}
+                    >
+                      <Icon
+                        className={`h-4 w-4 ${
+                          isActive ? 'text-white' : 'text-zinc-400'
+                        }`}
+                      />
+                      {item.label}
+                    </Link>
+                  );
+                })}
+              </nav>
+            </div>
           </div>
         </div>
 
-        <div className="border-t border-zinc-200/80 p-3">
+        <div className="space-y-2 border-t border-zinc-200/80 p-3">
+          <a
+            href="/"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="flex items-center justify-between rounded-lg px-2.5 py-1.5 text-xs font-medium text-zinc-500 transition-colors hover:bg-zinc-100 hover:text-zinc-950"
+          >
+            <span>Halaman Absen</span>
+            <ExternalLink className="h-3.5 w-3.5 text-zinc-400" />
+          </a>
           <div className="flex items-center justify-between gap-2 rounded-xl border border-zinc-200/70 bg-white px-2.5 py-2">
             <div className="flex min-w-0 items-center gap-2.5">
               <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#18181B] text-xs font-semibold text-white">
@@ -152,9 +208,9 @@ export function AdminNav({ adminName }: { adminName: string }) {
       </header>
 
       {/* Bottom Tab Mobile */}
-      <nav className="fixed inset-x-0 bottom-0 z-30 border-t border-zinc-200/80 bg-white/95 px-2 pt-1.5 pb-[calc(0.5rem+env(safe-area-inset-bottom))] backdrop-blur-md lg:hidden">
-        <div className="mx-auto grid max-w-md grid-cols-4 gap-1">
-          {NAV_ITEMS.map((item) => {
+      <nav className="fixed inset-x-0 bottom-0 z-30 border-t border-zinc-200/80 bg-white/95 px-1.5 pt-1.5 pb-[calc(0.5rem+env(safe-area-inset-bottom))] backdrop-blur-md lg:hidden">
+        <div className="mx-auto grid max-w-lg grid-cols-5 gap-1">
+          {ALL_NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const isActive =
               item.href === '/admin'
@@ -165,7 +221,7 @@ export function AdminNav({ adminName }: { adminName: string }) {
               <Link
                 key={item.href}
                 href={item.href}
-                className={`flex min-h-10 items-center justify-center gap-1 rounded-xl px-1 text-[11px] font-semibold transition-colors ${
+                className={`flex min-h-11 flex-col items-center justify-center gap-0.5 rounded-xl px-1 py-1 text-[10px] font-semibold transition-colors ${
                   isActive
                     ? 'bg-[#18181B] text-white'
                     : 'text-zinc-600 hover:bg-zinc-100'

@@ -6,10 +6,13 @@ import {
 } from 'web-push';
 import { mapWithConcurrency } from '@/lib/concurrency';
 import {
+  filterPushTargets,
   isAllowedPushEndpoint,
   MAX_PUSH_SUBSCRIBERS,
 } from '@/lib/security/pushEndpoint';
 import { createAdminSupabaseClient } from '@/lib/supabase/admin';
+
+export { filterPushTargets };
 
 const CONFIG_BUCKET = 'app-config';
 const VAPID_KEYS_PATH = 'vapid-keys.json';
@@ -247,22 +250,9 @@ export async function sendWebPushReminder(params: {
     return { sent: 0, failed: 0, removed: 0, totalTargets: 0 };
   }
 
-  const targets = allSubs.filter((sub) => {
-    if (
-      params.excludeEmployeeIds &&
-      sub.employeeId &&
-      params.excludeEmployeeIds.has(sub.employeeId)
-    ) {
-      return false;
-    }
-    if (
-      params.onlyEmployeeIds &&
-      sub.employeeId &&
-      !params.onlyEmployeeIds.has(sub.employeeId)
-    ) {
-      return false;
-    }
-    return true;
+  const targets = filterPushTargets(allSubs, {
+    excludeEmployeeIds: params.excludeEmployeeIds,
+    onlyEmployeeIds: params.onlyEmployeeIds,
   });
 
   if (targets.length === 0) {

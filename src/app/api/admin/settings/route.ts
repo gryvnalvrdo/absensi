@@ -52,6 +52,25 @@ const updateSettingsSchema = z
       .array(officeLocationSchema)
       .min(1, 'Minimal harus ada 1 titik lokasi kantor.')
       .max(20),
+    holidays: z
+      .array(
+        z.object({
+          date: z
+            .string()
+            .trim()
+            .regex(
+              /^\d{4}-\d{2}-\d{2}$/,
+              'Format tanggal libur harus YYYY-MM-DD.'
+            ),
+          name: z
+            .string()
+            .trim()
+            .min(1, 'Nama hari libur wajib diisi.')
+            .max(80, 'Nama hari libur maksimal 80 karakter.'),
+        })
+      )
+      .max(60)
+      .optional(),
     webPushEnabled: z.boolean(),
     morningReminderTime: clockFieldSchema,
     eveningReminderTime: clockFieldSchema,
@@ -138,6 +157,7 @@ export async function PUT(request: Request) {
     const current = await loadAttendancePolicy();
     const saved = await saveAttendancePolicy({
       ...parsed.data,
+      holidays: parsed.data.holidays ?? current.holidays,
       geofenceExemptEmployeeIds: current.geofenceExemptEmployeeIds,
       lastMorningPushDate: current.lastMorningPushDate,
       lastEveningPushDate: current.lastEveningPushDate,

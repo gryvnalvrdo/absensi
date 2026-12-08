@@ -40,7 +40,10 @@ import {
 import { formatDeviceShortLabel } from '../src/lib/security/deviceToken';
 import { validateUploadedImage } from '../src/lib/security/imageValidator';
 import { isSameOriginRequest } from '../src/lib/security/originCheck';
-import { isAllowedPushEndpoint } from '../src/lib/security/pushEndpoint';
+import {
+  filterPushTargets,
+  isAllowedPushEndpoint,
+} from '../src/lib/security/pushEndpoint';
 import { checkRateLimit, resetRateLimitStore } from '../src/lib/security/rateLimit';
 import {
   signLocationToken,
@@ -739,7 +742,15 @@ import {
   validateCompleteFullNameInput,
   validateEmployeePositionInput,
 } from '../src/lib/attendance/personName';
-import { DEFAULT_OFFICE_LOCATIONS } from '../src/lib/attendance/policyConfig';
+import {
+  computeMonthlyRecap,
+  generateMonthlyRecapCsv,
+} from '../src/lib/attendance/monthlyRecap';
+import {
+  countWorkingDaysInMonth,
+  DEFAULT_OFFICE_LOCATIONS,
+  findHolidayOnDate,
+} from '../src/lib/attendance/policyConfig';
 import {
   buildIsoTimestampInTimezone,
   evaluateCheckInLateness,
@@ -1310,4 +1321,164 @@ test('buildTelegramSummaryKeyboard adds branch filter buttons when officeOptions
       { text: '📍 Kotamobagu', callback_data: 'v:all_m:2026-12-08:1' },
     ],
   ]);
+});
+
+test('holiday lookup and working days counter respect weekdays, saturdays, holidays, and cutoff', () => {
+  const holidays = [
+    { date: '2026-12-25', name: 'Hari Natal' },
+    { date: '2026-12-26', name: 'Cuti Bersama' },
+  ];
+
+  assert.deepEqual(findHolidayOnDate('2026-12-25', holidays), {
+    date: '2026-12-25',
+    name: 'Hari Natal',
+  });
+  assert.equal(findHolidayOnDate('2026-12-24', holidays), null);
+
+  // Desember 2026: 31 hari (1 Des = Selasa).
+  // Senin-Jumat full bulan: 23 hari kerja - 1 holiday Jumat (25 Des) = 22 hari kerja
+  assert.equal(
+    countWorkingDaysInMonth(2026, 12, 'mon_fri', holidays),
+    22
+  );
+  // Senin-Sabtu full bulan: 27 hari - 2 holidays (Jum 25 & Sab 26) = 25 hari kerja
+  assert.equal(
+    countWorkingDaysInMonth(2026, 12, 'mon_sat', holidays),
+    25
+  );
+  // Semua hari s/d 2026-12-05 (5 hari) dengan 1 libur di 03 Des = 4 hari
+  assert.equal(
+    countWorkingDaysInMonth(
+      2026,
+      12,
+      'all',
+      [{ date: '2026-12-03', name: 'Libur' }],
+      '2026-12-05'
+    ),
+    4
+  );
+});
+
+test('filterPushTargets delivers smartly and excludes unbound subscribers on evening check-out reminders', () => {
+  const subs = [
+    { endpoint: 'sub-1', employeeId: 'emp-checked-in' },
+    { endpoint: 'sub-2', employeeId: 'emp-absent' },
+    { endpoint: 'sub-3', employeeId: null },
+  ];
+
+  // Pagi: kecualikan yang sudah absen masuk
+  const morningTargets = filterPushTargets(subs, {
+    excludeEmployeeIds: new Set(['emp-checked-in']),
+  });
+  assert.deepEqual(
+    morningTargets.map((s) => s.endpoint),
+    ['sub-2', 'sub-3']
+  );
+
+  // Sore: HANYA kirim ke yang sudah masuk tapi belum pulang (jangan ke unbound null!)
+  const eveningTargets = filterPushTargets(subs, {
+    onlyEmployeeIds: new Set(['emp-checked-in']),
+  });
+  assert.deepEqual(
+    eveningTargets.map((s) => s.endpoint),
+    ['sub-1']
+  );
+});
+
+test('computeMonthlyRecap aggregates counts, lateness, durations, office scoping, and safe CSV', () => {
+  const holidays = [{ date: '2026-12-04', name: 'Libur Kantor' }];
+  const employees = [
+    { id: 'e1', full_name: '=Budi', position: 'Staff', is_active: true },
+    { id: 'e2', full_name: 'Sari', position: 'Kasir', is_active: true },
+  ];
+  // 2026-12-01..2026-12-05: activeDays='mon_fri' -> 1(Sel), 2(Rab), 3(Kam), 4(Libur), 5(Sab-skip) = 3 hari kerja
+  const monthLogs = [
+    {
+      employee_id: 'e1',
+      attendance_date: '2026-12-01',
+      check_in_at: '2026-12-01T00:45:00Z', // 08:45 WITA (tepat waktu <= 09:00)
+      check_in_photo_path: 'a.webp',
+      check_in_latitude: 1.1844,
+      check_in_longitude: 124.5738,
+      status: 'present' as const,
+      check_out_at: '2026-12-01T09:15:00Z', // 17:15 WITA (8 jam 30 menit)
+      check_out_latitude: 1.1844,
+      check_out_longitude: 124.5738,
+      anomaly_note: null,
+    },
+    {
+      employee_id: 'e1',
+      attendance_date: '2026-12-02',
+      check_in_at: '2026-12-02T01:15:00Z', // 09:15 WITA (+15m terlambat)
+      check_in_photo_path: 'b.webp',
+      check_in_latitude: 1.1844,
+      check_in_longitude: 124.5738,
+      status: 'late' as const,
+      check_out_at: null,
+      check_out_latitude: null,
+      check_out_longitude: null,
+      anomaly_note: null,
+    },
+    {
+      employee_id: 'e2',
+      attendance_date: '2026-12-01',
+      check_in_at: '2026-12-01T00:50:00Z',
+      check_in_photo_path: 'c.webp',
+      check_in_latitude: 0.7405,
+      check_in_longitude: 124.3141,
+      status: 'present' as const,
+      check_out_at: '2026-12-01T09:00:00Z', // 8 jam 10 menit
+      check_out_latitude: 0.7405,
+      check_out_longitude: 124.3141,
+      anomaly_note: null,
+    },
+  ];
+
+  const fullRecap = computeMonthlyRecap({
+    month: '2026-12',
+    todayStr: '2026-12-05',
+    activeDays: 'mon_fri',
+    officeLocations: DEFAULT_OFFICE_LOCATIONS,
+    holidays,
+    lateAfterTime: '09:00',
+    employees,
+    monthLogs,
+    defaultTimezone: 'Asia/Makassar',
+  });
+
+  assert.equal(fullRecap.workingDaysElapsed, 3);
+  assert.equal(fullRecap.rows.length, 2);
+
+  const budi = fullRecap.rows.find((r) => r.employeeId === 'e1')!;
+  assert.equal(budi.officeName, 'Kantor Amurang');
+  assert.equal(budi.presentDays, 2);
+  assert.equal(budi.completeDays, 1);
+  assert.equal(budi.onTimeDays, 1);
+  assert.equal(budi.lateDays, 1);
+  assert.equal(budi.totalLateMinutes, 15);
+  assert.equal(budi.missingCheckOutDays, 1);
+  assert.equal(budi.absentDays, 1);
+  assert.equal(budi.totalWorkMinutes, 510);
+
+  // Filter hanya Kantor Kotamobagu
+  const ktgRecap = computeMonthlyRecap({
+    month: '2026-12',
+    todayStr: '2026-12-05',
+    activeDays: 'mon_fri',
+    officeLocations: DEFAULT_OFFICE_LOCATIONS,
+    holidays,
+    lateAfterTime: '09:00',
+    employees,
+    monthLogs,
+    officeFilter: 'kantor-kotamobagu',
+    defaultTimezone: 'Asia/Makassar',
+  });
+  assert.equal(ktgRecap.rows.length, 1);
+  assert.equal(ktgRecap.rows[0]?.employeeId, 'e2');
+
+  const csv = generateMonthlyRecapCsv(fullRecap.rows, 'Desember 2026');
+  assert.ok(csv.startsWith('\uFEFF'));
+  assert.ok(csv.includes('"\'=Budi"'));
+  assert.ok(csv.includes('"Kantor Amurang"'));
+  assert.ok(csv.includes('"8 jam 30 menit"'));
 });

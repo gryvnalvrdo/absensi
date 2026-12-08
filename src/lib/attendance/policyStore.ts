@@ -6,6 +6,7 @@ import {
   toPublicGeofencePolicy,
   toPublicSchedulePolicy,
   type AttendancePolicyConfig,
+  type OfficeHoliday,
   type OfficeLocation,
 } from '@/lib/attendance/policyConfig';
 import { parseGoogleMapsCoords } from '@/lib/geo/geofence';
@@ -116,6 +117,25 @@ function normalizeDateOrNull(val: unknown): string | null {
     : null;
 }
 
+function sanitizeHolidays(rawList: unknown): OfficeHoliday[] {
+  if (!Array.isArray(rawList) || rawList.length === 0) {
+    return [];
+  }
+  const byDate = new Map<string, OfficeHoliday>();
+  for (let i = 0; i < rawList.length && byDate.size < 60; i += 1) {
+    const item = rawList[i] as Partial<OfficeHoliday> | null;
+    if (!item || typeof item !== 'object') continue;
+    const date = normalizeDateOrNull(item.date);
+    if (!date) continue;
+    const rawName = typeof item.name === 'string' ? item.name.trim() : '';
+    const name = rawName.length > 0 ? rawName.slice(0, 80) : 'Hari Libur';
+    byDate.set(date, { date, name });
+  }
+  return Array.from(byDate.values()).sort((a, b) =>
+    a.date.localeCompare(b.date)
+  );
+}
+
 function normalizePolicy(
   raw: Partial<AttendancePolicyConfig> | null
 ): AttendancePolicyConfig {
@@ -183,6 +203,7 @@ function normalizePolicy(
     maxGpsAccuracyMeters,
     officeLocations: sanitizeOfficeLocations(raw?.officeLocations),
     geofenceExemptEmployeeIds,
+    holidays: sanitizeHolidays(raw?.holidays),
     webPushEnabled:
       typeof raw?.webPushEnabled === 'boolean'
         ? raw.webPushEnabled

@@ -8,6 +8,7 @@ import {
 import {
   findEmployeeBoundToDevice,
   getDeviceCookieFromRequest,
+  normalizeClientDeviceHash,
 } from '@/lib/security/deviceBinding';
 import { isSameOriginRequest } from '@/lib/security/originCheck';
 import { isAllowedPushEndpoint } from '@/lib/security/pushEndpoint';
@@ -33,6 +34,7 @@ const subscribeSchema = z.object({
   }),
   employeeId: z.string().uuid().nullable().optional(),
   employeeName: z.string().trim().max(120).nullable().optional(),
+  deviceHash: z.string().trim().max(128).nullable().optional(),
 });
 
 const deleteSchema = z.object({
@@ -85,13 +87,18 @@ export async function POST(request: Request) {
 
   try {
     const cookieId = getDeviceCookieFromRequest(request);
+    const clientHash = normalizeClientDeviceHash(parsed.data.deviceHash);
     let verifiedEmployeeId: string | null = null;
     let verifiedEmployeeName: string | null = null;
 
-    if (cookieId && parsed.data.employeeId) {
+    if ((clientHash || cookieId) && isSupabaseAdminConfigured()) {
       const adminClient = createAdminSupabaseClient();
-      const bound = await findEmployeeBoundToDevice(adminClient, null, cookieId);
-      if (bound && bound.id === parsed.data.employeeId) {
+      const bound = await findEmployeeBoundToDevice(
+        adminClient,
+        clientHash,
+        cookieId
+      );
+      if (bound) {
         verifiedEmployeeId = bound.id;
         verifiedEmployeeName = bound.full_name;
       }

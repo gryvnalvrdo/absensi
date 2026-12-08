@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  CalendarOff,
   ChevronLeft,
   ChevronRight,
   Download,
@@ -49,6 +50,7 @@ import type {
 interface LogsPayload {
   date: string;
   defaultTimezone: string;
+  holiday?: { date: string; name: string } | null;
   selectedOffice?: string;
   offices?: AdminOfficeFilterOption[];
   stats: AdminDailyStats;
@@ -364,8 +366,8 @@ export function AdminDashboardClient() {
       {/* Clean Page Header */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <div className="flex items-center gap-2.5">
-            <h1 className="text-2xl font-bold tracking-tight text-zinc-950">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h1 className="font-heading text-2xl font-bold tracking-[-0.02em] text-zinc-950">
               Rekap Harian
             </h1>
             <span
@@ -384,6 +386,12 @@ export function AdminDashboardClient() {
               />
               Live
             </span>
+            {data?.holiday && (
+              <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-[11px] font-semibold text-amber-800">
+                <CalendarOff className="h-3 w-3" />
+                Libur: {data.holiday.name}
+              </span>
+            )}
           </div>
           {activeDateLabel && (
             <p className="mt-0.5 text-xs text-zinc-500">{activeDateLabel}</p>
@@ -398,10 +406,10 @@ export function AdminDashboardClient() {
               setActionNotice(null);
               setAddLocationOpen(true);
             }}
-            className="h-9 rounded-lg border-zinc-200 bg-white px-3 text-xs font-semibold text-zinc-800 hover:bg-zinc-50"
+            className="h-9 rounded-lg border-zinc-200 bg-white px-3 text-xs font-medium text-zinc-700 hover:bg-zinc-50 hover:text-zinc-950"
           >
-            <MapPin className="mr-1.5 h-3.5 w-3.5" />
-            Tambah Lokasi
+            <MapPin className="mr-1.5 h-3.5 w-3.5 text-zinc-500" />
+            + Lokasi
           </Button>
           <Button
             type="button"
@@ -410,10 +418,10 @@ export function AdminDashboardClient() {
               setActionNotice(null);
               setAddAccountOpen(true);
             }}
-            className="h-9 rounded-lg border-zinc-200 bg-white px-3 text-xs font-semibold text-zinc-800 hover:bg-zinc-50"
+            className="h-9 rounded-lg border-zinc-200 bg-white px-3 text-xs font-medium text-zinc-700 hover:bg-zinc-50 hover:text-zinc-950"
           >
-            <UserPlus className="mr-1.5 h-3.5 w-3.5" />
-            Tambah Akun
+            <UserPlus className="mr-1.5 h-3.5 w-3.5 text-zinc-500" />
+            + Akun
           </Button>
           <Button
             type="button"
@@ -453,171 +461,180 @@ export function AdminDashboardClient() {
         </div>
       )}
 
-      {data?.offices && data.offices.length > 0 && (
-        <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-zinc-200/90 bg-white px-3 py-2.5">
-          <span className="mr-1 inline-flex items-center gap-1 text-[11px] font-semibold tracking-wider text-zinc-400 uppercase">
-            <MapPin className="h-3.5 w-3.5" />
-            Kantor:
-          </span>
-          <button
-            type="button"
-            onClick={() => setOfficeFilter('all')}
-            className={`rounded-lg px-2.5 py-1 text-xs font-medium transition-colors ${
-              officeFilter === 'all'
-                ? 'bg-[#18181B] text-white'
-                : 'bg-zinc-100 text-zinc-700 hover:bg-zinc-200/80'
-            }`}
-          >
-            Semua Kantor (
-            {data.offices.reduce((sum, opt) => sum + opt.totalCount, 0)})
-          </button>
-          {data.offices.map((officeOpt) => {
-            const active = officeFilter === officeOpt.id;
-            return (
-              <button
-                key={officeOpt.id}
-                type="button"
-                onClick={() => setOfficeFilter(officeOpt.id)}
-                className={`rounded-lg px-2.5 py-1 text-xs font-medium transition-colors ${
-                  active
-                    ? 'bg-[#18181B] text-white'
-                    : 'bg-zinc-100 text-zinc-700 hover:bg-zinc-200/80'
-                }`}
-              >
-                {officeOpt.name} ({officeOpt.presentCount}/{officeOpt.totalCount})
-              </button>
-            );
-          })}
-        </div>
-      )}
-
       {error && (
         <div className="rounded-xl border border-red-200 bg-red-50 p-3.5 text-sm text-red-900">
           {error}
         </div>
       )}
 
-      {/* Single Filter & Search Toolbar + Table Card */}
-      <div className="overflow-hidden rounded-xl border border-zinc-200/90 bg-white">
-        <div className="flex flex-col gap-3 border-b border-zinc-200/80 p-3.5 lg:flex-row lg:items-center lg:justify-between">
-          {/* Segmented Filter Tabs */}
-          <div className="flex items-center gap-2">
-            <div className="hidden items-center gap-1 sm:inline-flex">
-              {filterTabs.map((tab) => {
-                const active = statusFilter === tab.value;
-                return (
-                  <button
-                    key={tab.value}
-                    type="button"
-                    onClick={() => setStatusFilter(tab.value)}
-                    className={`rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors ${
-                      active
-                        ? 'bg-[#18181B] text-white'
-                        : 'text-zinc-600 hover:bg-zinc-100 hover:text-zinc-950'
-                    }`}
-                  >
-                    {tab.label}
-                  </button>
-                );
-              })}
-            </div>
-
-            <div className="w-full sm:hidden">
-              <Select
-                value={statusFilter}
-                onValueChange={(val) => {
-                  if (val) setStatusFilter(val);
-                }}
-              >
-                <SelectTrigger
-                  aria-label="Filter status"
-                  className="h-9 w-full border-zinc-200 bg-white"
+      {/* Unified 2-Zone Filter & Search Toolbar + Table Card */}
+      <div className="overflow-hidden rounded-2xl border border-zinc-200/90 bg-white shadow-[0_1px_2px_rgba(16,24,40,0.04)]">
+        <div className="space-y-3 border-b border-zinc-200/80 p-4">
+          {/* Row 1: Office Pills + Date Stepper */}
+          <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+            {data?.offices && data.offices.length > 0 ? (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setOfficeFilter('all')}
+                  className={`h-8 rounded-lg px-3 text-xs font-semibold transition-colors ${
+                    officeFilter === 'all'
+                      ? 'bg-[#18181B] text-white'
+                      : 'bg-zinc-100 text-zinc-700 hover:bg-zinc-200/80'
+                  }`}
                 >
-                  <SelectValue>{selectedStatusLabel}</SelectValue>
-                </SelectTrigger>
-                <SelectContent>
-                  {filterTabs.map((opt) => (
-                    <SelectItem key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+                  Semua Kantor (
+                  {data.offices.reduce((sum, opt) => sum + opt.totalCount, 0)})
+                </button>
+                {data.offices.map((officeOpt) => {
+                  const active = officeFilter === officeOpt.id;
+                  return (
+                    <button
+                      key={officeOpt.id}
+                      type="button"
+                      onClick={() => setOfficeFilter(officeOpt.id)}
+                      className={`h-8 rounded-lg px-3 text-xs font-semibold transition-colors ${
+                        active
+                          ? 'bg-[#18181B] text-white'
+                          : 'bg-zinc-100 text-zinc-700 hover:bg-zinc-200/80'
+                      }`}
+                    >
+                      {officeOpt.name} ({officeOpt.presentCount}/
+                      {officeOpt.totalCount})
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <div />
+            )}
+
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex h-9 items-center overflow-hidden rounded-lg border border-zinc-200 bg-white">
+                <button
+                  type="button"
+                  disabled={!activeDateStr}
+                  onClick={() =>
+                    setSelectedDate(shiftIsoDate(activeDateStr, -1))
+                  }
+                  title="Hari sebelumnya"
+                  aria-label="Hari sebelumnya"
+                  className="flex h-9 w-8 items-center justify-center text-zinc-500 hover:bg-zinc-50 hover:text-zinc-950 disabled:opacity-40"
+                >
+                  <ChevronLeft className="h-3.5 w-3.5" />
+                </button>
+                <input
+                  id="filter-date"
+                  type="date"
+                  value={selectedDate}
+                  onChange={(e) => setSelectedDate(e.target.value)}
+                  aria-label="Pilih tanggal"
+                  className="h-9 border-x border-zinc-200 bg-white px-2.5 text-xs font-medium text-zinc-900 outline-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset"
+                />
+                <button
+                  type="button"
+                  disabled={!activeDateStr}
+                  onClick={() =>
+                    setSelectedDate(shiftIsoDate(activeDateStr, 1))
+                  }
+                  title="Hari berikutnya"
+                  aria-label="Hari berikutnya"
+                  className="flex h-9 w-8 items-center justify-center text-zinc-500 hover:bg-zinc-50 hover:text-zinc-950 disabled:opacity-40"
+                >
+                  <ChevronRight className="h-3.5 w-3.5" />
+                </button>
+              </div>
+
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setSelectedDate('')}
+                className="h-9 border-zinc-200 bg-white px-3 text-xs font-medium text-zinc-700 hover:bg-zinc-50"
+              >
+                Hari Ini
+              </Button>
             </div>
           </div>
 
-          {/* Date Stepper + Search + Refresh */}
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="inline-flex items-center overflow-hidden rounded-lg border border-zinc-200 bg-white">
-              <button
-                type="button"
-                disabled={!activeDateStr}
-                onClick={() => setSelectedDate(shiftIsoDate(activeDateStr, -1))}
-                title="Hari sebelumnya"
-                aria-label="Hari sebelumnya"
-                className="flex h-8 w-8 items-center justify-center text-zinc-500 hover:bg-zinc-50 hover:text-zinc-950 disabled:opacity-40"
-              >
-                <ChevronLeft className="h-3.5 w-3.5" />
-              </button>
-              <input
-                id="filter-date"
-                type="date"
-                value={selectedDate}
-                onChange={(e) => setSelectedDate(e.target.value)}
-                aria-label="Pilih tanggal"
-                className="h-8 border-x border-zinc-200 bg-white px-2 text-xs font-medium text-zinc-900 outline-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset"
-              />
-              <button
-                type="button"
-                disabled={!activeDateStr}
-                onClick={() => setSelectedDate(shiftIsoDate(activeDateStr, 1))}
-                title="Hari berikutnya"
-                aria-label="Hari berikutnya"
-                className="flex h-8 w-8 items-center justify-center text-zinc-500 hover:bg-zinc-50 hover:text-zinc-950 disabled:opacity-40"
-              >
-                <ChevronRight className="h-3.5 w-3.5" />
-              </button>
+          {/* Row 2: Status Filter Tabs/Select + Search + Refresh */}
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-center gap-2">
+              <div className="hidden items-center gap-1 rounded-lg bg-zinc-100/80 p-1 sm:inline-flex">
+                {filterTabs.map((tab) => {
+                  const active = statusFilter === tab.value;
+                  return (
+                    <button
+                      key={tab.value}
+                      type="button"
+                      onClick={() => setStatusFilter(tab.value)}
+                      className={`h-7 rounded-md px-2.5 text-xs font-medium transition-colors ${
+                        active
+                          ? 'bg-white font-semibold text-zinc-950 shadow-xs'
+                          : 'text-zinc-600 hover:text-zinc-950'
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="w-full sm:hidden">
+                <Select
+                  value={statusFilter}
+                  onValueChange={(val) => {
+                    if (val) setStatusFilter(val);
+                  }}
+                >
+                  <SelectTrigger
+                    aria-label="Filter status"
+                    className="h-9 w-full border-zinc-200 bg-white"
+                  >
+                    <SelectValue>{selectedStatusLabel}</SelectValue>
+                  </SelectTrigger>
+                  <SelectContent>
+                    {filterTabs.map((opt) => (
+                      <SelectItem key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
             </div>
 
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => setSelectedDate('')}
-              className="h-8 border-zinc-200 bg-white px-2.5 text-xs font-medium text-zinc-700 hover:bg-zinc-50"
-            >
-              Hari Ini
-            </Button>
+            <div className="flex items-center gap-2">
+              <div className="relative min-w-[170px] flex-1 sm:w-56 sm:flex-none">
+                <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-zinc-400" />
+                <Input
+                  type="search"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Cari nama atau jabatan..."
+                  aria-label="Cari nama atau jabatan"
+                  className="h-9 border-zinc-200 bg-white pl-8 text-xs"
+                />
+              </div>
 
-            <div className="relative min-w-[170px] flex-1 sm:w-52 sm:flex-none">
-              <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-zinc-400" />
-              <Input
-                type="search"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Cari nama atau jabatan..."
-                aria-label="Cari nama atau jabatan"
-                className="h-8 border-zinc-200 bg-white pl-8 text-xs"
-              />
+              <Button
+                type="button"
+                variant="outline"
+                size="icon"
+                onClick={() =>
+                  void fetchLogs(selectedDate, statusFilter, officeFilter, {
+                    silent: Boolean(data),
+                  })
+                }
+                title="Muat ulang"
+                aria-label="Muat ulang"
+                className="h-9 w-9 shrink-0 border-zinc-200 bg-white text-zinc-500 hover:bg-zinc-50 hover:text-zinc-950"
+              >
+                <RefreshCw
+                  className={`h-3.5 w-3.5 ${loading || refreshing ? 'animate-spin' : ''}`}
+                />
+              </Button>
             </div>
-
-            <Button
-              type="button"
-              variant="outline"
-              size="icon"
-              onClick={() =>
-                void fetchLogs(selectedDate, statusFilter, officeFilter, {
-                  silent: Boolean(data),
-                })
-              }
-              title="Muat ulang"
-              aria-label="Muat ulang"
-              className="h-8 w-8 shrink-0 border-zinc-200 bg-white text-zinc-500 hover:bg-zinc-50 hover:text-zinc-950"
-            >
-              <RefreshCw
-                className={`h-3.5 w-3.5 ${loading || refreshing ? 'animate-spin' : ''}`}
-              />
-            </Button>
           </div>
         </div>
 

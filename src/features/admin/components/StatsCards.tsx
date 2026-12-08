@@ -14,6 +14,10 @@ export function StatsCards({
   const attendedCount =
     stats.completeCount + stats.checkInOnlyCount + stats.checkOutOnlyCount;
   const lateCount = stats.lateCount ?? 0;
+  const attendancePct =
+    stats.totalActiveEmployees > 0
+      ? Math.round((attendedCount / stats.totalActiveEmployees) * 100)
+      : 0;
 
   const items = [
     {
@@ -21,6 +25,9 @@ export function StatsCards({
       label: 'Hadir',
       value: attendedCount,
       sub: `dari ${stats.totalActiveEmployees}`,
+      badge: `${attendancePct}%`,
+      badgeClass: 'bg-emerald-50 text-emerald-700 ring-emerald-200/80',
+      dotClass: 'bg-emerald-500',
       valueClass: 'text-zinc-950',
     },
     {
@@ -28,6 +35,9 @@ export function StatsCards({
       label: 'Terlambat',
       value: lateCount,
       sub: 'lewat batas',
+      badge: null,
+      badgeClass: '',
+      dotClass: lateCount > 0 ? 'bg-amber-500' : 'bg-zinc-300',
       valueClass: lateCount > 0 ? 'text-amber-600' : 'text-zinc-950',
     },
     {
@@ -35,19 +45,25 @@ export function StatsCards({
       label: 'Belum Pulang',
       value: stats.checkInOnlyCount,
       sub: 'sudah masuk',
-      valueClass: 'text-sky-700',
+      badge: null,
+      badgeClass: '',
+      dotClass: stats.checkInOnlyCount > 0 ? 'bg-sky-500' : 'bg-zinc-300',
+      valueClass: stats.checkInOnlyCount > 0 ? 'text-sky-700' : 'text-zinc-950',
     },
     {
       filter: 'absent',
       label: 'Belum Absen',
       value: stats.absentCount,
       sub: 'belum tercatat',
-      valueClass: stats.absentCount > 0 ? 'text-red-600' : 'text-zinc-950',
+      badge: null,
+      badgeClass: '',
+      dotClass: stats.absentCount > 0 ? 'bg-rose-500' : 'bg-zinc-300',
+      valueClass: stats.absentCount > 0 ? 'text-rose-600' : 'text-zinc-950',
     },
   ] as const;
 
   return (
-    <div className="grid grid-cols-2 divide-y divide-zinc-200/80 overflow-hidden rounded-xl border border-zinc-200/90 bg-white lg:grid-cols-4 lg:divide-x lg:divide-y-0">
+    <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
       {items.map((item) => {
         const isActive = activeFilter === item.filter;
         return (
@@ -59,21 +75,38 @@ export function StatsCards({
                 isActive && item.filter !== 'all' ? 'all' : item.filter
               )
             }
-            className={`flex flex-col justify-between px-5 py-4 text-left transition-colors ${
-              isActive ? 'bg-zinc-50 ring-1 ring-zinc-900/5 ring-inset' : 'bg-white hover:bg-zinc-50/60'
+            className={`group flex flex-col justify-between rounded-2xl border bg-white p-4 text-left shadow-[0_1px_2px_rgba(16,24,40,0.04)] transition-all ${
+              isActive
+                ? 'border-zinc-900 ring-1 ring-zinc-900'
+                : 'border-zinc-200/90 hover:border-zinc-300 hover:bg-zinc-50/40'
             }`}
           >
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-medium text-zinc-500">
+              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-600">
+                <span className={`h-1.5 w-1.5 rounded-full ${item.dotClass}`} />
                 {item.label}
               </span>
-              <span className="text-[11px] font-medium text-zinc-400">
-                {isActive ? 'Aktif' : 'Lihat →'}
-              </span>
+              {item.badge ? (
+                <span
+                  className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ring-1 ${item.badgeClass}`}
+                >
+                  {item.badge}
+                </span>
+              ) : (
+                <span
+                  className={`text-[11px] font-medium transition-colors ${
+                    isActive
+                      ? 'text-zinc-900'
+                      : 'text-zinc-400 group-hover:text-zinc-600'
+                  }`}
+                >
+                  {isActive ? 'Aktif' : 'Filter'}
+                </span>
+              )}
             </div>
-            <div className="mt-2.5 flex items-baseline gap-1.5">
+            <div className="mt-3 flex items-baseline gap-1.5">
               <p
-                className={`text-3xl font-bold tracking-tight tabular-nums ${item.valueClass}`}
+                className={`font-heading text-3xl font-bold tracking-tight tabular-nums ${item.valueClass}`}
               >
                 {item.value}
               </p>

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
+  CalendarDays,
   CheckCircle2,
   ChevronRight,
   Clock,
@@ -23,6 +24,8 @@ import { Label } from '@/components/ui/label';
 import { AttendanceSuccessCard } from '@/features/attendance/components/AttendanceSuccessCard';
 import { CameraAutoCapture } from '@/features/attendance/components/CameraAutoCapture';
 import { GpsStatusBanner } from '@/features/attendance/components/GpsStatusBanner';
+import { MyHistoryModal } from '@/features/attendance/components/MyHistoryModal';
+import { PwaInstallBanner } from '@/features/attendance/components/PwaInstallBanner';
 import { WebPushBanner } from '@/features/attendance/components/WebPushBanner';
 import { useDeviceHash } from '@/features/attendance/hooks/useDeviceHash';
 import { useGeolocation } from '@/features/attendance/hooks/useGeolocation';
@@ -104,6 +107,7 @@ export function AttendanceFlow() {
     result: AttendanceSubmitResult;
     previewDataUrl: string;
   } | null>(null);
+  const [historyOpen, setHistoryOpen] = useState(false);
 
   const deviceHash = useDeviceHash();
 
@@ -711,10 +715,22 @@ export function AttendanceFlow() {
             </h1>
           </div>
 
-          <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-zinc-200 bg-zinc-50 px-2.5 py-1 text-[11px] font-semibold text-zinc-700">
-            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-            {activeTzShort}
-          </span>
+          <div className="flex shrink-0 items-center gap-1.5">
+            {activeEmployee?.bound_device && (
+              <button
+                type="button"
+                onClick={() => setHistoryOpen(true)}
+                className="inline-flex h-7 items-center gap-1 rounded-full border border-zinc-200 bg-white px-2.5 text-[11px] font-semibold text-zinc-700 hover:bg-zinc-50 hover:text-zinc-950"
+              >
+                <CalendarDays className="h-3 w-3 text-zinc-500" />
+                Riwayat
+              </button>
+            )}
+            <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-zinc-200 bg-zinc-50 px-2.5 py-1 text-[11px] font-semibold text-zinc-700">
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+              {activeTzShort}
+            </span>
+          </div>
         </div>
       </header>
 
@@ -788,6 +804,8 @@ export function AttendanceFlow() {
           )}
         </section>
 
+        {!initialLoading && !initialError && <PwaInstallBanner />}
+
         {!initialLoading &&
           !initialError &&
           (isInsideRadius || isCompleted || isWaitingForCheckOut) && (
@@ -795,6 +813,7 @@ export function AttendanceFlow() {
               vapidPublicKey={settings?.vapidPublicKey}
               employeeId={activeEmployee?.id}
               employeeName={activeEmployee?.full_name}
+              deviceHash={deviceHash}
             />
           )}
 
@@ -1362,6 +1381,15 @@ export function AttendanceFlow() {
           </>
         )}
       </main>
+
+      {activeEmployee?.bound_device && (
+        <MyHistoryModal
+          open={historyOpen}
+          onOpenChange={setHistoryOpen}
+          deviceHash={deviceHash}
+          employeeName={activeEmployee.full_name}
+        />
+      )}
     </div>
   );
 }

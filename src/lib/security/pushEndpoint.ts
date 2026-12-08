@@ -47,3 +47,29 @@ export function isAllowedPushEndpoint(rawUrl: string): boolean {
 
   return ALLOWED_PUSH_HOST_SUFFIXES.some((suffix) => host.endsWith(suffix));
 }
+
+export function filterPushTargets<
+  T extends { employeeId: string | null },
+>(
+  subscribers: T[],
+  options: {
+    excludeEmployeeIds?: Set<string>;
+    onlyEmployeeIds?: Set<string>;
+  }
+): T[] {
+  return subscribers.filter((sub) => {
+    if (options.onlyEmployeeIds) {
+      if (!sub.employeeId || !options.onlyEmployeeIds.has(sub.employeeId)) {
+        return false;
+      }
+    }
+    if (
+      options.excludeEmployeeIds &&
+      sub.employeeId &&
+      options.excludeEmployeeIds.has(sub.employeeId)
+    ) {
+      return false;
+    }
+    return true;
+  });
+}

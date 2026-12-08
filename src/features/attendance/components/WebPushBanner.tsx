@@ -8,6 +8,7 @@ interface WebPushBannerProps {
   vapidPublicKey?: string | null;
   employeeId?: string | null;
   employeeName?: string | null;
+  deviceHash?: string | null;
 }
 
 function urlBase64ToUint8Array(base64String: string): Uint8Array<ArrayBuffer> {
@@ -26,6 +27,7 @@ export function WebPushBanner({
   vapidPublicKey,
   employeeId,
   employeeName,
+  deviceHash,
 }: WebPushBannerProps) {
   const [supported, setSupported] = useState(false);
   const [isIosSafariTip, setIsIosSafariTip] = useState(false);
@@ -35,7 +37,12 @@ export function WebPushBanner({
   const [statusError, setStatusError] = useState<string | null>(null);
 
   const syncSubscriptionToServer = useCallback(
-    async (sub: PushSubscription, empId?: string | null, empName?: string | null) => {
+    async (
+      sub: PushSubscription,
+      empId?: string | null,
+      empName?: string | null,
+      devHash?: string | null
+    ) => {
       const json = sub.toJSON();
       if (!json.endpoint || !json.keys?.p256dh || !json.keys?.auth) return;
       await fetch('/api/push/subscribe', {
@@ -51,6 +58,7 @@ export function WebPushBanner({
           },
           employeeId: empId ?? null,
           employeeName: empName ?? null,
+          deviceHash: devHash ?? null,
         }),
       });
     },
@@ -88,13 +96,18 @@ export function WebPushBanner({
         const existing = await reg.pushManager.getSubscription();
         if (existing) {
           setSubscribed(true);
-          void syncSubscriptionToServer(existing, employeeId, employeeName);
+          void syncSubscriptionToServer(
+            existing,
+            employeeId,
+            employeeName,
+            deviceHash
+          );
         }
       });
     }, 0);
 
     return () => window.clearTimeout(timer);
-  }, [employeeId, employeeName, syncSubscriptionToServer]);
+  }, [deviceHash, employeeId, employeeName, syncSubscriptionToServer]);
 
   if (!vapidPublicKey) return null;
 
@@ -134,7 +147,12 @@ export function WebPushBanner({
         });
       }
 
-      await syncSubscriptionToServer(subscription, employeeId, employeeName);
+      await syncSubscriptionToServer(
+        subscription,
+        employeeId,
+        employeeName,
+        deviceHash
+      );
       setSubscribed(true);
     } catch {
       setStatusError('Gagal mengaktifkan pengingat di browser ini.');
