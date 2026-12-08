@@ -1,3 +1,4 @@
+import type { DailyCompletionStatus } from '@/lib/attendance/dailyState';
 import {
   DEFAULT_ATTENDANCE_POLICY,
   parseClockToSeconds,
@@ -267,4 +268,27 @@ export function getScheduleWindowSnapshot(
     checkInWaitText: checkIn.waitText,
     checkOutWaitText: checkOut.waitText,
   };
+}
+
+/**
+ * Menentukan aksi absensi otomatis berdasarkan status harian dan jam saat ini.
+ */
+export function resolveAutomaticActionType(params: {
+  completionStatus: DailyCompletionStatus;
+  now: Date;
+  timezone: string;
+  policy?: Partial<PublicSchedulePolicy>;
+}): AttendanceActionType | null {
+  switch (params.completionStatus) {
+    case 'complete':
+    case 'check_out_only':
+      return null;
+    case 'check_in_only':
+      return 'check_out';
+    case 'absent': {
+      const bounds = resolveScheduleBounds(params.policy);
+      const { timeSeconds } = getLocalDateTimeParts(params.now, params.timezone);
+      return timeSeconds >= bounds.checkOutStartSec ? 'check_out' : 'check_in';
+    }
+  }
 }

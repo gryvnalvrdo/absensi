@@ -13,6 +13,10 @@ import {
   getLocalDateTimeParts,
 } from '@/lib/date/timeHelper';
 import { inferIndonesianTimezoneFromCoords } from '@/lib/date/timezoneHelper';
+import {
+  resolveOfficeForLog,
+  type ResolvedLogOffice,
+} from '@/lib/geo/geofence';
 import { createAdminSupabaseClient } from '@/lib/supabase/admin';
 import {
   getApprovedRecipientChatIds,
@@ -22,6 +26,7 @@ import {
   buildTelegramSummaryKeyboard,
   type TelegramBotConfig,
   type TelegramInlineKeyboardMarkup,
+  type TelegramOfficeKeyboardOptions,
   type TelegramSummaryFilter,
 } from '@/lib/telegram/scheduleConfig';
 import {
@@ -242,7 +247,7 @@ export async function buildDailyTelegramSummary(
   targetDateStr?: string,
   filter: TelegramSummaryFilter = 'all',
   configOverride?: TelegramBotConfig,
-  options?: { returnFilter?: 'morning' | 'evening' }
+  options?: { returnFilter?: 'morning' | 'evening'; officeIndex?: number | null }
 ): Promise<{
   date: string;
   text: string;
@@ -258,9 +263,10 @@ export async function buildDailyTelegramSummary(
     targetDateStr && /^\d{4}-\d{2}-\d{2}$/.test(targetDateStr)
       ? targetDateStr
       : getLocalDateTimeParts(new Date(), fallbackTimezone).dateStr;
+  const historyFromDate = shiftIsoDateString(dateStr, -60);
 
   const adminClient = createAdminSupabaseClient();
-  const [empRes, logRes] = await Promise.all([
+  const [empRes, logRes, historyRes] = await Promise.all([
     adminClient
       .from('employees')
       .select('id, full_name, position, is_active')
@@ -269,10 +275,37 @@ export async function buildDailyTelegramSummary(
       .from('attendance_logs')
       .select('*')
       .eq('attendance_date', dateStr),
+    adminClient
+      .from('attendance_logs')
+      .select(
+        'employee_id, attendance_date, check_in_latitude, check_in_longitude, check_out_latitude, check_out_longitude'
+      )
+      .gte('attendance_date', historyFromDate)
+      .lte('attendance_date', dateStr)
+      .or('check_in_latitude.not.is.null,check_out_latitude.not.is.null')
+      .order('attendance_date', { ascending: false })
+      .limit(2000),
   ]);
 
   if (empRes.error || logRes.error) {
     throw new Error('Gagal membaca data absensi untuk ringkasan Telegram.');
+  }
+
+  const lastKnownOfficeByEmpId = new Map<string, ResolvedLogOffice>();
+  if (!historyRes.error && historyRes.data) {
+    for (const hRow of historyRes.data as Array<{
+      employee_id: string;
+      check_in_latitude: number | null;
+      check_in_longitude: number | null;
+      check_out_latitude: number | null;
+      check_out_longitude: number | null;
+    }>) {
+      if (lastKnownOfficeByEmpId.has(hRow.employee_id)) continue;
+      const resolved = resolveOfficeForLog(hRow, policy.officeLocations);
+      if (resolved) {
+        lastKnownOfficeByEmpId.set(hRow.employee_id, resolved);
+      }
+    }
   }
 
   const allEmployees = (empRes.data ?? []) as Array<
@@ -311,7 +344,7 @@ export async function buildDailyTelegramSummary(
     }
   }
 
-  const items = targetEmployees.map((employee) => {
+  const allItems = targetEmployees.map((employee) => {
     const log = logByEmpId.get(employee.id) ?? null;
     const status = getDailyCompletionStatus(log);
     const inTz = log
@@ -336,9 +369,14 @@ export async function buildDailyTelegramSummary(
     const isLate =
       Boolean(log && !checkOutOnly && !isManualAdmin) &&
       (log?.status === 'late' || lateness.isLate);
+    const matchedOffice =
+      resolveOfficeForLog(log, policy.officeLocations) ??
+      lastKnownOfficeByEmpId.get(employee.id) ??
+      null;
 
     return {
       employee,
+      isActiveEmployee: activeSet.has(employee.id),
       nameDisplay: escapeTelegramHtml(toTitleCaseName(employee.full_name)),
       posDisplay: escapeTelegramHtml(toTitleCasePosition(employee.position)),
       log,
@@ -348,15 +386,36 @@ export async function buildDailyTelegramSummary(
       isManualAdmin,
       isLate,
       lateMinutes: lateness.lateMinutes,
+      officeId: matchedOffice?.officeId ?? null,
+      officeName: matchedOffice?.officeName ?? null,
     };
   });
+
+  const requestedOfficeIdx =
+    typeof options?.officeIndex === 'number' &&
+    options.officeIndex >= 0 &&
+    options.officeIndex < policy.officeLocations.length
+      ? options.officeIndex
+      : null;
+  const selectedOffice =
+    requestedOfficeIdx !== null
+      ? policy.officeLocations[requestedOfficeIdx]!
+      : null;
+
+  const items = selectedOffice
+    ? allItems.filter((item) => item.officeId === selectedOffice.id)
+    : allItems;
+
+  const scopedActiveCount = selectedOffice
+    ? items.filter((i) => i.isActiveEmployee).length
+    : activeEmployees.length;
 
   const lateItems = items
     .filter((i) => i.isLate && i.log)
     .sort((a, b) => b.lateMinutes - a.lateMinutes);
 
   const stats: AdminDailyStats = {
-    totalActiveEmployees: activeEmployees.length,
+    totalActiveEmployees: scopedActiveCount,
     completeCount: items.filter((i) => i.status === 'complete').length,
     checkInOnlyCount: items.filter((i) => i.status === 'check_in_only').length,
     checkOutOnlyCount: items.filter((i) => i.status === 'check_out_only').length,
@@ -367,8 +426,57 @@ export async function buildDailyTelegramSummary(
   const fullDateLabel = escapeTelegramHtml(
     formatDateId(`${dateStr}T12:00:00Z`, 'UTC')
   );
-  const morningHeader = escapeTelegramHtml(config.morningTitle);
-  const eveningHeader = escapeTelegramHtml(config.eveningTitle);
+  const officeTitleSuffix = selectedOffice
+    ? ` · ${escapeTelegramHtml(selectedOffice.name)}`
+    : '';
+  const morningHeader = `${escapeTelegramHtml(config.morningTitle)}${officeTitleSuffix}`;
+  const eveningHeader = `${escapeTelegramHtml(config.eveningTitle)}${officeTitleSuffix}`;
+  const hasMultipleOffices = policy.officeLocations.length >= 2;
+  const showOfficeBreakdown = !selectedOffice && hasMultipleOffices;
+  const formatShortOfficeTag = (officeName: string | null) => {
+    if (!showOfficeBreakdown || !officeName) return '';
+    const shortName = officeName.replace(/^kantor\s+/i, '').trim() || officeName;
+    return ` (${escapeTelegramHtml(shortName)})`;
+  };
+  const appendPerOfficeSummary = (mode: 'morning' | 'evening') => {
+    if (!showOfficeBreakdown) return;
+    lines.push('');
+    lines.push('<b>📍 Per Kantor</b>');
+    for (const office of policy.officeLocations) {
+      const officeItems = allItems.filter((i) => i.officeId === office.id);
+      const total = officeItems.length;
+      if (mode === 'morning') {
+        const checkedIn = officeItems.filter(
+          (i) => i.log !== null && !isCheckOutOnlyLog(i.log)
+        ).length;
+        const late = officeItems.filter((i) => i.isLate).length;
+        const lateTxt = late > 0 ? `, ${late} terlambat` : '';
+        lines.push(
+          `• ${escapeTelegramHtml(office.name)}: <b>${checkedIn}/${total}</b> masuk${lateTxt}`
+        );
+      } else {
+        const complete = officeItems.filter(
+          (i) => i.status === 'complete'
+        ).length;
+        const pendingOut = officeItems.filter(
+          (i) => i.status === 'check_in_only'
+        ).length;
+        const pendingTxt = pendingOut > 0 ? `, ${pendingOut} blm pulang` : '';
+        lines.push(
+          `• ${escapeTelegramHtml(office.name)}: <b>${complete}/${total}</b> pulang${pendingTxt}`
+        );
+      }
+    }
+    const unassignedItems = allItems.filter((i) => !i.officeId);
+    if (unassignedItems.length > 0) {
+      const unassignedPresent = unassignedItems.filter(
+        (i) => i.status !== 'absent'
+      ).length;
+      lines.push(
+        `• Belum Ada Riwayat Lokasi: <b>${unassignedPresent}/${unassignedItems.length}</b>`
+      );
+    }
+  };
   const lines: string[] = [];
 
   if (filter === 'morning') {
@@ -391,6 +499,7 @@ export async function buildDailyTelegramSummary(
       `Masuk: <b>${checkedInItems.length}/${stats.totalActiveEmployees}</b>${latenessDetail}`
     );
     lines.push(`Belum Absen: <b>${absentItems.length}</b>`);
+    appendPerOfficeSummary('morning');
 
     if (lateItems.length === 0 && absentItems.length === 0) {
       lines.push('');
@@ -402,7 +511,7 @@ export async function buildDailyTelegramSummary(
         const lateEntries = lateItems.map((item, idx) => {
           const masuk = formatTimeId(item.log!.check_in_at, item.inTz, true);
           const mLabel = item.lateMinutes > 0 ? ` (+${item.lateMinutes}m)` : '';
-          return `${idx + 1}. <b>${item.nameDisplay}</b> — <code>${masuk}</code>${mLabel}`;
+          return `${idx + 1}. <b>${item.nameDisplay}</b>${formatShortOfficeTag(item.officeName)} — <code>${masuk}</code>${mLabel}`;
         });
         lines.push(...wrapExpandableIfLong(lateEntries));
       }
@@ -411,7 +520,8 @@ export async function buildDailyTelegramSummary(
         lines.push('');
         lines.push(`<b>❌ Belum Absen (${absentItems.length})</b>`);
         const absentEntries = absentItems.map(
-          (item, idx) => `${idx + 1}. <b>${item.nameDisplay}</b>`
+          (item, idx) =>
+            `${idx + 1}. <b>${item.nameDisplay}</b>${formatShortOfficeTag(item.officeName)}`
         );
         lines.push(...wrapExpandableIfLong(absentEntries));
       }
@@ -438,6 +548,7 @@ export async function buildDailyTelegramSummary(
     if (checkOutOnlyItems.length > 0) {
       lines.push(`Pulang Tanpa Masuk: <b>${checkOutOnlyItems.length}</b>`);
     }
+    appendPerOfficeSummary('evening');
 
     if (
       lateItems.length === 0 &&
@@ -454,7 +565,7 @@ export async function buildDailyTelegramSummary(
         const lateEntries = lateItems.map((item, idx) => {
           const masuk = formatTimeId(item.log!.check_in_at, item.inTz, true);
           const mLabel = item.lateMinutes > 0 ? ` (+${item.lateMinutes}m)` : '';
-          return `${idx + 1}. <b>${item.nameDisplay}</b> — <code>${masuk}</code>${mLabel}`;
+          return `${idx + 1}. <b>${item.nameDisplay}</b>${formatShortOfficeTag(item.officeName)} — <code>${masuk}</code>${mLabel}`;
         });
         lines.push(...wrapExpandableIfLong(lateEntries));
       }
@@ -464,7 +575,7 @@ export async function buildDailyTelegramSummary(
         lines.push(`<b>⏳ Belum Pulang (${checkInOnlyItems.length})</b>`);
         const inOnlyEntries = checkInOnlyItems.map((item, idx) => {
           const inStr = formatTimeId(item.log!.check_in_at, item.inTz, true);
-          return `${idx + 1}. <b>${item.nameDisplay}</b> — Masuk <code>${inStr}</code>`;
+          return `${idx + 1}. <b>${item.nameDisplay}</b>${formatShortOfficeTag(item.officeName)} — Masuk <code>${inStr}</code>`;
         });
         lines.push(...wrapExpandableIfLong(inOnlyEntries));
       }
@@ -476,7 +587,7 @@ export async function buildDailyTelegramSummary(
         );
         const outOnlyEntries = checkOutOnlyItems.map((item, idx) => {
           const outStr = formatTimeId(item.log!.check_out_at, item.outTz, true);
-          return `${idx + 1}. <b>${item.nameDisplay}</b> — Pulang <code>${outStr}</code>`;
+          return `${idx + 1}. <b>${item.nameDisplay}</b>${formatShortOfficeTag(item.officeName)} — Pulang <code>${outStr}</code>`;
         });
         lines.push(...wrapExpandableIfLong(outOnlyEntries));
       }
@@ -485,13 +596,14 @@ export async function buildDailyTelegramSummary(
         lines.push('');
         lines.push(`<b>❌ Belum Absen (${absentItems.length})</b>`);
         const absentEntries = absentItems.map(
-          (item, idx) => `${idx + 1}. <b>${item.nameDisplay}</b>`
+          (item, idx) =>
+            `${idx + 1}. <b>${item.nameDisplay}</b>${formatShortOfficeTag(item.officeName)}`
         );
         lines.push(...wrapExpandableIfLong(absentEntries));
       }
     }
   } else if (filter === 'late') {
-    lines.push('<b>DAFTAR TERLAMBAT</b>');
+    lines.push(`<b>DAFTAR TERLAMBAT${officeTitleSuffix}</b>`);
     lines.push(fullDateLabel);
     lines.push(TELEGRAM_DIVIDER);
     lines.push(
@@ -503,13 +615,13 @@ export async function buildDailyTelegramSummary(
       const lateEntries = lateItems.map((item, idx) => {
         const masuk = formatTimeId(item.log!.check_in_at, item.inTz, true);
         const mLabel = item.lateMinutes > 0 ? ` (+${item.lateMinutes} menit)` : '';
-        return `${idx + 1}. <b>${item.nameDisplay}</b> — Masuk <code>${masuk}</code>${mLabel}`;
+        return `${idx + 1}. <b>${item.nameDisplay}</b>${formatShortOfficeTag(item.officeName)} — Masuk <code>${masuk}</code>${mLabel}`;
       });
       lines.push(...wrapExpandableIfLong(lateEntries));
     }
   } else if (filter === 'check_in_only') {
     const pendingOut = items.filter((i) => i.status === 'check_in_only');
-    lines.push('<b>BELUM ABSEN PULANG</b>');
+    lines.push(`<b>BELUM ABSEN PULANG${officeTitleSuffix}</b>`);
     lines.push(fullDateLabel);
     lines.push(TELEGRAM_DIVIDER);
     lines.push(`⏳ Total: <b>${pendingOut.length}</b> orang\n`);
@@ -518,13 +630,13 @@ export async function buildDailyTelegramSummary(
     } else {
       const outEntries = pendingOut.map((item, idx) => {
         const masuk = formatTimeId(item.log!.check_in_at, item.inTz, true);
-        return `${idx + 1}. <b>${item.nameDisplay}</b> — Masuk <code>${masuk}</code>`;
+        return `${idx + 1}. <b>${item.nameDisplay}</b>${formatShortOfficeTag(item.officeName)} — Masuk <code>${masuk}</code>`;
       });
       lines.push(...wrapExpandableIfLong(outEntries));
     }
   } else if (filter === 'absent') {
     const absentItems = items.filter((i) => i.status === 'absent');
-    lines.push('<b>BELUM ABSEN</b>');
+    lines.push(`<b>BELUM ABSEN${officeTitleSuffix}</b>`);
     lines.push(fullDateLabel);
     lines.push(TELEGRAM_DIVIDER);
     lines.push(`❌ Total: <b>${absentItems.length}</b> orang\n`);
@@ -532,7 +644,8 @@ export async function buildDailyTelegramSummary(
       lines.push('Seluruh anggota aktif sudah tercatat absensinya.');
     } else {
       const absentEntries = absentItems.map(
-        (item, idx) => `${idx + 1}. <b>${item.nameDisplay}</b>`
+        (item, idx) =>
+          `${idx + 1}. <b>${item.nameDisplay}</b>${formatShortOfficeTag(item.officeName)}`
       );
       lines.push(...wrapExpandableIfLong(absentEntries));
     }
@@ -556,29 +669,68 @@ export async function buildDailyTelegramSummary(
       `Masuk: <b>${checkedInItems.length}/${stats.totalActiveEmployees}</b>${latenessDetail}`
     );
     lines.push(`Belum Absen: <b>${absentItems.length}</b>`);
+    appendPerOfficeSummary('morning');
 
-    if (checkedInItems.length > 0) {
-      lines.push('');
-      lines.push(`<b>✅ Sudah Masuk (${checkedInItems.length})</b>`);
-      const inEntries = checkedInItems.map((item, idx) => {
-        const inStr = formatTimeId(item.log!.check_in_at, item.inTz, true);
-        const tag = item.isLate
-          ? ` [Terlambat +${item.lateMinutes}m]`
-          : item.isManualAdmin
-            ? ' [Admin]'
-            : '';
-        return `${idx + 1}. <b>${item.nameDisplay}</b>${tag} — <code>${inStr}</code>`;
-      });
-      lines.push(...wrapExpandableIfLong(inEntries));
-    }
+    if (showOfficeBreakdown) {
+      const groups = [
+        ...policy.officeLocations.map((o) => ({
+          id: o.id,
+          name: o.name,
+          list: items.filter((i) => i.officeId === o.id),
+        })),
+        {
+          id: 'unassigned',
+          name: 'Belum Ada Riwayat Lokasi',
+          list: items.filter((i) => !i.officeId),
+        },
+      ].filter((g) => g.list.length > 0);
 
-    if (absentItems.length > 0) {
-      lines.push('');
-      lines.push(`<b>❌ Belum Absen (${absentItems.length})</b>`);
-      const absentEntries = absentItems.map(
-        (item, idx) => `${idx + 1}. <b>${item.nameDisplay}</b>`
-      );
-      lines.push(...wrapExpandableIfLong(absentEntries));
+      for (const group of groups) {
+        const gIn = group.list.filter(
+          (i) => i.log !== null && !isCheckOutOnlyLog(i.log)
+        );
+        lines.push('');
+        lines.push(
+          `<b>📍 ${escapeTelegramHtml(group.name)} (${gIn.length}/${group.list.length} masuk)</b>`
+        );
+        const entries = group.list.map((item, idx) => {
+          if (item.log && !isCheckOutOnlyLog(item.log)) {
+            const inStr = formatTimeId(item.log.check_in_at, item.inTz, true);
+            const tag = item.isLate
+              ? ` [Terlambat +${item.lateMinutes}m]`
+              : item.isManualAdmin
+                ? ' [Admin]'
+                : '';
+            return `${idx + 1}. ✅ <b>${item.nameDisplay}</b>${tag} — <code>${inStr}</code>`;
+          }
+          return `${idx + 1}. ❌ <b>${item.nameDisplay}</b> — Belum absen`;
+        });
+        lines.push(...wrapExpandableIfLong(entries));
+      }
+    } else {
+      if (checkedInItems.length > 0) {
+        lines.push('');
+        lines.push(`<b>✅ Sudah Masuk (${checkedInItems.length})</b>`);
+        const inEntries = checkedInItems.map((item, idx) => {
+          const inStr = formatTimeId(item.log!.check_in_at, item.inTz, true);
+          const tag = item.isLate
+            ? ` [Terlambat +${item.lateMinutes}m]`
+            : item.isManualAdmin
+              ? ' [Admin]'
+              : '';
+          return `${idx + 1}. <b>${item.nameDisplay}</b>${tag} — <code>${inStr}</code>`;
+        });
+        lines.push(...wrapExpandableIfLong(inEntries));
+      }
+
+      if (absentItems.length > 0) {
+        lines.push('');
+        lines.push(`<b>❌ Belum Absen (${absentItems.length})</b>`);
+        const absentEntries = absentItems.map(
+          (item, idx) => `${idx + 1}. <b>${item.nameDisplay}</b>`
+        );
+        lines.push(...wrapExpandableIfLong(absentEntries));
+      }
     }
   } else {
     const completeItems = items.filter((i) => i.status === 'complete');
@@ -600,60 +752,128 @@ export async function buildDailyTelegramSummary(
     if (lateItems.length > 0) {
       lines.push(`Terlambat: <b>${lateItems.length}</b>`);
     }
+    appendPerOfficeSummary('evening');
 
-    if (completeItems.length > 0) {
-      lines.push('');
-      lines.push(`<b>✅ Sudah Pulang (${completeItems.length})</b>`);
-      const completeEntries = completeItems.map((item, idx) => {
-        const inStr = formatTimeId(item.log!.check_in_at, item.inTz, true);
-        const outStr = formatTimeId(item.log!.check_out_at, item.outTz, true);
-        const mins = calculateWorkDurationMinutes(
-          item.log!.check_in_at,
-          item.log!.check_out_at
+    if (showOfficeBreakdown) {
+      const groups = [
+        ...policy.officeLocations.map((o) => ({
+          id: o.id,
+          name: o.name,
+          list: items.filter((i) => i.officeId === o.id),
+        })),
+        {
+          id: 'unassigned',
+          name: 'Belum Ada Riwayat Lokasi',
+          list: items.filter((i) => !i.officeId),
+        },
+      ].filter((g) => g.list.length > 0);
+
+      for (const group of groups) {
+        const gComplete = group.list.filter(
+          (i) => i.status === 'complete'
+        ).length;
+        lines.push('');
+        lines.push(
+          `<b>📍 ${escapeTelegramHtml(group.name)} (${gComplete}/${group.list.length} pulang)</b>`
         );
-        const durText = mins !== null ? ` (${formatWorkDurationId(mins)})` : '';
-        const tag = item.isLate
-          ? ` [Terlambat +${item.lateMinutes}m]`
-          : item.isManualAdmin
-            ? ' [Admin]'
-            : '';
-        return `${idx + 1}. <b>${item.nameDisplay}</b>${tag}\n   <code>${inStr} → ${outStr}</code>${durText}`;
-      });
-      lines.push(...wrapExpandableIfLong(completeEntries));
-    }
+        const entries = group.list.map((item, idx) => {
+          if (item.status === 'complete' && item.log) {
+            const inStr = formatTimeId(item.log.check_in_at, item.inTz, true);
+            const outStr = formatTimeId(
+              item.log.check_out_at,
+              item.outTz,
+              true
+            );
+            const mins = calculateWorkDurationMinutes(
+              item.log.check_in_at,
+              item.log.check_out_at
+            );
+            const durText =
+              mins !== null ? ` (${formatWorkDurationId(mins)})` : '';
+            const tag = item.isLate
+              ? ` [Terlambat +${item.lateMinutes}m]`
+              : item.isManualAdmin
+                ? ' [Admin]'
+                : '';
+            return `${idx + 1}. ✅ <b>${item.nameDisplay}</b>${tag}\n   <code>${inStr} → ${outStr}</code>${durText}`;
+          }
+          if (item.status === 'check_in_only' && item.log) {
+            const inStr = formatTimeId(item.log.check_in_at, item.inTz, true);
+            const tag = item.isLate
+              ? ` [Terlambat +${item.lateMinutes}m]`
+              : item.isManualAdmin
+                ? ' [Admin]'
+                : '';
+            return `${idx + 1}. ⏳ <b>${item.nameDisplay}</b>${tag} — Masuk <code>${inStr}</code>`;
+          }
+          if (item.status === 'check_out_only' && item.log) {
+            const outStr = formatTimeId(
+              item.log.check_out_at,
+              item.outTz,
+              true
+            );
+            return `${idx + 1}. ⚠️ <b>${item.nameDisplay}</b> — Pulang <code>${outStr}</code>`;
+          }
+          return `${idx + 1}. ❌ <b>${item.nameDisplay}</b> — Belum absen`;
+        });
+        lines.push(...wrapExpandableIfLong(entries));
+      }
+    } else {
+      if (completeItems.length > 0) {
+        lines.push('');
+        lines.push(`<b>✅ Sudah Pulang (${completeItems.length})</b>`);
+        const completeEntries = completeItems.map((item, idx) => {
+          const inStr = formatTimeId(item.log!.check_in_at, item.inTz, true);
+          const outStr = formatTimeId(item.log!.check_out_at, item.outTz, true);
+          const mins = calculateWorkDurationMinutes(
+            item.log!.check_in_at,
+            item.log!.check_out_at
+          );
+          const durText =
+            mins !== null ? ` (${formatWorkDurationId(mins)})` : '';
+          const tag = item.isLate
+            ? ` [Terlambat +${item.lateMinutes}m]`
+            : item.isManualAdmin
+              ? ' [Admin]'
+              : '';
+          return `${idx + 1}. <b>${item.nameDisplay}</b>${tag}\n   <code>${inStr} → ${outStr}</code>${durText}`;
+        });
+        lines.push(...wrapExpandableIfLong(completeEntries));
+      }
 
-    if (checkInOnlyItems.length > 0) {
-      lines.push('');
-      lines.push(`<b>⏳ Belum Pulang (${checkInOnlyItems.length})</b>`);
-      const inOnlyEntries = checkInOnlyItems.map((item, idx) => {
-        const inStr = formatTimeId(item.log!.check_in_at, item.inTz, true);
-        const tag = item.isLate
-          ? ` [Terlambat +${item.lateMinutes}m]`
-          : item.isManualAdmin
-            ? ' [Admin]'
-            : '';
-        return `${idx + 1}. <b>${item.nameDisplay}</b>${tag} — Masuk <code>${inStr}</code>`;
-      });
-      lines.push(...wrapExpandableIfLong(inOnlyEntries));
-    }
+      if (checkInOnlyItems.length > 0) {
+        lines.push('');
+        lines.push(`<b>⏳ Belum Pulang (${checkInOnlyItems.length})</b>`);
+        const inOnlyEntries = checkInOnlyItems.map((item, idx) => {
+          const inStr = formatTimeId(item.log!.check_in_at, item.inTz, true);
+          const tag = item.isLate
+            ? ` [Terlambat +${item.lateMinutes}m]`
+            : item.isManualAdmin
+              ? ' [Admin]'
+              : '';
+          return `${idx + 1}. <b>${item.nameDisplay}</b>${tag} — Masuk <code>${inStr}</code>`;
+        });
+        lines.push(...wrapExpandableIfLong(inOnlyEntries));
+      }
 
-    if (checkOutOnlyItems.length > 0) {
-      lines.push('');
-      lines.push(`<b>⚠️ Pulang Tanpa Masuk (${checkOutOnlyItems.length})</b>`);
-      const outOnlyEntries = checkOutOnlyItems.map((item, idx) => {
-        const outStr = formatTimeId(item.log!.check_out_at, item.outTz, true);
-        return `${idx + 1}. <b>${item.nameDisplay}</b> — Pulang <code>${outStr}</code>`;
-      });
-      lines.push(...wrapExpandableIfLong(outOnlyEntries));
-    }
+      if (checkOutOnlyItems.length > 0) {
+        lines.push('');
+        lines.push(`<b>⚠️ Pulang Tanpa Masuk (${checkOutOnlyItems.length})</b>`);
+        const outOnlyEntries = checkOutOnlyItems.map((item, idx) => {
+          const outStr = formatTimeId(item.log!.check_out_at, item.outTz, true);
+          return `${idx + 1}. <b>${item.nameDisplay}</b> — Pulang <code>${outStr}</code>`;
+        });
+        lines.push(...wrapExpandableIfLong(outOnlyEntries));
+      }
 
-    if (absentItems.length > 0) {
-      lines.push('');
-      lines.push(`<b>❌ Belum Absen (${absentItems.length})</b>`);
-      const absentEntries = absentItems.map(
-        (item, idx) => `${idx + 1}. <b>${item.nameDisplay}</b>`
-      );
-      lines.push(...wrapExpandableIfLong(absentEntries));
+      if (absentItems.length > 0) {
+        lines.push('');
+        lines.push(`<b>❌ Belum Absen (${absentItems.length})</b>`);
+        const absentEntries = absentItems.map(
+          (item, idx) => `${idx + 1}. <b>${item.nameDisplay}</b>`
+        );
+        lines.push(...wrapExpandableIfLong(absentEntries));
+      }
     }
   }
 
@@ -663,6 +883,17 @@ export async function buildDailyTelegramSummary(
     lines.push(`<i>${escapeTelegramHtml(footer)}</i>`);
   }
 
+  const officeKeyboardOptions: TelegramOfficeKeyboardOptions | undefined =
+    hasMultipleOffices
+      ? {
+          offices: policy.officeLocations.map((o, idx) => ({
+            index: idx,
+            name: o.name,
+          })),
+          selectedIndex: requestedOfficeIdx,
+        }
+      : undefined;
+
   return {
     date: dateStr,
     text: lines.join('\n'),
@@ -670,7 +901,8 @@ export async function buildDailyTelegramSummary(
     replyMarkup: buildTelegramSummaryKeyboard(
       dateStr,
       filter,
-      options?.returnFilter
+      options?.returnFilter,
+      officeKeyboardOptions
     ),
   };
 }

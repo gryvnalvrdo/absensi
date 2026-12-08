@@ -10,7 +10,9 @@ import {
   evaluateAttendanceScheduleWindow,
   formatWaitDurationId,
   getScheduleWindowSnapshot,
+  resolveAutomaticActionType,
 } from '../src/lib/attendance/scheduleWindow';
+import { validateAndResolveAdminIdentifier } from '../src/lib/security/adminAccount';
 import {
   calculateWorkDurationMinutes,
   formatTimeId,
@@ -744,7 +746,9 @@ import {
 } from '../src/lib/attendance/scheduleWindow';
 import {
   evaluateGeofence,
+  isAllowedGoogleMapsUrl,
   parseGoogleMapsCoords,
+  resolveOfficeForLog,
 } from '../src/lib/geo/geofence';
 
 test('evaluateGeofence verifies 2 office locations, accuracy limit, and exempt employees', () => {
@@ -1115,4 +1119,195 @@ test('permanent device binding helpers extract, format, and match bound tokens',
   assert.equal(matchesBoundDevice(bound, 'abcdef1234567890', null), true);
   assert.equal(matchesBoundDevice(bound, null, 'cookie-xyz-123456'), true);
   assert.equal(matchesBoundDevice(bound, 'different-hash-9999', 'other-cookie'), false);
+});
+
+test('resolveAutomaticActionType chooses Masuk/Pulang automatically by status and clock', () => {
+  // Pagi WITA (08:30 WITA = 00:30 UTC): belum absen -> Masuk
+  assert.equal(
+    resolveAutomaticActionType({
+      completionStatus: 'absent',
+      now: new Date('2026-12-08T00:30:00Z'),
+      timezone: 'Asia/Makassar',
+    }),
+    'check_in'
+  );
+
+  // Sore >= 17:00 WITA (09:00 UTC): belum absen -> otomatis Pulang
+  assert.equal(
+    resolveAutomaticActionType({
+      completionStatus: 'absent',
+      now: new Date('2026-12-08T09:00:00Z'),
+      timezone: 'Asia/Makassar',
+    }),
+    'check_out'
+  );
+
+  // Sudah absen masuk meski masih pagi -> berikutnya Pulang
+  assert.equal(
+    resolveAutomaticActionType({
+      completionStatus: 'check_in_only',
+      now: new Date('2026-12-08T02:00:00Z'),
+      timezone: 'Asia/Makassar',
+    }),
+    'check_out'
+  );
+
+  // Lengkap atau Pulang Saja -> null (selesai hari ini)
+  assert.equal(
+    resolveAutomaticActionType({
+      completionStatus: 'check_out_only',
+      now: new Date('2026-12-08T09:30:00Z'),
+      timezone: 'Asia/Makassar',
+    }),
+    null
+  );
+  assert.equal(
+    resolveAutomaticActionType({
+      completionStatus: 'complete',
+      now: new Date('2026-12-08T09:30:00Z'),
+      timezone: 'Asia/Makassar',
+    }),
+    null
+  );
+});
+
+test('parseGoogleMapsCoords prioritizes !3d!4d pin coordinates over @ viewport center', () => {
+  const url =
+    'https://www.google.com/maps/place/Kantor+Test/@1.1800000,124.5700000,17z/data=!3m1!4b1!4m6!3m5!1s0x0:0x0!8m2!3d1.1843826!4d124.5738108';
+  assert.deepEqual(parseGoogleMapsCoords(url), {
+    latitude: 1.1843826,
+    longitude: 124.5738108,
+  });
+});
+
+test('validateAndResolveAdminIdentifier resolves usernames and emails cleanly', () => {
+  assert.deepEqual(
+    validateAndResolveAdminIdentifier('hr_cabang', 'absensi.id'),
+    {
+      valid: true,
+      email: 'hr_cabang@absensi.id',
+      username: 'hr_cabang',
+    }
+  );
+  assert.deepEqual(
+    validateAndResolveAdminIdentifier('Ops@Company.CO.ID', 'absensi.id'),
+    {
+      valid: true,
+      email: 'ops@company.co.id',
+      username: null,
+    }
+  );
+  assert.equal(validateAndResolveAdminIdentifier('ab', 'absensi.id').valid, false);
+  assert.equal(
+    validateAndResolveAdminIdentifier('bad user name', 'absensi.id').valid,
+    false
+  );
+  assert.equal(
+    validateAndResolveAdminIdentifier('bad@email', 'absensi.id').valid,
+    false
+  );
+});
+
+test('resolveOfficeForLog matches offices from check-in or check-out GPS coordinates', () => {
+  const amurangLog = {
+    check_in_latitude: 1.1844,
+    check_in_longitude: 124.5738,
+    check_out_latitude: null,
+    check_out_longitude: null,
+  };
+  assert.deepEqual(resolveOfficeForLog(amurangLog, DEFAULT_OFFICE_LOCATIONS), {
+    officeId: 'kantor-amurang',
+    officeName: 'Kantor Amurang',
+    distanceMeters: 2,
+  });
+
+  // Fallback ke koordinat pulang jika check-in null
+  const ktgCheckOutLog = {
+    check_in_latitude: null,
+    check_in_longitude: null,
+    check_out_latitude: 0.7405,
+    check_out_longitude: 124.3141,
+  };
+  assert.deepEqual(
+    resolveOfficeForLog(ktgCheckOutLog, DEFAULT_OFFICE_LOCATIONS),
+    {
+      officeId: 'kantor-kotamobagu',
+      officeName: 'Kantor Kotamobagu',
+      distanceMeters: 2,
+    }
+  );
+
+  // Terlalu jauh (> 500m) atau tidak ada GPS -> null
+  assert.equal(
+    resolveOfficeForLog(
+      {
+        check_in_latitude: -6.2,
+        check_in_longitude: 106.8,
+        check_out_latitude: null,
+        check_out_longitude: null,
+      },
+      DEFAULT_OFFICE_LOCATIONS
+    ),
+    null
+  );
+  assert.equal(resolveOfficeForLog(null, DEFAULT_OFFICE_LOCATIONS), null);
+});
+
+test('isAllowedGoogleMapsUrl validates official HTTPS Google Maps URLs safely', () => {
+  assert.equal(
+    isAllowedGoogleMapsUrl('https://maps.app.goo.gl/abc123XYZ'),
+    true
+  );
+  assert.equal(
+    isAllowedGoogleMapsUrl('https://www.google.com/maps?q=1.1843826,124.5738108'),
+    true
+  );
+  assert.equal(
+    isAllowedGoogleMapsUrl('http://maps.app.goo.gl/abc123XYZ'),
+    false
+  );
+  assert.equal(isAllowedGoogleMapsUrl('https://127.0.0.1/admin'), false);
+  assert.equal(isAllowedGoogleMapsUrl('https://evil.example.com/maps'), false);
+  assert.equal(
+    isAllowedGoogleMapsUrl('https://www.google.com:8443/maps?q=1,2'),
+    false
+  );
+});
+
+test('buildTelegramSummaryKeyboard adds branch filter buttons when officeOptions has multiple offices', () => {
+  const kbAll = buildTelegramSummaryKeyboard('2026-12-08', 'evening', undefined, {
+    offices: [
+      { index: 0, name: 'Kantor Amurang' },
+      { index: 1, name: 'Kantor Kotamobagu' },
+    ],
+    selectedIndex: null,
+  });
+  assert.deepEqual(kbAll.inline_keyboard, [
+    [
+      { text: 'Lihat Semua', callback_data: 'v:all:2026-12-08' },
+      { text: 'Refresh', callback_data: 'v:evening:2026-12-08' },
+    ],
+    [
+      { text: '📍 Amurang', callback_data: 'v:evening:2026-12-08:0' },
+      { text: '📍 Kotamobagu', callback_data: 'v:evening:2026-12-08:1' },
+    ],
+  ]);
+
+  const kbScoped = buildTelegramSummaryKeyboard('2026-12-08', 'all', 'morning', {
+    offices: [
+      { index: 0, name: 'Kantor Amurang' },
+      { index: 1, name: 'Kantor Kotamobagu' },
+    ],
+    selectedIndex: 0,
+  });
+  assert.deepEqual(kbScoped.inline_keyboard, [
+    [
+      { text: 'Ringkas', callback_data: 'v:morning:2026-12-08:0' },
+      { text: 'Refresh', callback_data: 'v:all_m:2026-12-08:0' },
+    ],
+    [
+      { text: 'Semua Kantor', callback_data: 'v:all_m:2026-12-08:all' },
+      { text: '📍 Kotamobagu', callback_data: 'v:all_m:2026-12-08:1' },
+    ],
+  ]);
 });

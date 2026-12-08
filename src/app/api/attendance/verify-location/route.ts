@@ -19,6 +19,7 @@ import {
   LOCATION_TOKEN_TTL_MS,
   signLocationToken,
 } from '@/lib/security/signedProofs';
+import { createAdminSupabaseClient } from '@/lib/supabase/admin';
 import { isSupabaseAdminConfigured } from '@/lib/supabase/env';
 import { fetchAppSettings } from '@/lib/supabase/settingsHelper';
 import type { LocationVerificationResult } from '@/types/attendance';
@@ -113,6 +114,17 @@ export async function POST(request: Request) {
         })
       : null;
 
+    let unclaimedCount: number | null = null;
+    if (geoEval.allowed) {
+      const adminClient = createAdminSupabaseClient();
+      const { count } = await adminClient
+        .from('employees')
+        .select('id', { count: 'exact', head: true })
+        .eq('is_active', true)
+        .or('pin_hash.is.null,pin_hash.not.like.dev:%');
+      unclaimedCount = typeof count === 'number' ? count : null;
+    }
+
     const payload: LocationVerificationResult = {
       allowed: geoEval.allowed,
       officeName: geoEval.matchedOffice?.name ?? null,
@@ -124,6 +136,7 @@ export async function POST(request: Request) {
       timezone,
       locationToken,
       expiresAt: locationToken ? new Date(expiresAtMs).toISOString() : null,
+      unclaimedCount,
     };
 
     const res = apiOk(payload, 200, NO_STORE);

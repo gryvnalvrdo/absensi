@@ -15,6 +15,7 @@ import {
 import {
   evaluateCheckInLateness,
   getScheduleWindowSnapshot,
+  resolveAutomaticActionType,
 } from '@/lib/attendance/scheduleWindow';
 import { RATE_LIMIT_WINDOW_MS } from '@/lib/constants';
 import {
@@ -275,6 +276,7 @@ export async function GET(request: Request) {
     } else {
       switch (completionStatus) {
         case 'complete':
+        case 'check_out_only':
           phase = 'completed';
           actionType = null;
           canSubmit = false;
@@ -284,12 +286,20 @@ export async function GET(request: Request) {
           actionType = 'check_out';
           canSubmit = true;
           break;
-        case 'check_out_only':
-        case 'absent':
-          phase = 'needs_check_in';
-          actionType = 'check_in';
+        case 'absent': {
+          const autoAction =
+            resolveAutomaticActionType({
+              completionStatus: 'absent',
+              now,
+              timezone: effectiveTimezone,
+              policy,
+            }) ?? 'check_in';
+          actionType = autoAction;
+          phase =
+            autoAction === 'check_out' ? 'needs_check_out' : 'needs_check_in';
           canSubmit = true;
           break;
+        }
       }
     }
 

@@ -43,6 +43,7 @@ interface CameraAutoCaptureProps {
   deviceHash: string;
   timezone: string;
   statusBlockReason?: string | null;
+  autoStart?: boolean;
   onSuccess: (result: AttendanceSubmitResult, previewDataUrl: string) => void;
   onConflictRefresh?: () => void;
   onMissingField?: (field: 'fullName' | 'position') => void;
@@ -74,11 +75,13 @@ export function CameraAutoCapture({
   deviceHash,
   timezone,
   statusBlockReason,
+  autoStart = false,
   onSuccess,
   onConflictRefresh,
   onMissingField,
 }: CameraAutoCaptureProps) {
   const [isCameraRequested, setIsCameraRequested] = useState(false);
+  const [userClosedCamera, setUserClosedCamera] = useState(false);
   const [countdown, setCountdown] = useState<number | null>(null);
   const [phase, setPhase] = useState<'ready' | 'counting' | 'submitting'>(
     'ready'
@@ -234,6 +237,50 @@ export function CameraAutoCapture({
       ? (locationVerification.reason ?? 'Di luar area kantor.')
       : null;
   const effectiveBlockReason = statusBlockReason ?? geofenceBlockReason;
+
+  // Buka kamera otomatis saat pengguna sudah terkonfirmasi di dalam radius
+  useEffect(() => {
+    if (
+      !autoStart ||
+      userClosedCamera ||
+      isCameraRequested ||
+      pendingRetry !== null ||
+      Boolean(effectiveBlockReason) ||
+      !hasSelectedEmployee ||
+      !isNameValid ||
+      !isPositionValid ||
+      !isGpsValid ||
+      !isDeviceReady
+    ) {
+      return;
+    }
+
+    const timer = window.setTimeout(() => {
+      setIsCameraRequested(true);
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [
+    autoStart,
+    effectiveBlockReason,
+    hasSelectedEmployee,
+    isCameraRequested,
+    isDeviceReady,
+    isGpsValid,
+    isNameValid,
+    isPositionValid,
+    pendingRetry,
+    userClosedCamera,
+  ]);
+
+  // Tutup kamera jika kondisi terblokir muncul saat kamera sedang terbuka
+  useEffect(() => {
+    if (!effectiveBlockReason || !isCameraRequested) return;
+    const timer = window.setTimeout(() => {
+      setIsCameraRequested(false);
+      stopCamera();
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [effectiveBlockReason, isCameraRequested, stopCamera]);
 
   const missingRequirementMessage = effectiveBlockReason
     ? effectiveBlockReason
@@ -463,6 +510,7 @@ export function CameraAutoCapture({
               size="sm"
               disabled={phase !== 'ready'}
               onClick={() => {
+                setUserClosedCamera(true);
                 setIsCameraRequested(false);
                 stopCamera();
               }}
@@ -524,6 +572,7 @@ export function CameraAutoCapture({
                     }
                     setPendingRetry(null);
                     setErrorMessage(null);
+                    setUserClosedCamera(false);
                     setIsCameraRequested(true);
                   }}
                   className="min-h-12"
@@ -552,6 +601,7 @@ export function CameraAutoCapture({
                 disabled={Boolean(effectiveBlockReason)}
                 onClick={() => {
                   setErrorMessage(null);
+                  setUserClosedCamera(false);
                   setIsCameraRequested(true);
                 }}
                 className="min-h-11 bg-zinc-950 px-5 text-sm font-semibold text-white hover:bg-zinc-800 disabled:cursor-not-allowed disabled:opacity-50"

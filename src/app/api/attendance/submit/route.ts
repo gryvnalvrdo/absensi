@@ -593,7 +593,10 @@ export async function POST(request: Request) {
           query = query.eq('position', dbPosition);
         }
         if (shouldBindInitial) {
-          query = query.is('pin_hash', null);
+          query =
+            dbPinHash === null
+              ? query.is('pin_hash', null)
+              : query.eq('pin_hash', dbPinHash);
         }
 
         const { data: updatedEmp, error: updateEmpErr } = await query

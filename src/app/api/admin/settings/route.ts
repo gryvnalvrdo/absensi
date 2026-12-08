@@ -29,6 +29,7 @@ const officeLocationSchema = z.object({
   longitude: z.number().min(-180).max(180),
   radiusMeters: z.number().int().min(5).max(5000),
   enabled: z.boolean(),
+  mapsUrl: z.string().trim().max(500).optional(),
 });
 
 const updateSettingsSchema = z

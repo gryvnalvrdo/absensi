@@ -1,9 +1,11 @@
 import { metric } from '@vercel/functions';
 import { NextResponse } from 'next/server';
 import { apiError } from '@/lib/apiResponse';
+import { loadAttendancePolicy } from '@/lib/attendance/policyStore';
 import { mapWithConcurrency } from '@/lib/concurrency';
 import { getLocalDateTimeParts } from '@/lib/date/timeHelper';
 import { normalizeIndonesianTimezone } from '@/lib/date/timezoneHelper';
+import { findNearestOffice } from '@/lib/geo/geofence';
 import { reverseGeocodeLocation } from '@/lib/geo/reverseGeocode';
 import { requireAdmin } from '@/lib/security/authGuard';
 import { isSameOriginRequest } from '@/lib/security/originCheck';
@@ -31,7 +33,10 @@ export async function GET(request: Request) {
   }
 
   try {
-    const settings = await fetchAppSettings();
+    const [settings, policy] = await Promise.all([
+      fetchAppSettings(),
+      loadAttendancePolicy(),
+    ]);
     const { searchParams } = new URL(request.url);
     const fallbackTimezone =
       normalizeIndonesianTimezone(settings.timezone) ?? 'Asia/Makassar';
@@ -98,23 +103,57 @@ export async function GET(request: Request) {
       async (log) => {
         // Unduhan yang sudah dibatalkan browser tidak perlu geocoding lagi.
         const skipGeocode = request.signal.aborted;
-        const [checkInLocationName, checkOutLocationName] = await Promise.all([
-          !skipGeocode &&
-          log.check_in_latitude !== null &&
-          log.check_in_longitude !== null
-            ? reverseGeocodeLocation(
+        const checkInNearest =
+          log.check_in_latitude !== null && log.check_in_longitude !== null
+            ? findNearestOffice(
                 log.check_in_latitude,
-                log.check_in_longitude
+                log.check_in_longitude,
+                policy.officeLocations
               )
-            : Promise.resolve(null),
-          !skipGeocode &&
-          log.check_out_latitude !== null &&
-          log.check_out_longitude !== null
-            ? reverseGeocodeLocation(
+            : null;
+        const checkOutNearest =
+          log.check_out_latitude !== null && log.check_out_longitude !== null
+            ? findNearestOffice(
                 log.check_out_latitude,
-                log.check_out_longitude
+                log.check_out_longitude,
+                policy.officeLocations
               )
-            : Promise.resolve(null),
+            : null;
+
+        const checkInOfficeLabel =
+          checkInNearest &&
+          checkInNearest.distanceMeters <=
+            checkInNearest.office.radiusMeters * 1.5
+            ? `${checkInNearest.office.name} (${checkInNearest.distanceMeters} m)`
+            : null;
+        const checkOutOfficeLabel =
+          checkOutNearest &&
+          checkOutNearest.distanceMeters <=
+            checkOutNearest.office.radiusMeters * 1.5
+            ? `${checkOutNearest.office.name} (${checkOutNearest.distanceMeters} m)`
+            : null;
+
+        const [checkInLocationName, checkOutLocationName] = await Promise.all([
+          checkInOfficeLabel
+            ? Promise.resolve(checkInOfficeLabel)
+            : !skipGeocode &&
+                log.check_in_latitude !== null &&
+                log.check_in_longitude !== null
+              ? reverseGeocodeLocation(
+                  log.check_in_latitude,
+                  log.check_in_longitude
+                )
+              : Promise.resolve(null),
+          checkOutOfficeLabel
+            ? Promise.resolve(checkOutOfficeLabel)
+            : !skipGeocode &&
+                log.check_out_latitude !== null &&
+                log.check_out_longitude !== null
+              ? reverseGeocodeLocation(
+                  log.check_out_latitude,
+                  log.check_out_longitude
+                )
+              : Promise.resolve(null),
         ]);
 
         return {

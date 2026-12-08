@@ -303,6 +303,12 @@ export function AttendanceTable({
                       >
                         {formatEmployeePositionLabel(employee.position)}
                       </p>
+                      {row.office_name && (
+                        <span className="mt-1 inline-flex items-center gap-1 rounded-md border border-zinc-200 bg-zinc-50 px-1.5 py-0.5 text-[10px] font-medium text-zinc-600">
+                          <MapPin className="h-2.5 w-2.5 text-zinc-400" />
+                          {row.office_name}
+                        </span>
+                      )}
                     </div>
                   </div>
 
@@ -477,6 +483,12 @@ export function AttendanceTable({
                           >
                             {formatEmployeePositionLabel(employee.position)}
                           </p>
+                          {row.office_name && (
+                            <span className="mt-1 inline-flex items-center gap-1 rounded-md border border-zinc-200 bg-zinc-50 px-1.5 py-0.5 text-[10px] font-medium text-zinc-600">
+                              <MapPin className="h-2.5 w-2.5 text-zinc-400" />
+                              {row.office_name}
+                            </span>
+                          )}
                         </div>
                       </div>
                     </TableCell>

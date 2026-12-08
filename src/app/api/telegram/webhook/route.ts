@@ -118,9 +118,13 @@ export async function POST(request: Request) {
     }
 
     const chatId = String(msgChat.id);
-    const [, rawAction, rawDate] = cbData.split(':');
+    const [, rawAction, rawDate, rawOffice] = cbData.split(':');
     const targetDate =
       rawDate && /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : undefined;
+    const officeIndex =
+      rawOffice && /^\d+$/.test(rawOffice)
+        ? Number.parseInt(rawOffice, 10)
+        : null;
 
     let filter: TelegramSummaryFilter = 'evening';
     let returnFilter: 'morning' | 'evening' | undefined;
@@ -152,7 +156,7 @@ export async function POST(request: Request) {
         targetDate,
         filter,
         config,
-        { returnFilter }
+        { returnFilter, officeIndex }
       );
       await Promise.all([
         answerCallbackQuery(cq.id, 'Diperbarui'),

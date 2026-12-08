@@ -6,9 +6,11 @@ import {
   ChevronRight,
   Download,
   Loader2,
+  MapPin,
   RefreshCw,
   Search,
   UserCheck,
+  UserPlus,
 } from 'lucide-react';
 import { LoadingSpinner } from '@/components/shared/LoadingSpinner';
 import { Button } from '@/components/ui/button';
@@ -31,11 +33,14 @@ import {
 } from '@/components/ui/select';
 import { AttendanceTable } from '@/features/admin/components/AttendanceTable';
 import { PhotoPreviewModal } from '@/features/admin/components/PhotoPreviewModal';
+import { QuickAddAccountModal } from '@/features/admin/components/QuickAddAccountModal';
+import { QuickAddLocationModal } from '@/features/admin/components/QuickAddLocationModal';
 import { StatsCards } from '@/features/admin/components/StatsCards';
 import { useRealtimeAttendance } from '@/features/admin/hooks/useRealtimeAttendance';
 import { formatDateId } from '@/lib/date/timeHelper';
 import type {
   AdminDailyStats,
+  AdminOfficeFilterOption,
   ApiResponse,
   AttendanceLogWithEmployee,
   DailyAttendanceRow,
@@ -44,6 +49,8 @@ import type {
 interface LogsPayload {
   date: string;
   defaultTimezone: string;
+  selectedOffice?: string;
+  offices?: AdminOfficeFilterOption[];
   stats: AdminDailyStats;
   rows: DailyAttendanceRow[];
 }
@@ -61,6 +68,7 @@ export function AdminDashboardClient() {
   const [selectedDate, setSelectedDate] = useState('');
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
+  const [officeFilter, setOfficeFilter] = useState('all');
 
   const [data, setData] = useState<LogsPayload | null>(null);
   const [loading, setLoading] = useState(true);
@@ -79,6 +87,10 @@ export function AdminDashboardClient() {
   const [exportFrom, setExportFrom] = useState('');
   const [exportTo, setExportTo] = useState('');
 
+  const [addLocationOpen, setAddLocationOpen] = useState(false);
+  const [addAccountOpen, setAddAccountOpen] = useState(false);
+  const [actionNotice, setActionNotice] = useState<string | null>(null);
+
   const [manualTarget, setManualTarget] = useState<DailyAttendanceRow | null>(
     null
   );
@@ -96,6 +108,7 @@ export function AdminDashboardClient() {
     async (
       dateVal: string,
       statusVal: string,
+      officeVal: string,
       options?: { silent?: boolean }
     ) => {
       const silent = options?.silent ?? false;
@@ -111,6 +124,7 @@ export function AdminDashboardClient() {
         const params = new URLSearchParams();
         if (dateVal) params.set('date', dateVal);
         if (statusVal) params.set('status', statusVal);
+        if (officeVal && officeVal !== 'all') params.set('office', officeVal);
 
         const res = await fetch(`/api/admin/logs?${params.toString()}`, {
           cache: 'no-store',
@@ -127,7 +141,8 @@ export function AdminDashboardClient() {
         }
 
         const payload = json.data;
-        lastQueryKeyRef.current = `${payload.date}|${statusVal}`;
+        const resolvedOffice = payload.selectedOffice ?? officeVal;
+        lastQueryKeyRef.current = `${payload.date}|${statusVal}|${resolvedOffice}`;
         const nextVersions = new Map<string, string>();
         const changedIds: string[] = [];
 
@@ -192,7 +207,10 @@ export function AdminDashboardClient() {
   // sama dengan data yang sedang tampil membuat efek ini tidak fetch dua kali.
   useEffect(() => {
     const timer = window.setTimeout(() => {
-      if (lastQueryKeyRef.current === `${selectedDate}|${statusFilter}`) {
+      if (
+        lastQueryKeyRef.current ===
+        `${selectedDate}|${statusFilter}|${officeFilter}`
+      ) {
         // Data yang tampil sudah sesuai; batalkan respons permintaan lain
         // yang masih berjalan agar tidak menimpa tampilan ini.
         requestSeqRef.current += 1;
@@ -200,10 +218,10 @@ export function AdminDashboardClient() {
         setRefreshing(false);
         return;
       }
-      void fetchLogs(selectedDate, statusFilter);
+      void fetchLogs(selectedDate, statusFilter, officeFilter);
     }, 200);
     return () => window.clearTimeout(timer);
-  }, [fetchLogs, selectedDate, statusFilter]);
+  }, [fetchLogs, officeFilter, selectedDate, statusFilter]);
 
   useEffect(() => {
     return () => {
@@ -214,8 +232,8 @@ export function AdminDashboardClient() {
   }, []);
 
   const handleRealtimeChange = useCallback(() => {
-    void fetchLogs(selectedDate, statusFilter, { silent: true });
-  }, [fetchLogs, selectedDate, statusFilter]);
+    void fetchLogs(selectedDate, statusFilter, officeFilter, { silent: true });
+  }, [fetchLogs, officeFilter, selectedDate, statusFilter]);
 
   const activeDateForRealtime = selectedDate || data?.date || '';
   const { connectionState } = useRealtimeAttendance({
@@ -284,7 +302,9 @@ export function AdminDashboardClient() {
         return;
       }
       setPreviewState(null);
-      await fetchLogs(selectedDate, statusFilter, { silent: true });
+      await fetchLogs(selectedDate, statusFilter, officeFilter, {
+        silent: true,
+      });
     } catch {
       setError('Gagal terhubung ke server.');
     }
@@ -329,7 +349,9 @@ export function AdminDashboardClient() {
         return;
       }
       setManualTarget(null);
-      await fetchLogs(selectedDate, statusFilter, { silent: true });
+      await fetchLogs(selectedDate, statusFilter, officeFilter, {
+        silent: true,
+      });
     } catch {
       setError('Gagal terhubung ke server.');
     } finally {
@@ -368,19 +390,45 @@ export function AdminDashboardClient() {
           )}
         </div>
 
-        <Button
-          type="button"
-          onClick={() => {
-            const fallback = selectedDate || data?.date || '';
-            setExportFrom(fallback);
-            setExportTo(fallback);
-            setExportOpen(true);
-          }}
-          className="h-9 self-start rounded-lg bg-[#18181B] px-3.5 text-xs font-semibold text-white hover:bg-zinc-800 sm:self-auto"
-        >
-          <Download className="mr-1.5 h-3.5 w-3.5" />
-          Unduh CSV
-        </Button>
+        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => {
+              setActionNotice(null);
+              setAddLocationOpen(true);
+            }}
+            className="h-9 rounded-lg border-zinc-200 bg-white px-3 text-xs font-semibold text-zinc-800 hover:bg-zinc-50"
+          >
+            <MapPin className="mr-1.5 h-3.5 w-3.5" />
+            Tambah Lokasi
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => {
+              setActionNotice(null);
+              setAddAccountOpen(true);
+            }}
+            className="h-9 rounded-lg border-zinc-200 bg-white px-3 text-xs font-semibold text-zinc-800 hover:bg-zinc-50"
+          >
+            <UserPlus className="mr-1.5 h-3.5 w-3.5" />
+            Tambah Akun
+          </Button>
+          <Button
+            type="button"
+            onClick={() => {
+              const fallback = selectedDate || data?.date || '';
+              setExportFrom(fallback);
+              setExportTo(fallback);
+              setExportOpen(true);
+            }}
+            className="h-9 rounded-lg bg-[#18181B] px-3.5 text-xs font-semibold text-white hover:bg-zinc-800"
+          >
+            <Download className="mr-1.5 h-3.5 w-3.5" />
+            Unduh CSV
+          </Button>
+        </div>
       </div>
 
       {/* KPI Card Grid */}
@@ -390,6 +438,57 @@ export function AdminDashboardClient() {
           activeFilter={statusFilter}
           onSelectFilter={setStatusFilter}
         />
+      )}
+
+      {actionNotice && (
+        <div className="flex items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs text-emerald-900">
+          <span>{actionNotice}</span>
+          <button
+            type="button"
+            onClick={() => setActionNotice(null)}
+            className="shrink-0 font-semibold text-emerald-800 hover:text-emerald-950"
+          >
+            Tutup
+          </button>
+        </div>
+      )}
+
+      {data?.offices && data.offices.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-zinc-200/90 bg-white px-3 py-2.5">
+          <span className="mr-1 inline-flex items-center gap-1 text-[11px] font-semibold tracking-wider text-zinc-400 uppercase">
+            <MapPin className="h-3.5 w-3.5" />
+            Kantor:
+          </span>
+          <button
+            type="button"
+            onClick={() => setOfficeFilter('all')}
+            className={`rounded-lg px-2.5 py-1 text-xs font-medium transition-colors ${
+              officeFilter === 'all'
+                ? 'bg-[#18181B] text-white'
+                : 'bg-zinc-100 text-zinc-700 hover:bg-zinc-200/80'
+            }`}
+          >
+            Semua Kantor (
+            {data.offices.reduce((sum, opt) => sum + opt.totalCount, 0)})
+          </button>
+          {data.offices.map((officeOpt) => {
+            const active = officeFilter === officeOpt.id;
+            return (
+              <button
+                key={officeOpt.id}
+                type="button"
+                onClick={() => setOfficeFilter(officeOpt.id)}
+                className={`rounded-lg px-2.5 py-1 text-xs font-medium transition-colors ${
+                  active
+                    ? 'bg-[#18181B] text-white'
+                    : 'bg-zinc-100 text-zinc-700 hover:bg-zinc-200/80'
+                }`}
+              >
+                {officeOpt.name} ({officeOpt.presentCount}/{officeOpt.totalCount})
+              </button>
+            );
+          })}
+        </div>
       )}
 
       {error && (
@@ -507,7 +606,7 @@ export function AdminDashboardClient() {
               variant="outline"
               size="icon"
               onClick={() =>
-                void fetchLogs(selectedDate, statusFilter, {
+                void fetchLogs(selectedDate, statusFilter, officeFilter, {
                   silent: Boolean(data),
                 })
               }
@@ -677,6 +776,30 @@ export function AdminDashboardClient() {
           </form>
         </DialogContent>
       </Dialog>
+
+      <QuickAddLocationModal
+        open={addLocationOpen}
+        onOpenChange={setAddLocationOpen}
+        onSaved={(locationName) =>
+          setActionNotice(
+            `Lokasi "${locationName}" berhasil ditambahkan ke daftar geofencing.`
+          )
+        }
+      />
+
+      <QuickAddAccountModal
+        open={addAccountOpen}
+        onOpenChange={setAddAccountOpen}
+        defaultTab="employee"
+        onSaved={(message, kind) => {
+          setActionNotice(message);
+          if (kind === 'employee') {
+            void fetchLogs(selectedDate, statusFilter, officeFilter, {
+              silent: true,
+            });
+          }
+        }}
+      />
     </div>
   );
 }

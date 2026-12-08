@@ -41,8 +41,9 @@ export function parseGoogleMapsCoords(
   const text = input.trim();
   if (!text) return null;
 
-  // Format: ?q=lat,lng atau @lat,lng atau "lat, lng"
+  // Format: !3dlat!4dlng (pin akurat Google Maps), ?q=lat,lng, @lat,lng, atau "lat, lng"
   const patterns = [
+    /!3d(-?\d+(?:\.\d+)?)!4d(-?\d+(?:\.\d+)?)/,
     /[?&](?:q|query|ll)=(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)/i,
     /@(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)/,
     /^\s*(-?\d+(?:\.\d+)?)\s*[,\s]\s*(-?\d+(?:\.\d+)?)\s*$/,
@@ -198,5 +199,89 @@ export function evaluateGeofence(params: {
     nearestOffice: refOffice,
     distanceMeters: dist,
     reason: `Anda berada di luar area kantor (${distLabel} dari ${refOffice.name}, batas ${refOffice.radiusMeters} m). Pastikan Anda sudah di lokasi kantor.`,
+  };
+}
+
+export interface ResolvedLogOffice {
+  officeId: string;
+  officeName: string;
+  distanceMeters: number;
+}
+
+const ALLOWED_GOOGLE_MAPS_HOSTS = new Set([
+  'maps.app.goo.gl',
+  'goo.gl',
+  'maps.google.com',
+  'www.google.com',
+  'google.com',
+]);
+
+export function isAllowedGoogleMapsUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl.trim());
+    if (parsed.protocol !== 'https:') return false;
+    if (parsed.port) return false;
+    return ALLOWED_GOOGLE_MAPS_HOSTS.has(parsed.hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
+export function resolveOfficeForLog(
+  log: {
+    check_in_latitude?: number | null;
+    check_in_longitude?: number | null;
+    check_out_latitude?: number | null;
+    check_out_longitude?: number | null;
+  } | null,
+  offices: OfficeLocation[]
+): ResolvedLogOffice | null {
+  if (!log || offices.length === 0) return null;
+
+  const lat =
+    log.check_in_latitude !== null &&
+    log.check_in_latitude !== undefined &&
+    log.check_in_longitude !== null &&
+    log.check_in_longitude !== undefined
+      ? log.check_in_latitude
+      : log.check_out_latitude ?? null;
+  const lng =
+    log.check_in_latitude !== null &&
+    log.check_in_latitude !== undefined &&
+    log.check_in_longitude !== null &&
+    log.check_in_longitude !== undefined
+      ? log.check_in_longitude
+      : log.check_out_longitude ?? null;
+
+  if (lat === null || lng === null || (lat === 0 && lng === 0)) {
+    return null;
+  }
+
+  const enabled = offices.filter((o) => o.enabled);
+  const pool = enabled.length > 0 ? enabled : offices;
+
+  let best: { office: OfficeLocation; distanceMeters: number } | null = null;
+  for (const office of pool) {
+    const distanceMeters = calculateDistanceMeters(
+      lat,
+      lng,
+      office.latitude,
+      office.longitude
+    );
+    if (!best || distanceMeters < best.distanceMeters) {
+      best = { office, distanceMeters };
+    }
+  }
+
+  if (!best) return null;
+  const maxMatchDistance = Math.max(best.office.radiusMeters * 3, 500);
+  if (best.distanceMeters > maxMatchDistance) {
+    return null;
+  }
+
+  return {
+    officeId: best.office.id,
+    officeName: best.office.name,
+    distanceMeters: best.distanceMeters,
   };
 }

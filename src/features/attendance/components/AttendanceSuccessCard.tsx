@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { CheckCircle2, Clock, LogIn, LogOut, MapPin } from 'lucide-react';
+import { CheckCircle2, Clock, LogOut, MapPin } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -44,7 +44,6 @@ interface AttendanceSuccessCardProps {
   checkOutWaitText?: string | null;
   checkOutStartTime?: string;
   onStartCheckOut?: () => void;
-  onStartCheckIn?: () => void;
   onResetIdentity?: () => void;
 }
 
@@ -61,7 +60,6 @@ export function AttendanceSuccessCard({
   checkOutWaitText = null,
   checkOutStartTime = '17:00',
   onStartCheckOut,
-  onStartCheckIn,
   onResetIdentity,
 }: AttendanceSuccessCardProps) {
   const [confirmCheckOutOpen, setConfirmCheckOutOpen] = useState(false);
@@ -297,15 +295,11 @@ export function AttendanceSuccessCard({
         </>
       )}
 
-      {completion === 'check_out_only' && onStartCheckIn && (
-        <Button
-          type="button"
-          onClick={onStartCheckIn}
-          className="min-h-12 w-full bg-zinc-950 text-base font-semibold text-white hover:bg-zinc-800"
-        >
-          <LogIn className="mr-2 h-4 w-4" />
-          Absen Masuk
-        </Button>
+      {completion === 'check_out_only' && (
+        <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs leading-relaxed text-amber-950">
+          Absen pulang tercatat tanpa absen masuk. Jika Anda lupa absen masuk,
+          hubungi Admin untuk dicatat manual.
+        </div>
       )}
 
       {onResetIdentity && (

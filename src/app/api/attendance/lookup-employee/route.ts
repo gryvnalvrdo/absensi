@@ -13,7 +13,6 @@ import {
   attachDeviceCookie,
   extractBoundDeviceToken,
   findEmployeeBoundToDevice,
-  matchesBoundDevice,
   normalizeClientDeviceHash,
   resolveOrCreateDeviceCookie,
 } from '@/lib/security/deviceBinding';
@@ -158,29 +157,30 @@ export async function POST(request: Request) {
       .from('employees')
       .select('id, full_name, position, pin_hash')
       .eq('is_active', true)
+      .or('pin_hash.is.null,pin_hash.not.like.dev:%')
       .ilike('full_name', `%${escaped}%`)
       .order('full_name', { ascending: true })
-      .limit(3);
+      .limit(10);
 
     if (error) {
       return apiError('Gagal mencari data karyawan.', 500, NO_STORE);
     }
 
-    const employees: EmployeePublic[] = (data ?? []).map((row) => {
-      const typed = row as {
-        id: string;
-        full_name: string;
-        position: string;
-        pin_hash: string | null;
-      };
-      const hasBound = Boolean(extractBoundDeviceToken(typed.pin_hash));
-      const isOwner = matchesBoundDevice(
-        typed.pin_hash,
-        clientHash,
-        existingCookieId
-      );
-      return toEmployeeLookupPublic(typed, isOwner, hasBound && !isOwner);
-    });
+    const employees: EmployeePublic[] = (data ?? [])
+      .filter((row) => {
+        const typed = row as { pin_hash: string | null };
+        return !extractBoundDeviceToken(typed.pin_hash);
+      })
+      .slice(0, 3)
+      .map((row) => {
+        const typed = row as {
+          id: string;
+          full_name: string;
+          position: string;
+          pin_hash: string | null;
+        };
+        return toEmployeeLookupPublic(typed, false, false);
+      });
 
     const res = apiOk(
       {

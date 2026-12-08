@@ -1,9 +1,32 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
-import { Bell, Loader2, MapPin, Plus, Save, Send, Trash2 } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useRouter } from 'next/navigation';
+import {
+  AlertTriangle,
+  Bell,
+  Crosshair,
+  ExternalLink,
+  Loader2,
+  MapPin,
+  Plus,
+  Save,
+  Send,
+  ShieldCheck,
+  Trash2,
+  UserPlus,
+} from 'lucide-react';
 import { LoadingSpinner } from '@/components/shared/LoadingSpinner';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import {
@@ -13,6 +36,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import { QuickAddAccountModal } from '@/features/admin/components/QuickAddAccountModal';
 import type {
   AttendancePolicyConfig,
   OfficeLocation,
@@ -20,7 +44,37 @@ import type {
 import { parseGoogleMapsCoords } from '@/lib/geo/geofence';
 import type { ApiResponse } from '@/types/attendance';
 
+function normalizeOfficeForState(o: OfficeLocation): OfficeLocation {
+  const fallbackMapsUrl = `https://www.google.com/maps?q=${o.latitude},${o.longitude}`;
+  return {
+    ...o,
+    mapsUrl: o.mapsUrl && o.mapsUrl.trim().length > 0 ? o.mapsUrl.trim() : fallbackMapsUrl,
+  };
+}
+
+function buildSettingsSnapshot(params: {
+  companyName: string;
+  enforceSchedule: boolean;
+  lockCheckInWindow: boolean;
+  lateAfterTime: string;
+  lockCheckOutBeforeStart: boolean;
+  checkInStartTime: string;
+  checkInEndTime: string;
+  checkOutStartTime: string;
+  enforceGeofence: boolean;
+  maxGpsAccuracyMeters: number;
+  officeLocations: OfficeLocation[];
+  webPushEnabled: boolean;
+  morningReminderTime: string;
+  eveningReminderTime: string;
+  enforceSingleDevicePerDay: boolean;
+  photoRetentionDays: number;
+}): string {
+  return JSON.stringify(params);
+}
+
 export function SettingsManagerClient() {
+  const router = useRouter();
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [testingPush, setTestingPush] = useState<'morning' | 'evening' | null>(
@@ -41,9 +95,14 @@ export function SettingsManagerClient() {
   const [enforceGeofence, setEnforceGeofence] = useState(true);
   const [maxGpsAccuracyMeters, setMaxGpsAccuracyMeters] = useState(100);
   const [officeLocations, setOfficeLocations] = useState<OfficeLocation[]>([]);
-  const [mapsPasteInputs, setMapsPasteInputs] = useState<Record<string, string>>(
+  const [savedSnapshot, setSavedSnapshot] = useState('');
+  const [resolvingIdx, setResolvingIdx] = useState<number | null>(null);
+  const [resolveHintById, setResolveHintById] = useState<Record<string, string>>(
     {}
   );
+  const [pendingNavHref, setPendingNavHref] = useState<string | null>(null);
+  const bypassNavGuardRef = useRef(false);
+  const resolveTimerRef = useRef<number | null>(null);
 
   const [webPushEnabled, setWebPushEnabled] = useState(true);
   const [morningReminderTime, setMorningReminderTime] = useState('08:30');
@@ -54,7 +113,26 @@ export function SettingsManagerClient() {
     useState(true);
   const [photoRetentionDays, setPhotoRetentionDays] = useState(90);
 
+  const [adminAccounts, setAdminAccounts] = useState<
+    Array<{
+      userId: string;
+      fullName: string;
+      email: string;
+      username: string | null;
+      createdAt: string;
+      isCurrentUser: boolean;
+    }>
+  >([]);
+  const [addAdminOpen, setAddAdminOpen] = useState(false);
+  const [deleteAdminTarget, setDeleteAdminTarget] = useState<{
+    userId: string;
+    fullName: string;
+  } | null>(null);
+  const [deletingAdmin, setDeletingAdmin] = useState(false);
+  const [locatingIdx, setLocatingIdx] = useState<number | null>(null);
+
   const applyPolicy = useCallback((p: AttendancePolicyConfig) => {
+    const normalizedOffices = p.officeLocations.map(normalizeOfficeForState);
     setCompanyName(p.companyName);
     setEnforceSchedule(p.enforceSchedule);
     setLockCheckInWindow(p.lockCheckInWindow);
@@ -65,19 +143,107 @@ export function SettingsManagerClient() {
     setCheckOutStartTime(p.checkOutStartTime);
     setEnforceGeofence(p.enforceGeofence);
     setMaxGpsAccuracyMeters(p.maxGpsAccuracyMeters);
-    setOfficeLocations(p.officeLocations);
+    setOfficeLocations(normalizedOffices);
     setWebPushEnabled(p.webPushEnabled);
     setMorningReminderTime(p.morningReminderTime);
     setEveningReminderTime(p.eveningReminderTime);
     setEnforceSingleDevicePerDay(p.enforceSingleDevicePerDay);
     setPhotoRetentionDays(p.photoRetentionDays);
+    setResolveHintById({});
+    setSavedSnapshot(
+      buildSettingsSnapshot({
+        companyName: p.companyName,
+        enforceSchedule: p.enforceSchedule,
+        lockCheckInWindow: p.lockCheckInWindow,
+        lateAfterTime: p.lateAfterTime,
+        lockCheckOutBeforeStart: p.lockCheckOutBeforeStart,
+        checkInStartTime: p.checkInStartTime,
+        checkInEndTime: p.checkInEndTime,
+        checkOutStartTime: p.checkOutStartTime,
+        enforceGeofence: p.enforceGeofence,
+        maxGpsAccuracyMeters: p.maxGpsAccuracyMeters,
+        officeLocations: normalizedOffices,
+        webPushEnabled: p.webPushEnabled,
+        morningReminderTime: p.morningReminderTime,
+        eveningReminderTime: p.eveningReminderTime,
+        enforceSingleDevicePerDay: p.enforceSingleDevicePerDay,
+        photoRetentionDays: p.photoRetentionDays,
+      })
+    );
+  }, []);
+
+  const currentSnapshot = useMemo(
+    () =>
+      buildSettingsSnapshot({
+        companyName,
+        enforceSchedule,
+        lockCheckInWindow,
+        lateAfterTime,
+        lockCheckOutBeforeStart,
+        checkInStartTime,
+        checkInEndTime,
+        checkOutStartTime,
+        enforceGeofence,
+        maxGpsAccuracyMeters,
+        officeLocations,
+        webPushEnabled,
+        morningReminderTime,
+        eveningReminderTime,
+        enforceSingleDevicePerDay,
+        photoRetentionDays,
+      }),
+    [
+      checkInEndTime,
+      checkInStartTime,
+      checkOutStartTime,
+      companyName,
+      enforceGeofence,
+      enforceSchedule,
+      enforceSingleDevicePerDay,
+      eveningReminderTime,
+      lateAfterTime,
+      lockCheckInWindow,
+      lockCheckOutBeforeStart,
+      maxGpsAccuracyMeters,
+      morningReminderTime,
+      officeLocations,
+      photoRetentionDays,
+      webPushEnabled,
+    ]
+  );
+
+  const isDirty =
+    !loading && savedSnapshot.length > 0 && currentSnapshot !== savedSnapshot;
+
+  const loadAdminAccounts = useCallback(async () => {
+    try {
+      const res = await fetch('/api/admin/accounts', { cache: 'no-store' });
+      const json = (await res.json()) as ApiResponse<{
+        accounts: Array<{
+          userId: string;
+          fullName: string;
+          email: string;
+          username: string | null;
+          createdAt: string;
+          isCurrentUser: boolean;
+        }>;
+      }>;
+      if (res.ok && json.success && json.data) {
+        setAdminAccounts(json.data.accounts);
+      }
+    } catch {
+      // Abaikan error sementara saat memuat daftar admin
+    }
   }, []);
 
   const loadSettings = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch('/api/admin/settings', { cache: 'no-store' });
+      const [res] = await Promise.all([
+        fetch('/api/admin/settings', { cache: 'no-store' }),
+        loadAdminAccounts(),
+      ]);
       const json = (await res.json()) as ApiResponse<{
         policy: AttendancePolicyConfig;
         subscriberCount?: number;
@@ -93,7 +259,7 @@ export function SettingsManagerClient() {
     } finally {
       setLoading(false);
     }
-  }, [applyPolicy]);
+  }, [applyPolicy, loadAdminAccounts]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -102,8 +268,74 @@ export function SettingsManagerClient() {
     return () => window.clearTimeout(timer);
   }, [loadSettings]);
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  useEffect(() => {
+    return () => {
+      if (resolveTimerRef.current !== null) {
+        window.clearTimeout(resolveTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isDirty) return;
+
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (bypassNavGuardRef.current) return;
+      e.preventDefault();
+      e.returnValue = '';
+    };
+
+    const handleDocumentClick = (e: MouseEvent) => {
+      if (bypassNavGuardRef.current) return;
+      if (
+        e.defaultPrevented ||
+        e.button !== 0 ||
+        e.metaKey ||
+        e.ctrlKey ||
+        e.shiftKey ||
+        e.altKey
+      ) {
+        return;
+      }
+
+      const target = e.target as HTMLElement | null;
+      const anchor = target?.closest('a[href]') as HTMLAnchorElement | null;
+      if (!anchor) return;
+      if (anchor.target === '_blank' || anchor.hasAttribute('download')) return;
+
+      const rawHref = anchor.getAttribute('href');
+      if (!rawHref || rawHref.startsWith('#')) return;
+
+      let destUrl: URL;
+      try {
+        destUrl = new URL(anchor.href, window.location.href);
+      } catch {
+        return;
+      }
+      if (destUrl.origin !== window.location.origin) return;
+
+      const currentUrl = new URL(window.location.href);
+      if (
+        destUrl.pathname === currentUrl.pathname &&
+        destUrl.search === currentUrl.search
+      ) {
+        return;
+      }
+
+      e.preventDefault();
+      e.stopPropagation();
+      setPendingNavHref(`${destUrl.pathname}${destUrl.search}${destUrl.hash}`);
+    };
+
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    document.addEventListener('click', handleDocumentClick, true);
+    return () => {
+      window.removeEventListener('beforeunload', handleBeforeUnload);
+      document.removeEventListener('click', handleDocumentClick, true);
+    };
+  }, [isDirty]);
+
+  const saveSettings = async (): Promise<boolean> => {
     setSaving(true);
     setError(null);
     setNotice(null);
@@ -123,7 +355,13 @@ export function SettingsManagerClient() {
           checkOutStartTime,
           enforceGeofence,
           maxGpsAccuracyMeters,
-          officeLocations,
+          officeLocations: officeLocations.map((o) => ({
+            ...o,
+            mapsUrl:
+              o.mapsUrl && o.mapsUrl.trim().length > 0
+                ? o.mapsUrl.trim()
+                : undefined,
+          })),
           webPushEnabled,
           morningReminderTime,
           eveningReminderTime,
@@ -136,15 +374,22 @@ export function SettingsManagerClient() {
       }>;
       if (!res.ok || !json.success || !json.data) {
         setError(json.error ?? 'Gagal menyimpan pengaturan.');
-        return;
+        return false;
       }
       applyPolicy(json.data.policy);
       setNotice('Pengaturan berhasil disimpan.');
+      return true;
     } catch {
       setError('Gagal terhubung ke server.');
+      return false;
     } finally {
       setSaving(false);
     }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await saveSettings();
   };
 
   const handleTestPush = async (type: 'morning' | 'evening') => {
@@ -196,6 +441,7 @@ export function SettingsManagerClient() {
         longitude: 124.5738108,
         radiusMeters: 50,
         enabled: true,
+        mapsUrl: 'https://www.google.com/maps?q=1.1843826,124.5738108',
       },
     ]);
   };
@@ -203,6 +449,146 @@ export function SettingsManagerClient() {
   const removeOffice = (idx: number) => {
     if (officeLocations.length <= 1) return;
     setOfficeLocations((prev) => prev.filter((_, i) => i !== idx));
+  };
+
+  const handleOfficeMapsInputChange = (
+    idx: number,
+    officeId: string,
+    raw: string
+  ) => {
+    updateOffice(idx, { mapsUrl: raw });
+    setResolveHintById((prev) => {
+      if (!prev[officeId]) return prev;
+      const next = { ...prev };
+      delete next[officeId];
+      return next;
+    });
+
+    const parsed = parseGoogleMapsCoords(raw);
+    if (parsed) {
+      updateOffice(idx, {
+        mapsUrl: raw,
+        latitude: parsed.latitude,
+        longitude: parsed.longitude,
+      });
+      return;
+    }
+
+    if (resolveTimerRef.current !== null) {
+      window.clearTimeout(resolveTimerRef.current);
+      resolveTimerRef.current = null;
+    }
+
+    const trimmed = raw.trim();
+    if (!/^https:\/\/(maps\.app\.goo\.gl|goo\.gl\/maps)\//i.test(trimmed)) {
+      return;
+    }
+
+    resolveTimerRef.current = window.setTimeout(() => {
+      setResolvingIdx(idx);
+      void (async () => {
+        try {
+          const res = await fetch('/api/admin/locations/resolve-url', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ url: trimmed }),
+          });
+          const json = (await res.json()) as ApiResponse<{
+            latitude: number;
+            longitude: number;
+            resolvedUrl: string;
+          }>;
+          if (res.ok && json.success && json.data) {
+            setOfficeLocations((prev) =>
+              prev.map((o, i) =>
+                i === idx
+                  ? {
+                      ...o,
+                      latitude: json.data!.latitude,
+                      longitude: json.data!.longitude,
+                      mapsUrl: trimmed,
+                    }
+                  : o
+              )
+            );
+            setResolveHintById((prev) => ({
+              ...prev,
+              [officeId]: 'Koordinat berhasil diambil dari link pendek Maps.',
+            }));
+          } else {
+            setResolveHintById((prev) => ({
+              ...prev,
+              [officeId]:
+                json.error ??
+                'Link pendek belum terbaca, tempel link Google Maps lengkap.',
+            }));
+          }
+        } catch {
+          setResolveHintById((prev) => ({
+            ...prev,
+            [officeId]: 'Gagal mengonversi link pendek Google Maps.',
+          }));
+        } finally {
+          setResolvingIdx((cur) => (cur === idx ? null : cur));
+        }
+      })();
+    }, 350);
+  };
+
+  const handleFillOfficeWithGps = (idx: number) => {
+    if (typeof navigator === 'undefined' || !('geolocation' in navigator)) {
+      setError('Browser atau perangkat tidak mendukung GPS.');
+      return;
+    }
+    setError(null);
+    setLocatingIdx(idx);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const lat = Number(pos.coords.latitude.toFixed(7));
+        const lng = Number(pos.coords.longitude.toFixed(7));
+        updateOffice(idx, {
+          latitude: lat,
+          longitude: lng,
+          mapsUrl: `https://www.google.com/maps?q=${lat},${lng}`,
+        });
+        setNotice(
+          `Koordinat ${officeLocations[idx]?.name ?? 'kantor'} diperbarui dari GPS. Klik Simpan Pengaturan untuk menyimpan.`
+        );
+        setLocatingIdx(null);
+      },
+      () => {
+        setError(
+          'Gagal membaca lokasi GPS saat ini. Pastikan izin lokasi aktif.'
+        );
+        setLocatingIdx(null);
+      },
+      { enableHighAccuracy: true, timeout: 12_000, maximumAge: 0 }
+    );
+  };
+
+  const handleDeleteAdminAccount = async () => {
+    if (!deleteAdminTarget) return;
+    setDeletingAdmin(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await fetch(
+        `/api/admin/accounts?userId=${encodeURIComponent(deleteAdminTarget.userId)}`,
+        { method: 'DELETE' }
+      );
+      const json = (await res.json()) as ApiResponse<{ deletedUserId: string }>;
+      if (!res.ok || !json.success) {
+        setError(json.error ?? 'Gagal menghapus akun admin.');
+        return;
+      }
+      setNotice(`Akun Admin "${deleteAdminTarget.fullName}" berhasil dihapus.`);
+      setDeleteAdminTarget(null);
+      await loadAdminAccounts();
+    } catch {
+      setError('Gagal terhubung ke server.');
+    } finally {
+      setDeletingAdmin(false);
+    }
   };
 
   return (
@@ -222,6 +608,24 @@ export function SettingsManagerClient() {
       {error && (
         <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-xs text-red-900">
           {error}
+        </div>
+      )}
+
+      {isDirty && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-950">
+          <div className="flex items-center gap-2 font-medium">
+            <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" />
+            Ada perubahan pengaturan yang belum disimpan.
+          </div>
+          <Button
+            type="button"
+            size="sm"
+            disabled={saving}
+            onClick={() => void saveSettings()}
+            className="h-7 bg-[#18181B] px-3 text-[11px] font-semibold text-white hover:bg-zinc-800"
+          >
+            {saving ? 'Menyimpan...' : 'Simpan Sekarang'}
+          </Button>
         </div>
       )}
 
@@ -675,80 +1079,325 @@ export function SettingsManagerClient() {
                   </div>
 
                   <div className="space-y-1">
-                    <Label className="text-[11px] text-zinc-500">
-                      Tempel Link Google Maps / Koordinat
-                    </Label>
+                    <div className="flex items-center justify-between gap-2">
+                      <Label className="text-[11px] text-zinc-500">
+                        Tempel Link Google Maps / Koordinat
+                      </Label>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={locatingIdx === idx}
+                          onClick={() => handleFillOfficeWithGps(idx)}
+                          className="inline-flex items-center gap-1 text-[11px] font-medium text-zinc-600 hover:text-zinc-950 disabled:opacity-50"
+                        >
+                          {locatingIdx === idx ? (
+                            <Loader2 className="h-3 w-3 animate-spin" />
+                          ) : (
+                            <Crosshair className="h-3 w-3" />
+                          )}
+                          Pakai GPS Saya
+                        </button>
+                        <a
+                          href={`https://www.google.com/maps?q=${office.latitude},${office.longitude}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-[11px] font-medium text-zinc-500 hover:text-zinc-950"
+                        >
+                          Maps
+                          <ExternalLink className="h-2.5 w-2.5" />
+                        </a>
+                      </div>
+                    </div>
                     <Input
                       type="text"
-                      value={mapsPasteInputs[office.id] ?? ''}
-                      onChange={(e) => {
-                        const raw = e.target.value;
-                        setMapsPasteInputs((prev) => ({
-                          ...prev,
-                          [office.id]: raw,
-                        }));
-                        const parsed = parseGoogleMapsCoords(raw);
-                        if (parsed) {
-                          updateOffice(idx, {
-                            latitude: parsed.latitude,
-                            longitude: parsed.longitude,
-                          });
-                        }
-                      }}
-                      placeholder="https://www.google.com/maps?q=..."
+                      value={office.mapsUrl ?? ''}
+                      onChange={(e) =>
+                        handleOfficeMapsInputChange(
+                          idx,
+                          office.id,
+                          e.target.value
+                        )
+                      }
+                      placeholder="https://www.google.com/maps?q=... atau maps.app.goo.gl/..."
                       className="h-8 border-zinc-200 bg-white text-[11px]"
                     />
+                    {resolvingIdx === idx ? (
+                      <p className="inline-flex items-center gap-1 text-[10px] text-zinc-500">
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                        Mengambil koordinat dari link Google Maps...
+                      </p>
+                    ) : resolveHintById[office.id] ? (
+                      <p className="text-[10px] font-medium text-emerald-700">
+                        {resolveHintById[office.id]}
+                      </p>
+                    ) : null}
                   </div>
                 </div>
               ))}
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-4 border-t border-zinc-100 pt-3">
-              <div className="flex items-center gap-3">
-                <Label
-                  htmlFor="max-gps-acc"
-                  className="text-xs font-medium text-zinc-600"
-                >
-                  Batas Akurasi GPS Maksimal (meter)
-                </Label>
-                <Input
-                  id="max-gps-acc"
-                  type="number"
-                  min={0}
-                  max={5000}
-                  value={maxGpsAccuracyMeters}
-                  onChange={(e) => {
-                    const v = Number.parseInt(e.target.value, 10);
-                    if (Number.isFinite(v)) {
-                      setMaxGpsAccuracyMeters(v);
-                    }
-                  }}
-                  className="h-8 w-24 border-zinc-200 bg-white text-xs"
-                  required
-                />
+            <div className="space-y-3 border-t border-zinc-100 pt-3">
+              <div className="grid grid-cols-1 gap-2 rounded-lg bg-zinc-50 px-3 py-2.5 text-[11px] leading-relaxed text-zinc-600 sm:grid-cols-2">
+                <p>
+                  <strong className="text-zinc-900">Radius (m):</strong> Jarak
+                  maksimal dari titik pin kantor tempat karyawan masih boleh
+                  absen.
+                </p>
+                <p>
+                  <strong className="text-zinc-900">
+                    Batas Akurasi GPS Maksimal:
+                  </strong>{' '}
+                  Batas toleransi meleset sinyal GPS HP (bukan jarak ke kantor).
+                  Jika sinyal lebih lemah dari angka ini, absen ditahan agar
+                  lokasi tetap akurat. Isi <code>0</code> untuk menonaktifkan.
+                </p>
               </div>
 
+              <div className="flex flex-wrap items-center justify-between gap-4">
+                <div className="flex items-center gap-3">
+                  <Label
+                    htmlFor="max-gps-acc"
+                    className="text-xs font-medium text-zinc-600"
+                  >
+                    Batas Akurasi GPS Maksimal (meter)
+                  </Label>
+                  <Input
+                    id="max-gps-acc"
+                    type="number"
+                    min={0}
+                    max={5000}
+                    value={maxGpsAccuracyMeters}
+                    onChange={(e) => {
+                      const v = Number.parseInt(e.target.value, 10);
+                      if (Number.isFinite(v)) {
+                        setMaxGpsAccuracyMeters(v);
+                      }
+                    }}
+                    className="h-8 w-24 border-zinc-200 bg-white text-xs"
+                    required
+                  />
+                </div>
+
+                <Button
+                  type="submit"
+                  disabled={saving}
+                  className="h-9 bg-[#18181B] px-5 text-xs font-semibold text-white hover:bg-zinc-800"
+                >
+                  {saving ? (
+                    <>
+                      <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                      Menyimpan...
+                    </>
+                  ) : (
+                    <>
+                      <Save className="mr-1.5 h-3.5 w-3.5" />
+                      Simpan Pengaturan
+                    </>
+                  )}
+                </Button>
+              </div>
+            </div>
+          </div>
+
+          {/* 4. Akun Pengelola (Admin) */}
+          <div className="space-y-4 rounded-xl border border-zinc-200/90 bg-white p-5">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-100 pb-3">
+              <div className="flex items-center gap-2">
+                <ShieldCheck className="h-4 w-4 text-zinc-500" />
+                <h2 className="text-sm font-semibold text-zinc-950">
+                  Akun Admin
+                </h2>
+              </div>
               <Button
-                type="submit"
-                disabled={saving}
-                className="h-9 bg-[#18181B] px-5 text-xs font-semibold text-white hover:bg-zinc-800"
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setAddAdminOpen(true)}
+                className="h-8 text-xs"
               >
-                {saving ? (
-                  <>
-                    <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
-                    Menyimpan...
-                  </>
-                ) : (
-                  <>
-                    <Save className="mr-1.5 h-3.5 w-3.5" />
-                    Simpan Pengaturan
-                  </>
-                )}
+                <UserPlus className="mr-1.5 h-3.5 w-3.5" />
+                Tambah Admin
               </Button>
             </div>
+
+            {adminAccounts.length === 0 ? (
+              <p className="text-xs text-zinc-500">
+                Belum ada data akun admin yang dimuat.
+              </p>
+            ) : (
+              <div className="divide-y divide-zinc-100 rounded-xl border border-zinc-200/80">
+                {adminAccounts.map((acc) => (
+                  <div
+                    key={acc.userId}
+                    className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <p className="truncate text-xs font-semibold text-zinc-950">
+                          {acc.fullName}
+                        </p>
+                        {acc.isCurrentUser && (
+                          <Badge className="border-emerald-200 bg-emerald-50 text-[10px] text-emerald-800 hover:bg-emerald-50">
+                            Anda
+                          </Badge>
+                        )}
+                      </div>
+                      <p className="truncate font-mono text-[11px] text-zinc-500">
+                        {acc.username
+                          ? `username: ${acc.username} (${acc.email})`
+                          : acc.email}
+                      </p>
+                    </div>
+
+                    {!acc.isCurrentUser && adminAccounts.length > 1 && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() =>
+                          setDeleteAdminTarget({
+                            userId: acc.userId,
+                            fullName: acc.fullName,
+                          })
+                        }
+                        className="h-8 border-zinc-200 text-xs text-red-600 hover:bg-red-50 hover:text-red-700"
+                      >
+                        <Trash2 className="mr-1 h-3.5 w-3.5" />
+                        Hapus
+                      </Button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </form>
       )}
+
+      <QuickAddAccountModal
+        open={addAdminOpen}
+        onOpenChange={setAddAdminOpen}
+        defaultTab="admin"
+        onSaved={(message) => {
+          setNotice(message);
+          void loadAdminAccounts();
+        }}
+      />
+
+      <Dialog
+        open={Boolean(deleteAdminTarget)}
+        onOpenChange={(open) => {
+          if (!open && !deletingAdmin) setDeleteAdminTarget(null);
+        }}
+      >
+        <DialogContent className="border-zinc-200 bg-white sm:max-w-sm">
+          <DialogHeader>
+            <DialogTitle className="text-zinc-950">Hapus Akun Admin?</DialogTitle>
+            <DialogDescription className="text-zinc-500">
+              Akun <strong>{deleteAdminTarget?.fullName}</strong> tidak akan
+              bisa login ke dashboard admin lagi.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={deletingAdmin}
+              onClick={() => setDeleteAdminTarget(null)}
+            >
+              Batal
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              disabled={deletingAdmin}
+              onClick={() => void handleDeleteAdminAccount()}
+            >
+              {deletingAdmin ? (
+                <>
+                  <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
+                  Menghapus...
+                </>
+              ) : (
+                'Ya, Hapus'
+              )}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={Boolean(pendingNavHref)}
+        onOpenChange={(open) => {
+          if (!open && !saving) setPendingNavHref(null);
+        }}
+      >
+        <DialogContent className="border-zinc-200 bg-white sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="text-zinc-950">
+              Simpan Perubahan Pengaturan?
+            </DialogTitle>
+            <DialogDescription className="text-zinc-500">
+              Anda memiliki perubahan yang belum disimpan. Apakah Anda ingin
+              menyimpannya sebelum berpindah halaman?
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="gap-2 sm:gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={saving}
+              onClick={() => setPendingNavHref(null)}
+            >
+              Batal
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={saving}
+              onClick={() => {
+                const href = pendingNavHref;
+                if (!href) return;
+                bypassNavGuardRef.current = true;
+                setPendingNavHref(null);
+                router.push(href);
+              }}
+              className="border-red-200 text-red-700 hover:bg-red-50 hover:text-red-800"
+            >
+              Jangan Simpan
+            </Button>
+            <Button
+              type="button"
+              disabled={saving}
+              onClick={() => {
+                void (async () => {
+                  const href = pendingNavHref;
+                  if (!href) return;
+                  const ok = await saveSettings();
+                  if (ok) {
+                    bypassNavGuardRef.current = true;
+                    setPendingNavHref(null);
+                    router.push(href);
+                  }
+                })();
+              }}
+              className="bg-[#18181B] text-white hover:bg-zinc-800"
+            >
+              {saving ? (
+                <>
+                  <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
+                  Menyimpan...
+                </>
+              ) : (
+                <>
+                  <Save className="mr-1.5 h-4 w-4" />
+                  Simpan &amp; Pindah
+                </>
+              )}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

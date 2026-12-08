@@ -16,15 +16,21 @@ import {
 } from '@/lib/date/timezoneHelper';
 import { mapWithConcurrency } from '@/lib/concurrency';
 import { formatDecimalToDms } from '@/lib/geo/formatCoords';
-import { findNearestOffice } from '@/lib/geo/geofence';
+import {
+  findNearestOffice,
+  resolveOfficeForLog,
+  type ResolvedLogOffice,
+} from '@/lib/geo/geofence';
 import { reverseGeocodeLocation } from '@/lib/geo/reverseGeocode';
 import { requireAdmin } from '@/lib/security/authGuard';
 import { isSameOriginRequest } from '@/lib/security/originCheck';
 import { createAdminSupabaseClient } from '@/lib/supabase/admin';
 import { fetchAllRows } from '@/lib/supabase/pagination';
 import { fetchAppSettings } from '@/lib/supabase/settingsHelper';
+import { shiftIsoDateString } from '@/lib/telegram/security';
 import type {
   AdminDailyStats,
+  AdminOfficeFilterOption,
   AttendanceLog,
   AttendanceLogWithEmployee,
   DailyAttendanceRow,
@@ -65,10 +71,12 @@ export async function GET(request: Request) {
 
     const search = (searchParams.get('search') ?? '').trim().toLowerCase();
     const statusFilter = searchParams.get('status') ?? 'all';
+    const officeFilter = (searchParams.get('office') ?? 'all').trim() || 'all';
+    const historyFromDate = shiftIsoDateString(dateStr, -60);
 
     const adminClient = createAdminSupabaseClient();
 
-    const [employeesResult, logsResult] = await Promise.all([
+    const [employeesResult, logsResult, historyResult] = await Promise.all([
       fetchAllRows<EmployeePublic & { is_active: boolean }>((from, to) =>
         adminClient
           .from('employees')
@@ -86,7 +94,34 @@ export async function GET(request: Request) {
           .order('id', { ascending: true })
           .range(from, to)
       ),
+      adminClient
+        .from('attendance_logs')
+        .select(
+          'employee_id, attendance_date, check_in_latitude, check_in_longitude, check_out_latitude, check_out_longitude'
+        )
+        .gte('attendance_date', historyFromDate)
+        .lte('attendance_date', dateStr)
+        .or('check_in_latitude.not.is.null,check_out_latitude.not.is.null')
+        .order('attendance_date', { ascending: false })
+        .limit(2000),
     ]);
+
+    const lastKnownOfficeByEmpId = new Map<string, ResolvedLogOffice>();
+    if (!historyResult.error && historyResult.data) {
+      for (const hRow of historyResult.data as Array<{
+        employee_id: string;
+        check_in_latitude: number | null;
+        check_in_longitude: number | null;
+        check_out_latitude: number | null;
+        check_out_longitude: number | null;
+      }>) {
+        if (lastKnownOfficeByEmpId.has(hRow.employee_id)) continue;
+        const resolved = resolveOfficeForLog(hRow, policy.officeLocations);
+        if (resolved) {
+          lastKnownOfficeByEmpId.set(hRow.employee_id, resolved);
+        }
+      }
+    }
 
     if (employeesResult.error || logsResult.error) {
       return apiError('Gagal memuat data absensi harian.', 500);
@@ -264,6 +299,12 @@ export async function GET(request: Request) {
           defaultTimezone)
         : null;
 
+      const todayResolved = resolveOfficeForLog(enrichedLog, policy.officeLocations);
+      const historyResolved = todayResolved
+        ? null
+        : (lastKnownOfficeByEmpId.get(emp.id) ?? null);
+      const matchedOffice = todayResolved ?? historyResolved;
+
       return {
         employee: emp,
         attendance_date: dateStr,
@@ -271,6 +312,13 @@ export async function GET(request: Request) {
         log: enrichedLog,
         check_in_timezone: checkInTz,
         check_out_timezone: checkOutTz,
+        office_id: matchedOffice?.officeId ?? null,
+        office_name: matchedOffice?.officeName ?? null,
+        office_source: todayResolved
+          ? 'today_gps'
+          : historyResolved
+            ? 'history_gps'
+            : null,
       };
     });
 
@@ -285,22 +333,98 @@ export async function GET(request: Request) {
       return a.employee.full_name.localeCompare(b.employee.full_name, 'id');
     });
 
+    const officeCounts = new Map<
+      string,
+      { totalCount: number; presentCount: number; absentCount: number }
+    >();
+    let unassignedCount = { totalCount: 0, presentCount: 0, absentCount: 0 };
+
+    for (const row of allRows) {
+      const isPresent = row.completion_status !== 'absent';
+      if (!row.office_id) {
+        unassignedCount = {
+          totalCount: unassignedCount.totalCount + 1,
+          presentCount: unassignedCount.presentCount + (isPresent ? 1 : 0),
+          absentCount: unassignedCount.absentCount + (isPresent ? 0 : 1),
+        };
+        continue;
+      }
+      const prev = officeCounts.get(row.office_id) ?? {
+        totalCount: 0,
+        presentCount: 0,
+        absentCount: 0,
+      };
+      officeCounts.set(row.office_id, {
+        totalCount: prev.totalCount + 1,
+        presentCount: prev.presentCount + (isPresent ? 1 : 0),
+        absentCount: prev.absentCount + (isPresent ? 0 : 1),
+      });
+    }
+
+    const offices: AdminOfficeFilterOption[] = policy.officeLocations.map(
+      (office) => {
+        const counts = officeCounts.get(office.id) ?? {
+          totalCount: 0,
+          presentCount: 0,
+          absentCount: 0,
+        };
+        return {
+          id: office.id,
+          name: office.name,
+          totalCount: counts.totalCount,
+          presentCount: counts.presentCount,
+          absentCount: counts.absentCount,
+        };
+      }
+    );
+
+    if (unassignedCount.totalCount > 0) {
+      offices.push({
+        id: 'unassigned',
+        name: 'Belum Ada Riwayat Lokasi',
+        totalCount: unassignedCount.totalCount,
+        presentCount: unassignedCount.presentCount,
+        absentCount: unassignedCount.absentCount,
+      });
+    }
+
+    const validOfficeSelection =
+      officeFilter === 'all' ||
+      offices.some((opt) => opt.id === officeFilter);
+    const effectiveOfficeFilter = validOfficeSelection ? officeFilter : 'all';
+
+    const officeScopedRows =
+      effectiveOfficeFilter === 'all'
+        ? allRows
+        : effectiveOfficeFilter === 'unassigned'
+          ? allRows.filter((r) => !r.office_id)
+          : allRows.filter((r) => r.office_id === effectiveOfficeFilter);
+
+    const activeScopedCount = officeScopedRows.filter((r) =>
+      activeIdSet.has(r.employee.id)
+    ).length;
+
     const stats: AdminDailyStats = {
-      totalActiveEmployees: activeEmployees.length,
-      completeCount: allRows.filter((r) => r.completion_status === 'complete')
-        .length,
-      checkInOnlyCount: allRows.filter(
+      totalActiveEmployees:
+        effectiveOfficeFilter === 'all'
+          ? activeEmployees.length
+          : activeScopedCount,
+      completeCount: officeScopedRows.filter(
+        (r) => r.completion_status === 'complete'
+      ).length,
+      checkInOnlyCount: officeScopedRows.filter(
         (r) => r.completion_status === 'check_in_only'
       ).length,
-      checkOutOnlyCount: allRows.filter(
+      checkOutOnlyCount: officeScopedRows.filter(
         (r) => r.completion_status === 'check_out_only'
       ).length,
-      absentCount: allRows.filter((r) => r.completion_status === 'absent')
-        .length,
-      lateCount: allRows.filter((r) => r.log?.is_late === true).length,
+      absentCount: officeScopedRows.filter(
+        (r) => r.completion_status === 'absent'
+      ).length,
+      lateCount: officeScopedRows.filter((r) => r.log?.is_late === true).length,
     };
 
-    const filteredRows = allRows.filter((row) => {
+    const filteredRows = officeScopedRows.filter((row) => {
       if (search) {
         const matchesSearch =
           row.employee.full_name.toLowerCase().includes(search) ||
@@ -328,6 +452,8 @@ export async function GET(request: Request) {
       {
         date: dateStr,
         defaultTimezone,
+        selectedOffice: effectiveOfficeFilter,
+        offices,
         stats,
         rows: filteredRows,
       },

@@ -8,6 +8,7 @@ import {
   type AttendancePolicyConfig,
   type OfficeLocation,
 } from '@/lib/attendance/policyConfig';
+import { parseGoogleMapsCoords } from '@/lib/geo/geofence';
 import { createAdminSupabaseClient } from '@/lib/supabase/admin';
 
 export { toPublicGeofencePolicy, toPublicSchedulePolicy };
@@ -84,6 +85,15 @@ function sanitizeOfficeLocations(rawList: unknown): OfficeLocation[] {
     }
     seenIds.add(id);
 
+    const rawMapsUrl =
+      typeof item.mapsUrl === 'string' ? item.mapsUrl.trim().slice(0, 500) : '';
+    const mapsUrl =
+      rawMapsUrl.length > 0 &&
+      (/^https?:\/\//i.test(rawMapsUrl) ||
+        Boolean(parseGoogleMapsCoords(rawMapsUrl)))
+        ? rawMapsUrl
+        : undefined;
+
     sanitized.push({
       id,
       name,
@@ -91,6 +101,7 @@ function sanitizeOfficeLocations(rawList: unknown): OfficeLocation[] {
       longitude: lng,
       radiusMeters,
       enabled: typeof item.enabled === 'boolean' ? item.enabled : true,
+      ...(mapsUrl ? { mapsUrl } : {}),
     });
   }
 

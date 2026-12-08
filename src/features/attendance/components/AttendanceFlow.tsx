@@ -35,6 +35,7 @@ import {
 import {
   evaluateCheckInLateness,
   getScheduleWindowSnapshot,
+  resolveAutomaticActionType,
 } from '@/lib/attendance/scheduleWindow';
 import { LAST_IDENTITY_STORAGE_KEY } from '@/lib/constants';
 import { formatTimeId, getTimezoneShortLabel } from '@/lib/date/timeHelper';
@@ -80,7 +81,6 @@ export function AttendanceFlow() {
 
   const [customFullName, setCustomFullName] = useState('');
   const [customPosition, setCustomPosition] = useState('');
-  const [manualCheckOutOverride, setManualCheckOutOverride] = useState(false);
   const fullNameInputRef = useRef<HTMLInputElement | null>(null);
   const positionInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -95,6 +95,7 @@ export function AttendanceFlow() {
     null
   );
   const [statusLoading, setStatusLoading] = useState(false);
+  const [identifySettled, setIdentifySettled] = useState(false);
   const statusSeqRef = useRef(0);
   const lookupSeqRef = useRef(0);
   const identifyAttemptedRef = useRef(false);
@@ -109,7 +110,8 @@ export function AttendanceFlow() {
   const isCompleted =
     !justSubmitted &&
     statusData !== null &&
-    statusData.phase === 'completed';
+    (statusData.phase === 'completed' ||
+      statusData.completionStatus === 'check_out_only');
 
   const schedulePolicy = settings?.schedulePolicy;
   const fallbackTzForSchedule =
@@ -192,13 +194,24 @@ export function AttendanceFlow() {
     !isWaitingForCheckOut &&
     (settings?.enforceGeofence ?? true);
   const isInsideRadius =
-    !requiresRadiusGate || Boolean(locationVerification?.allowed);
+    !requiresRadiusGate ||
+    (geo.state === 'ready' && Boolean(locationVerification?.allowed));
 
   const handleRefreshLocation = useCallback(() => {
     lastVerifiedKeyRef.current = '';
+    setLocationVerification(null);
     setVerifyNonce((n) => n + 1);
     geo.refreshLocation();
   }, [geo]);
+
+  useEffect(() => {
+    if (geo.state === 'ready') return;
+    lastVerifiedKeyRef.current = '';
+    const timer = window.setTimeout(() => {
+      setLocationVerification(null);
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [geo.state]);
 
   useEffect(() => {
     if (
@@ -341,10 +354,6 @@ export function AttendanceFlow() {
               : nextEmp
           );
         }
-
-        if (json.data.completionStatus === 'check_in_only') {
-          setManualCheckOutOverride(false);
-        }
       } catch {
         // Abaikan error sementara
       } finally {
@@ -392,6 +401,7 @@ export function AttendanceFlow() {
         setServerNow(json.data.serverNow);
         if (json.data.boundEmployee) {
           setSelectedEmployee(json.data.boundEmployee);
+          setIdentifySettled(true);
         }
       } catch {
         if (!cancelled) {
@@ -413,13 +423,20 @@ export function AttendanceFlow() {
   }, []);
 
   useEffect(() => {
-    if (
-      initialLoading ||
-      initialError ||
-      selectedEmployee ||
-      identifyAttemptedRef.current ||
-      deviceHash.trim().length < 12
-    ) {
+    if (initialLoading || initialError) return;
+    if (selectedEmployee) {
+      const timer = window.setTimeout(() => {
+        setIdentifySettled(true);
+      }, 0);
+      return () => window.clearTimeout(timer);
+    }
+    if (deviceHash.trim().length < 12) {
+      const fallbackTimer = window.setTimeout(() => {
+        setIdentifySettled(true);
+      }, 800);
+      return () => window.clearTimeout(fallbackTimer);
+    }
+    if (identifyAttemptedRef.current) {
       return;
     }
 
@@ -441,6 +458,10 @@ export function AttendanceFlow() {
         }
       } catch {
         // Abaikan error sementara
+      } finally {
+        if (!cancelled) {
+          setIdentifySettled(true);
+        }
       }
     })();
 
@@ -588,14 +609,15 @@ export function AttendanceFlow() {
       : 'Absensi Karyawan';
 
   const isCheckInLocked = statusData?.completionStatus === 'check_in_only';
-  const isCheckOutLocked = statusData?.completionStatus === 'check_out_only';
-  const effectiveActionType: AttendanceActionType = isCheckInLocked
-    ? 'check_out'
-    : isCheckOutLocked
-      ? 'check_in'
-      : manualCheckOutOverride
-        ? 'check_out'
-        : 'check_in';
+  const effectiveActionType: AttendanceActionType =
+    statusData?.actionType ??
+    resolveAutomaticActionType({
+      completionStatus: statusData?.completionStatus ?? 'absent',
+      now: liveClockMs !== null ? new Date(liveClockMs) : new Date(),
+      timezone: activeTimezone,
+      policy: schedulePolicy,
+    }) ??
+    'check_in';
 
   const activeScheduleForTz =
     liveClockMs !== null
@@ -647,7 +669,6 @@ export function AttendanceFlow() {
     setSearchResults([]);
     setCustomFullName('');
     setCustomPosition('');
-    setManualCheckOutOverride(false);
     setStatusData(null);
     setJustSubmitted(null);
   };
@@ -663,7 +684,6 @@ export function AttendanceFlow() {
     setSearchResults([]);
     setCustomFullName('');
     setCustomPosition('');
-    setManualCheckOutOverride(false);
     setStatusData(null);
     setJustSubmitted(null);
     if (typeof window !== 'undefined') {
@@ -768,13 +788,15 @@ export function AttendanceFlow() {
           )}
         </section>
 
-        {!initialLoading && !initialError && (
-          <WebPushBanner
-            vapidPublicKey={settings?.vapidPublicKey}
-            employeeId={activeEmployee?.id}
-            employeeName={activeEmployee?.full_name}
-          />
-        )}
+        {!initialLoading &&
+          !initialError &&
+          (isInsideRadius || isCompleted || isWaitingForCheckOut) && (
+            <WebPushBanner
+              vapidPublicKey={settings?.vapidPublicKey}
+              employeeId={activeEmployee?.id}
+              employeeName={activeEmployee?.full_name}
+            />
+          )}
 
         {initialLoading ? (
           <div className="rounded-2xl border border-zinc-200/80 bg-white p-8 shadow-[0_1px_2px_rgba(16,24,40,0.04)]">
@@ -812,20 +834,6 @@ export function AttendanceFlow() {
             onStartCheckOut={() => {
               const target = activeEmployee;
               setJustSubmitted(null);
-              setManualCheckOutOverride(false);
-              if (target) {
-                void fetchStatusByEmployee(
-                  target,
-                  activeTimezone,
-                  deviceHash,
-                  locationVerification?.locationToken
-                );
-              }
-            }}
-            onStartCheckIn={() => {
-              const target = activeEmployee;
-              setJustSubmitted(null);
-              setManualCheckOutOverride(false);
               if (target) {
                 void fetchStatusByEmployee(
                   target,
@@ -869,7 +877,7 @@ export function AttendanceFlow() {
             {isInsideRadius && (
               <>
                 <section className="space-y-4 rounded-2xl border border-zinc-200/80 bg-white p-4 shadow-[0_1px_2px_rgba(16,24,40,0.04)]">
-                  {/* Otomatisasi Mode Masuk / Pulang */}
+                  {/* Otomatisasi Mode Masuk / Pulang Sesuai Jam & Status */}
                   <div className="flex items-center justify-between gap-2 rounded-xl bg-zinc-50 px-3 py-2.5">
                     <div className="flex items-center gap-2">
                       {effectiveActionType === 'check_in' ? (
@@ -886,35 +894,32 @@ export function AttendanceFlow() {
                       <span className="text-[11px] text-zinc-500">
                         {isCheckInLocked
                           ? 'Sudah masuk hari ini'
-                          : isCheckOutLocked
-                            ? 'Melengkapi absen masuk'
-                            : 'Mode otomatis'}
+                          : 'Otomatis sesuai jam'}
                       </span>
                     </div>
-
-                    {activeEmployee &&
-                      !pickerExpanded &&
-                      !pendingConfirm &&
-                      !isCheckInLocked &&
-                      !isCheckOutLocked &&
-                      statusData?.completionStatus === 'absent' &&
-                      activeScheduleForTz?.checkOutOpen && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setManualCheckOutOverride((prev) => !prev)
-                          }
-                          className="text-[11px] font-medium text-zinc-600 underline underline-offset-2 hover:text-zinc-950"
-                        >
-                          {manualCheckOutOverride
-                            ? 'Kembali ke Masuk'
-                            : 'Lupa masuk? Pulang'}
-                        </button>
-                      )}
                   </div>
 
                   {/* Identifikasi Karyawan: Terkunci per HP / Konfirmasi / Cari min 3 huruf */}
-                  {pendingConfirm ? (
+                  {!activeEmployee && !identifySettled ? (
+                    <div className="flex items-center justify-center gap-2 rounded-xl border border-zinc-200/80 bg-zinc-50/70 px-3.5 py-4 text-xs text-zinc-500">
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      Memeriksa perangkat terdaftar...
+                    </div>
+                  ) : !activeEmployee &&
+                    locationVerification?.unclaimedCount === 0 ? (
+                    <div className="space-y-1.5 rounded-xl border border-amber-200 bg-amber-50/80 p-3.5 text-xs text-amber-950">
+                      <div className="flex items-center gap-2 font-semibold">
+                        <ShieldAlert className="h-4 w-4 shrink-0 text-amber-700" />
+                        Perangkat Belum Terdaftar
+                      </div>
+                      <p className="leading-relaxed text-amber-900">
+                        Semua karyawan aktif sudah terhubung dengan HP
+                        masing-masing. Jika Anda karyawan baru atau baru ganti
+                        HP, hubungi Admin untuk menambah akun atau melakukan{' '}
+                        <strong>Reset HP</strong>.
+                      </p>
+                    </div>
+                  ) : pendingConfirm ? (
                     <div className="space-y-3 rounded-xl border border-zinc-200 bg-zinc-50/80 p-3.5">
                       <div>
                         <p className="text-xs font-semibold text-zinc-950">
@@ -1093,8 +1098,10 @@ export function AttendanceFlow() {
                               {searchError}
                             </p>
                           ) : searchResults.length === 0 ? (
-                            <p className="px-3 py-4 text-center text-xs text-zinc-500">
-                              Nama tidak ditemukan dalam daftar aktif.
+                            <p className="px-3 py-4 text-center text-xs leading-relaxed text-zinc-500">
+                              Nama tidak ditemukan di daftar belum terhubung.
+                              Jika Anda sudah pernah absen di HP lain dan baru
+                              ganti HP, hubungi Admin untuk Reset HP.
                             </p>
                           ) : (
                             searchResults.map((emp) => {
@@ -1293,59 +1300,63 @@ export function AttendanceFlow() {
                   )}
                 </section>
 
-                <CameraAutoCapture
-                  employeeId={
-                    activeEmployee && !pickerExpanded && !pendingConfirm
-                      ? activeEmployee.id
-                      : null
-                  }
-                  fullName={effectiveFullName}
-                  position={effectivePosition}
-                  needsFullName={needsFullNameInput}
-                  needsPosition={needsPositionInput}
-                  actionType={effectiveActionType}
-                  geo={geo}
-                  locationVerification={locationVerification}
-                  locationLabel={locationVerification?.officeName ?? geo.dmsText}
-                  deviceHash={deviceHash}
-                  timezone={activeTimezone}
-                  statusBlockReason={activeBlockReason}
-                  onSuccess={(result, previewDataUrl) => {
-                    setJustSubmitted({ result, previewDataUrl });
-                    setSelectedEmployee(result.employee);
-                    setCustomFullName('');
-                    setCustomPosition('');
-                    setManualCheckOutOverride(false);
-                  }}
-                  onMissingField={(field) => {
-                    if (!activeEmployee || pickerExpanded || pendingConfirm) {
-                      setPickerExpanded(true);
-                      document.getElementById('input-employee-search')?.focus();
-                      return;
+                {activeEmployee && !pickerExpanded && !pendingConfirm && (
+                  <CameraAutoCapture
+                    employeeId={activeEmployee.id}
+                    fullName={effectiveFullName}
+                    position={effectivePosition}
+                    needsFullName={needsFullNameInput}
+                    needsPosition={needsPositionInput}
+                    actionType={effectiveActionType}
+                    geo={geo}
+                    locationVerification={locationVerification}
+                    locationLabel={
+                      locationVerification?.officeName ?? geo.dmsText
                     }
-                    const targetRef =
-                      field === 'fullName'
-                        ? fullNameInputRef
-                        : positionInputRef;
-                    window.setTimeout(() => {
-                      targetRef.current?.scrollIntoView({
-                        behavior: 'smooth',
-                        block: 'center',
-                      });
-                      targetRef.current?.focus();
-                    }, 0);
-                  }}
-                  onConflictRefresh={() => {
-                    if (activeEmployee) {
-                      void fetchStatusByEmployee(
-                        activeEmployee,
-                        activeTimezone,
-                        deviceHash,
-                        locationVerification?.locationToken
-                      );
-                    }
-                  }}
-                />
+                    deviceHash={deviceHash}
+                    timezone={activeTimezone}
+                    statusBlockReason={activeBlockReason}
+                    autoStart={Boolean(
+                      activeEmployee &&
+                        !pickerExpanded &&
+                        !pendingConfirm &&
+                        !needsFullNameInput &&
+                        !needsPositionInput &&
+                        !statusLoading &&
+                        statusData !== null &&
+                        !activeBlockReason
+                    )}
+                    onSuccess={(result, previewDataUrl) => {
+                      setJustSubmitted({ result, previewDataUrl });
+                      setSelectedEmployee(result.employee);
+                      setCustomFullName('');
+                      setCustomPosition('');
+                    }}
+                    onMissingField={(field) => {
+                      const targetRef =
+                        field === 'fullName'
+                          ? fullNameInputRef
+                          : positionInputRef;
+                      window.setTimeout(() => {
+                        targetRef.current?.scrollIntoView({
+                          behavior: 'smooth',
+                          block: 'center',
+                        });
+                        targetRef.current?.focus();
+                      }, 0);
+                    }}
+                    onConflictRefresh={() => {
+                      if (activeEmployee) {
+                        void fetchStatusByEmployee(
+                          activeEmployee,
+                          activeTimezone,
+                          deviceHash,
+                          locationVerification?.locationToken
+                        );
+                      }
+                    }}
+                  />
+                )}
               </>
             )}
           </>

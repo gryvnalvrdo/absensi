@@ -1,10 +1,10 @@
 import { z } from 'zod';
 import { apiError, apiOk, getClientIp } from '@/lib/apiResponse';
 import {
-  DEFAULT_ADMIN_USERNAME_DOMAIN,
   LOGIN_RATE_LIMIT_MAX,
   LOGIN_RATE_LIMIT_WINDOW_MS,
 } from '@/lib/constants';
+import { getAdminUsernameDomain } from '@/lib/security/adminAccount';
 import { isSameOriginRequest } from '@/lib/security/originCheck';
 import { checkRateLimit } from '@/lib/security/rateLimit';
 import { createAdminSupabaseClient } from '@/lib/supabase/admin';
@@ -18,13 +18,6 @@ import {
 } from '@/lib/supabase/server';
 
 const NO_STORE = { 'Cache-Control': 'private, no-store' };
-
-function getAdminUsernameDomain(): string {
-  const fromEnv = process.env.ADMIN_USERNAME_DOMAIN?.trim().toLowerCase();
-  return fromEnv && /^[a-z0-9.-]+\.[a-z]{2,}$/.test(fromEnv)
-    ? fromEnv
-    : DEFAULT_ADMIN_USERNAME_DOMAIN;
-}
 
 const loginSchema = z.object({
   identifier: z

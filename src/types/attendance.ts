@@ -74,6 +74,7 @@ export interface LocationVerificationResult {
   timezone: string;
   locationToken: string | null;
   expiresAt: string | null;
+  unclaimedCount?: number | null;
 }
 
 export interface PublicTodayLogSummary {
@@ -141,6 +142,17 @@ export interface DailyAttendanceRow {
   log: AttendanceLogWithEmployee | null;
   check_in_timezone: string | null;
   check_out_timezone: string | null;
+  office_id?: string | null;
+  office_name?: string | null;
+  office_source?: 'today_gps' | 'history_gps' | null;
+}
+
+export interface AdminOfficeFilterOption {
+  id: string;
+  name: string;
+  totalCount: number;
+  presentCount: number;
+  absentCount: number;
 }
 
 export interface AttendanceStatusResponse {

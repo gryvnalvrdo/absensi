@@ -5,6 +5,7 @@ export interface OfficeLocation {
   longitude: number;
   radiusMeters: number;
   enabled: boolean;
+  mapsUrl?: string;
 }
 
 export interface AttendancePolicyConfig {
@@ -54,6 +55,7 @@ export const DEFAULT_OFFICE_LOCATIONS: OfficeLocation[] = [
     longitude: 124.5738108,
     radiusMeters: 50,
     enabled: true,
+    mapsUrl: 'https://www.google.com/maps?q=1.1843826,124.5738108',
   },
   {
     id: 'kantor-kotamobagu',
@@ -62,6 +64,7 @@ export const DEFAULT_OFFICE_LOCATIONS: OfficeLocation[] = [
     longitude: 124.3141152,
     radiusMeters: 50,
     enabled: true,
+    mapsUrl: 'https://www.google.com/maps?q=0.7404942,124.3141152',
   },
 ];
 
