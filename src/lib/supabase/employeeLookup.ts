@@ -8,8 +8,12 @@ import {
 
 export {
   isAllowedPersonName,
+  isEmployeePositionUnset,
+  needsEmployeeFullNameInput,
   normalizePersonText,
   PERSON_NAME_RULE_MESSAGE,
+  validateCompleteFullNameInput,
+  validateEmployeePositionInput,
 } from '@/lib/attendance/personName';
 
 export interface MatchedEmployeeRow {

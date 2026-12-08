@@ -9,6 +9,12 @@ import {
   isCheckOutOnlyLog,
 } from '@/lib/attendance/dailyState';
 import {
+  isEmployeePositionUnset,
+  needsEmployeeFullNameInput,
+  validateCompleteFullNameInput,
+  validateEmployeePositionInput,
+} from '@/lib/attendance/personName';
+import {
   loadAttendancePolicy,
   toPublicGeofencePolicy,
 } from '@/lib/attendance/policyStore';
@@ -33,21 +39,34 @@ import {
   formatDecimalToDms,
   isValidCoordinate,
 } from '@/lib/geo/formatCoords';
-import { evaluateGeofence } from '@/lib/geo/geofence';
+import {
+  calculateDistanceMeters,
+  evaluateGeofence,
+} from '@/lib/geo/geofence';
 import { reverseGeocodeLocation } from '@/lib/geo/reverseGeocode';
 import { broadcastAttendanceChange } from '@/lib/realtime/broadcast';
 import {
   buildStoredDeviceToken,
+  extractBoundDeviceToken,
+  formatBoundDeviceToken,
   getDeviceCookieFromRequest,
   hasOtherEmployeeDeviceConflict,
+  hasOtherEmployeePermanentDeviceConflict,
   isSameDeviceToken,
+  matchesBoundDevice,
   normalizeClientDeviceHash,
 } from '@/lib/security/deviceBinding';
 import { validateUploadedImage } from '@/lib/security/imageValidator';
 import { isSameOriginRequest } from '@/lib/security/originCheck';
 import { checkRateLimit } from '@/lib/security/rateLimit';
+import {
+  hashCookieForProof,
+  MAX_SESSION_TO_SUBMIT_JUMP_METERS,
+  verifySessionProof,
+} from '@/lib/security/signedProofs';
 import { detectVirtualCamera } from '@/lib/security/virtualCamera';
 import { createAdminSupabaseClient } from '@/lib/supabase/admin';
+import { findEmployeeByNormalizedName } from '@/lib/supabase/employeeLookup';
 import { isSupabaseAdminConfigured } from '@/lib/supabase/env';
 import { fetchAppSettings } from '@/lib/supabase/settingsHelper';
 import type {
@@ -86,8 +105,15 @@ function sanitizeNoteFragment(value: string): string {
   return value.replace(/[|[\]]/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
+const NO_STORE = { 'Cache-Control': 'private, no-store' };
+
 const submitFieldsSchema = z.object({
   sessionToken: z.string().uuid('Token sesi kamera tidak valid.'),
+  sessionProof: z
+    .string({ error: 'Bukti sesi perangkat tidak valid.' })
+    .trim()
+    .min(20, 'Bukti sesi perangkat tidak valid.')
+    .max(2048),
   employeeId: z.string().uuid('ID anggota tidak valid.'),
   actionType: z.enum(['check_in', 'check_out'], {
     error: 'Jenis absensi harus check_in atau check_out.',
@@ -106,6 +132,8 @@ const submitFieldsSchema = z.object({
     .trim()
     .min(12, 'Identitas perangkat tidak valid.')
     .max(128),
+  fullName: z.string().trim().max(120).optional(),
+  position: z.string().trim().max(120).optional(),
   cameraLabel: z.string().trim().max(255).optional(),
   clientTimezone: z.string().trim().max(64).optional(),
 });
@@ -171,12 +199,15 @@ export async function POST(request: Request) {
   }
 
   const rawDeviceHash = formData.get('deviceHash');
+  const rawFullName = formData.get('fullName');
+  const rawPosition = formData.get('position');
   const rawCameraLabel = formData.get('cameraLabel');
   const rawGpsAccuracy = formData.get('gpsAccuracy');
   const rawClientTimezone = formData.get('clientTimezone');
 
   const parsed = submitFieldsSchema.safeParse({
     sessionToken: formData.get('sessionToken'),
+    sessionProof: formData.get('sessionProof'),
     employeeId: formData.get('employeeId'),
     actionType: formData.get('actionType'),
     latitude: formData.get('latitude'),
@@ -188,6 +219,14 @@ export async function POST(request: Request) {
     deviceHash:
       typeof rawDeviceHash === 'string' && rawDeviceHash.trim().length > 0
         ? rawDeviceHash
+        : undefined,
+    fullName:
+      typeof rawFullName === 'string' && rawFullName.trim().length > 0
+        ? rawFullName
+        : undefined,
+    position:
+      typeof rawPosition === 'string' && rawPosition.trim().length > 0
+        ? rawPosition
         : undefined,
     cameraLabel:
       typeof rawCameraLabel === 'string' && rawCameraLabel.trim().length > 0
@@ -210,12 +249,15 @@ export async function POST(request: Request) {
 
   const {
     sessionToken,
+    sessionProof,
     employeeId,
     actionType,
     latitude,
     longitude,
     gpsAccuracy,
     deviceHash,
+    fullName: submittedFullName,
+    position: submittedPosition,
     cameraLabel,
     clientTimezone,
   } = parsed.data;
@@ -233,6 +275,36 @@ export async function POST(request: Request) {
     normalizedDeviceHash,
     cookieId
   );
+
+  const verifiedProof = verifySessionProof(sessionProof, {
+    token: sessionToken,
+    employeeId,
+    actionType,
+    deviceHash: normalizedDeviceHash,
+    cookieHash: hashCookieForProof(cookieId),
+  });
+  if (!verifiedProof) {
+    return apiError(
+      'Bukti sesi perangkat tidak valid atau tidak cocok dengan perangkat ini. Silakan ulangi pengambilan foto.',
+      403,
+      NO_STORE
+    );
+  }
+
+  if (
+    calculateDistanceMeters(
+      verifiedProof.lat,
+      verifiedProof.lng,
+      latitude,
+      longitude
+    ) > MAX_SESSION_TO_SUBMIT_JUMP_METERS
+  ) {
+    return apiError(
+      'Lokasi GPS berubah terlalu drastis saat pengambilan foto. Pastikan GPS stabil lalu ulangi.',
+      403,
+      NO_STORE
+    );
+  }
 
   const photoEntry = formData.get('photo');
   if (!(photoEntry instanceof File)) {
@@ -295,7 +367,7 @@ export async function POST(request: Request) {
     const [employeeResult, settings, policy] = await Promise.all([
       adminClient
         .from('employees')
-        .select('id, full_name, position, is_active')
+        .select('id, full_name, position, is_active, pin_hash')
         .eq('id', employeeId)
         .maybeSingle(),
       fetchAppSettings(),
@@ -303,11 +375,76 @@ export async function POST(request: Request) {
     ]);
 
     if (employeeResult.error || !employeeResult.data) {
-      return apiError('Anggota tidak ditemukan.', 404);
+      return apiError('Anggota tidak ditemukan.', 404, NO_STORE);
     }
 
     if (!employeeResult.data.is_active) {
-      return apiError('Anggota sedang dinonaktifkan oleh Admin.', 403);
+      return apiError('Anggota sedang dinonaktifkan oleh Admin.', 403, NO_STORE);
+    }
+
+    const dbPinHash =
+      (employeeResult.data as { pin_hash?: string | null }).pin_hash ?? null;
+    if (
+      extractBoundDeviceToken(dbPinHash) &&
+      !matchesBoundDevice(dbPinHash, normalizedDeviceHash, cookieId)
+    ) {
+      return apiError(
+        'Nama ini sudah terhubung dengan perangkat lain. Jika Anda ganti HP/browser, hubungi Admin untuk reset perangkat.',
+        403,
+        NO_STORE
+      );
+    }
+
+    if (
+      await hasOtherEmployeePermanentDeviceConflict(
+        adminClient,
+        employeeId,
+        normalizedDeviceHash,
+        cookieId
+      )
+    ) {
+      return apiError(
+        'Perangkat ini sudah terhubung dengan akun karyawan lain. Satu perangkat hanya dapat digunakan oleh 1 karyawan.',
+        403,
+        NO_STORE
+      );
+    }
+
+    const dbFullName = employeeResult.data.full_name as string;
+    const dbPosition = employeeResult.data.position as string;
+    const needsPosition = isEmployeePositionUnset(dbPosition);
+    const needsFullName = needsEmployeeFullNameInput(dbFullName, dbPosition);
+    const profileUpdates: { full_name?: string; position?: string } = {};
+
+    if (needsPosition) {
+      const posCheck = validateEmployeePositionInput(submittedPosition ?? '');
+      if (!posCheck.valid) {
+        return apiError(posCheck.error, 400);
+      }
+      profileUpdates.position = posCheck.value;
+    }
+
+    if (needsFullName) {
+      const nameCheck = validateCompleteFullNameInput(
+        submittedFullName ?? ''
+      );
+      if (!nameCheck.valid) {
+        return apiError(nameCheck.error, 400);
+      }
+      const dup = await findEmployeeByNormalizedName(
+        adminClient,
+        nameCheck.value
+      );
+      if (dup.error) {
+        return apiError('Gagal memeriksa data anggota.', 500);
+      }
+      if (dup.data && dup.data.id !== employeeId) {
+        return apiError(
+          `Nama "${dup.data.full_name}" sudah terdaftar untuk anggota lain. Periksa kembali nama Anda.`,
+          409
+        );
+      }
+      profileUpdates.full_name = nameCheck.value;
     }
 
     // 3. Resolusi zona waktu lokal per koordinat GPS + validasi jam absensi ketat
@@ -376,6 +513,16 @@ export async function POST(request: Request) {
       );
     }
 
+    if (
+      policy.enforceGeofence &&
+      gpsAccuracy !== undefined &&
+      gpsAccuracy <= 1
+    ) {
+      anomalyMessages.push(
+        `${phaseTag} Akurasi GPS terlalu persis (≤1m, perlu verifikasi foto)`
+      );
+    }
+
     const deviceUsedByOther = policy.enforceSingleDevicePerDay
       ? await hasOtherEmployeeDeviceConflict(
           adminClient,
@@ -409,9 +556,97 @@ export async function POST(request: Request) {
 
     const employeePublic: EmployeePublic = {
       id: employeeResult.data.id as string,
-      full_name: employeeResult.data.full_name as string,
-      position: employeeResult.data.position as string,
+      full_name: dbFullName,
+      position: dbPosition,
       geofence_exempt: false,
+      needs_position: needsPosition,
+      needs_full_name: needsFullName,
+      bound_device: Boolean(extractBoundDeviceToken(dbPinHash)),
+      bound_to_other_device: false,
+    };
+
+    const applyEmployeeProfileUpdate = async (): Promise<EmployeePublic> => {
+      const updates: {
+        full_name?: string;
+        position?: string;
+        pin_hash?: string;
+      } = { ...profileUpdates };
+
+      const shouldBindInitial = !extractBoundDeviceToken(dbPinHash);
+      const shouldRefreshBinding =
+        !shouldBindInitial &&
+        matchesBoundDevice(dbPinHash, normalizedDeviceHash, cookieId);
+      if (shouldBindInitial || shouldRefreshBinding) {
+        updates.pin_hash = formatBoundDeviceToken(storedDeviceToken);
+      }
+
+      if (Object.keys(updates).length === 0) {
+        return employeePublic;
+      }
+
+      try {
+        let query = adminClient
+          .from('employees')
+          .update(updates)
+          .eq('id', employeeId);
+        if (profileUpdates.position !== undefined) {
+          query = query.eq('position', dbPosition);
+        }
+        if (shouldBindInitial) {
+          query = query.is('pin_hash', null);
+        }
+
+        const { data: updatedEmp, error: updateEmpErr } = await query
+          .select('id, full_name, position, pin_hash')
+          .maybeSingle();
+
+        if (updateEmpErr) {
+          console.error('Update employee self-input/device binding error:', updateEmpErr);
+          return employeePublic;
+        }
+
+        if (updatedEmp) {
+          const nextName = updatedEmp.full_name as string;
+          const nextPos = updatedEmp.position as string;
+          const nextPin = (updatedEmp as { pin_hash?: string | null }).pin_hash;
+          return {
+            id: updatedEmp.id as string,
+            full_name: nextName,
+            position: nextPos,
+            geofence_exempt: false,
+            needs_position: isEmployeePositionUnset(nextPos),
+            needs_full_name: needsEmployeeFullNameInput(nextName, nextPos),
+            bound_device: Boolean(extractBoundDeviceToken(nextPin)),
+            bound_to_other_device: false,
+          };
+        }
+
+        const { data: freshEmp } = await adminClient
+          .from('employees')
+          .select('id, full_name, position, pin_hash')
+          .eq('id', employeeId)
+          .maybeSingle();
+
+        if (freshEmp) {
+          const nextName = freshEmp.full_name as string;
+          const nextPos = freshEmp.position as string;
+          const nextPin = (freshEmp as { pin_hash?: string | null }).pin_hash;
+          return {
+            id: freshEmp.id as string,
+            full_name: nextName,
+            position: nextPos,
+            geofence_exempt: false,
+            needs_position: isEmployeePositionUnset(nextPos),
+            needs_full_name: needsEmployeeFullNameInput(nextName, nextPos),
+            bound_device: Boolean(extractBoundDeviceToken(nextPin)),
+            bound_to_other_device: false,
+          };
+        }
+      } catch (profileErr) {
+        console.error('Unexpected employee self-input/device binding error:', profileErr);
+      }
+
+      return employeePublic;
     };
 
     const checkInLateness = evaluateCheckInLateness(
@@ -505,6 +740,7 @@ export async function POST(request: Request) {
         }
 
         const mergedLog = updatedRow as AttendanceLog;
+        const resolvedEmployee = await applyEmployeeProfileUpdate();
         metric('attendance.submitted', 1, {
           action: 'check_in',
           outcome: 'success',
@@ -517,7 +753,7 @@ export async function POST(request: Request) {
         return apiOk(
           {
             actionType: 'check_in',
-            employee: employeePublic,
+            employee: resolvedEmployee,
             log: toPublicLogSummary(mergedLog, checkInLateness),
             locationName,
             matchedOfficeName,
@@ -528,7 +764,8 @@ export async function POST(request: Request) {
             ),
             timezone: effectiveTimezone,
           } satisfies AttendanceSubmitResult,
-          200
+          200,
+          NO_STORE
         );
       }
 
@@ -564,6 +801,7 @@ export async function POST(request: Request) {
       }
 
       const log = insertedRow as AttendanceLog;
+      const resolvedEmployee = await applyEmployeeProfileUpdate();
       metric('attendance.submitted', 1, {
         action: 'check_in',
         outcome: 'success',
@@ -576,7 +814,7 @@ export async function POST(request: Request) {
       return apiOk(
         {
           actionType: 'check_in',
-          employee: employeePublic,
+          employee: resolvedEmployee,
           log: toPublicLogSummary(log, checkInLateness),
           locationName,
           matchedOfficeName,
@@ -584,7 +822,8 @@ export async function POST(request: Request) {
           workDurationMinutes: null,
           timezone: effectiveTimezone,
         } satisfies AttendanceSubmitResult,
-        201
+        201,
+        NO_STORE
       );
     }
 
@@ -672,6 +911,7 @@ export async function POST(request: Request) {
       }
 
       const outOnlyLog = insertedOutRow as AttendanceLog;
+      const resolvedEmployee = await applyEmployeeProfileUpdate();
       metric('attendance.submitted', 1, {
         action: 'check_out',
         outcome: 'success_without_check_in',
@@ -684,7 +924,7 @@ export async function POST(request: Request) {
       return apiOk(
         {
           actionType: 'check_out',
-          employee: employeePublic,
+          employee: resolvedEmployee,
           log: toPublicLogSummary(outOnlyLog),
           locationName,
           matchedOfficeName,
@@ -692,7 +932,8 @@ export async function POST(request: Request) {
           workDurationMinutes: null,
           timezone: effectiveTimezone,
         } satisfies AttendanceSubmitResult,
-        201
+        201,
+        NO_STORE
       );
     }
 
@@ -734,6 +975,7 @@ export async function POST(request: Request) {
     }
 
     const updatedLog = updatedRow as AttendanceLog;
+    const resolvedEmployee = await applyEmployeeProfileUpdate();
     metric('attendance.submitted', 1, {
       action: 'check_out',
       outcome: 'success',
@@ -746,7 +988,7 @@ export async function POST(request: Request) {
     return apiOk(
       {
         actionType: 'check_out',
-        employee: employeePublic,
+        employee: resolvedEmployee,
         log: toPublicLogSummary(updatedLog),
         locationName,
         matchedOfficeName,
@@ -757,7 +999,8 @@ export async function POST(request: Request) {
         ),
         timezone: effectiveTimezone,
       } satisfies AttendanceSubmitResult,
-      200
+      200,
+      NO_STORE
     );
   } catch (err) {
     console.error('POST /api/attendance/submit error:', err);

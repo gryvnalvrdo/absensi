@@ -10,20 +10,29 @@ import {
 import { Button } from '@/components/ui/button';
 import { PermissionGuideCard } from '@/features/attendance/components/PermissionGuideCard';
 import type { GeolocationResult } from '@/features/attendance/hooks/useGeolocation';
-import type { GeofenceEvaluationResult } from '@/lib/geo/geofence';
+import type { LocationVerificationResult } from '@/types/attendance';
 
 interface GpsStatusBannerProps {
   geo: GeolocationResult;
-  geofenceResult?: GeofenceEvaluationResult | null;
+  locationVerification?: LocationVerificationResult | null;
+  verifyingLocation?: boolean;
+  onRefresh?: () => void;
 }
 
-export function GpsStatusBanner({ geo, geofenceResult }: GpsStatusBannerProps) {
+export function GpsStatusBanner({
+  geo,
+  locationVerification,
+  verifyingLocation = false,
+  onRefresh,
+}: GpsStatusBannerProps) {
+  const handleRefresh = onRefresh ?? geo.refreshLocation;
+
   if (geo.state === 'permission_denied') {
     return (
       <PermissionGuideCard
         kind="gps_denied"
         message={geo.errorMessage}
-        onRetry={geo.refreshLocation}
+        onRetry={handleRefresh}
       />
     );
   }
@@ -37,20 +46,25 @@ export function GpsStatusBanner({ geo, geofenceResult }: GpsStatusBannerProps) {
       <PermissionGuideCard
         kind="gps_unavailable"
         message={geo.errorMessage}
-        onRetry={geo.refreshLocation}
+        onRetry={handleRefresh}
       />
     );
   }
 
-  if (geo.state === 'idle' || geo.state === 'loading') {
+  if (
+    geo.state === 'idle' ||
+    geo.state === 'loading' ||
+    (verifyingLocation && !locationVerification)
+  ) {
     return (
       <div className="flex items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-3 text-amber-950">
         <div className="flex items-start gap-2.5 text-xs">
           <Loader2 className="mt-0.5 h-4 w-4 shrink-0 animate-spin text-amber-700" />
           <div>
-            <p className="font-semibold">Mendeteksi lokasi GPS...</p>
+            <p className="font-semibold">Memverifikasi lokasi area kantor...</p>
             <p className="text-amber-900">
-              Pastikan GPS aktif untuk verifikasi area kantor.
+              Form absensi otomatis terbuka jika Anda berada di dalam radius
+              kantor.
             </p>
           </div>
         </div>
@@ -58,7 +72,7 @@ export function GpsStatusBanner({ geo, geofenceResult }: GpsStatusBannerProps) {
           type="button"
           variant="outline"
           size="sm"
-          onClick={geo.refreshLocation}
+          onClick={handleRefresh}
           className="h-9 shrink-0 border-amber-300 bg-white text-xs text-amber-950 hover:bg-amber-100"
         >
           <RefreshCw className="mr-1.5 h-3.5 w-3.5" />
@@ -70,28 +84,32 @@ export function GpsStatusBanner({ geo, geofenceResult }: GpsStatusBannerProps) {
 
   const accuracy = geo.accuracy !== null ? Math.round(geo.accuracy) : null;
   const distText =
-    geofenceResult && geofenceResult.distanceMeters !== null
-      ? geofenceResult.distanceMeters >= 1000
-        ? `${(geofenceResult.distanceMeters / 1000).toFixed(1)} km`
-        : `${geofenceResult.distanceMeters} m`
+    locationVerification && locationVerification.distanceMeters !== null
+      ? locationVerification.distanceMeters >= 1000
+        ? `${(locationVerification.distanceMeters / 1000).toFixed(1)} km`
+        : `${locationVerification.distanceMeters} m`
       : null;
 
-  if (geofenceResult && !geofenceResult.allowed) {
+  if (locationVerification && !locationVerification.allowed) {
     return (
-      <div className="flex items-start justify-between gap-3 rounded-2xl border border-red-200 bg-red-50 px-3.5 py-3 text-red-950">
+      <div className="flex items-start justify-between gap-3 rounded-2xl border border-red-200 bg-red-50 px-3.5 py-3.5 text-red-950">
         <div className="flex min-w-0 items-start gap-2.5 text-xs">
           <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-red-100 text-red-700">
             <AlertTriangle className="h-4 w-4" />
           </div>
-          <div className="min-w-0 space-y-0.5">
+          <div className="min-w-0 space-y-1">
             <p className="font-semibold text-red-900">
               Di Luar Area Kantor
-              {geofenceResult.nearestOffice && distText
-                ? ` (${distText} dari ${geofenceResult.nearestOffice.name})`
+              {locationVerification.nearestOfficeName && distText
+                ? ` (${distText} dari ${locationVerification.nearestOfficeName})`
                 : ''}
             </p>
             <p className="text-[11px] leading-relaxed text-red-800">
-              {geofenceResult.reason}
+              {locationVerification.reason ??
+                'Masuk ke area kantor untuk membuka form absensi.'}
+            </p>
+            <p className="text-[11px] font-medium text-red-900">
+              Masuk ke area kantor untuk membuka form absensi.
             </p>
             {accuracy !== null && (
               <p className="font-mono text-[10px] text-red-700">
@@ -104,7 +122,7 @@ export function GpsStatusBanner({ geo, geofenceResult }: GpsStatusBannerProps) {
           type="button"
           variant="outline"
           size="sm"
-          onClick={geo.refreshLocation}
+          onClick={handleRefresh}
           className="h-9 shrink-0 border-red-200 bg-white px-2.5 text-xs font-medium text-red-900 hover:bg-red-100"
         >
           <RefreshCw className="mr-1 h-3.5 w-3.5" />
@@ -114,20 +132,13 @@ export function GpsStatusBanner({ geo, geofenceResult }: GpsStatusBannerProps) {
     );
   }
 
-  const isExempt = Boolean(geofenceResult?.exempt);
-  const matchedOffice = geofenceResult?.matchedOffice ?? null;
+  const matchedOfficeName = locationVerification?.officeName ?? null;
 
   return (
     <div className="flex items-center justify-between gap-3 rounded-2xl border border-zinc-200/80 bg-white px-3.5 py-3 shadow-[0_1px_2px_rgba(16,24,40,0.04)]">
       <div className="flex min-w-0 items-start gap-2.5">
-        <div
-          className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${
-            isExempt
-              ? 'bg-sky-50 text-sky-700'
-              : 'bg-emerald-50 text-emerald-700'
-          }`}
-        >
-          {matchedOffice ? (
+        <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-emerald-50 text-emerald-700">
+          {matchedOfficeName ? (
             <CheckCircle2 className="h-4 w-4" />
           ) : (
             <MapPin className="h-4 w-4" />
@@ -135,30 +146,16 @@ export function GpsStatusBanner({ geo, geofenceResult }: GpsStatusBannerProps) {
         </div>
         <div className="min-w-0 text-xs">
           <div className="flex flex-wrap items-center gap-1.5">
-            {matchedOffice ? (
-              <p className="truncate font-semibold text-zinc-950">
-                {matchedOffice.name}
-                {distText ? ` • ${distText}` : ''}
-              </p>
-            ) : (
-              <p className="truncate font-semibold text-zinc-950">
-                {geo.address
-                  ? geo.address
-                  : geo.addressLoading
-                    ? 'Mengambil nama lokasi...'
-                    : 'Lokasi GPS Terdeteksi'}
-              </p>
-            )}
-
-            {matchedOffice ? (
+            <p className="truncate font-semibold text-zinc-950">
+              {matchedOfficeName
+                ? `${matchedOfficeName}${distText ? ` • ${distText}` : ''}`
+                : 'Lokasi GPS Terdeteksi'}
+            </p>
+            {matchedOfficeName && (
               <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 ring-1 ring-emerald-200">
                 Dalam Area
               </span>
-            ) : isExempt ? (
-              <span className="rounded-full bg-sky-50 px-2 py-0.5 text-[10px] font-semibold text-sky-700 ring-1 ring-sky-200">
-                Bebas Lokasi
-              </span>
-            ) : null}
+            )}
           </div>
           <p className="mt-0.5 font-mono text-[11px] text-zinc-500">
             {geo.dmsText}
@@ -171,7 +168,7 @@ export function GpsStatusBanner({ geo, geofenceResult }: GpsStatusBannerProps) {
         type="button"
         variant="ghost"
         size="icon"
-        onClick={geo.refreshLocation}
+        onClick={handleRefresh}
         title="Perbarui lokasi GPS"
         aria-label="Perbarui lokasi GPS"
         className="size-10 shrink-0 text-zinc-500 hover:bg-zinc-100 hover:text-zinc-950"

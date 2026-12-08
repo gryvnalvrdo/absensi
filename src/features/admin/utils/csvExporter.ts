@@ -3,6 +3,7 @@ import {
   isCheckOutOnlyLog,
   type DailyCompletionStatus,
 } from '@/lib/attendance/dailyState';
+import { formatEmployeePositionLabel } from '@/lib/attendance/personName';
 import {
   calculateWorkDurationMinutes,
   formatTimeId,
@@ -114,7 +115,7 @@ export function generateAttendanceCsv(
     const cells = [
       log.attendance_date,
       employee.full_name,
-      employee.position,
+      formatEmployeePositionLabel(employee.position, '-'),
       translateCompletionStatus(completion),
       checkInTime,
       checkInLocationName ?? (checkInDms !== '-' ? checkInDms : '-'),

@@ -184,7 +184,6 @@ export function TelegramManagerClient() {
   const [eveningTime, setEveningTime] = useState('18:00');
   const [morningTitle, setMorningTitle] = useState('REKAP ABSEN MASUK PAGI');
   const [eveningTitle, setEveningTitle] = useState('REKAP ABSENSI HARIAN');
-  const [includeComparison, setIncludeComparison] = useState(true);
   const [footerNote, setFooterNote] = useState('');
 
   const [savingConfig, setSavingConfig] = useState(false);
@@ -206,7 +205,6 @@ export function TelegramManagerClient() {
     setEveningTime(cfg.eveningTime);
     setMorningTitle(cfg.morningTitle);
     setEveningTitle(cfg.eveningTitle);
-    setIncludeComparison(cfg.includeYesterdayComparison);
     setFooterNote(cfg.customFooterNote);
   }, []);
 
@@ -289,7 +287,6 @@ export function TelegramManagerClient() {
           eveningTime,
           morningTitle,
           eveningTitle,
-          includeYesterdayComparison: includeComparison,
           customFooterNote: footerNote,
         }),
       });
@@ -872,23 +869,6 @@ export function TelegramManagerClient() {
                   className="h-9 border-zinc-200 bg-white text-xs"
                   required
                 />
-              </div>
-
-              <div className="flex items-center justify-between rounded-lg border border-zinc-200/80 px-3 py-2.5">
-                <span className="text-xs font-medium text-zinc-800">
-                  Sertakan perbandingan hari kemarin
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setIncludeComparison((p) => !p)}
-                  className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
-                    includeComparison
-                      ? 'bg-[#18181B] text-white'
-                      : 'bg-zinc-100 text-zinc-500'
-                  }`}
-                >
-                  {includeComparison ? 'Aktif' : 'Nonaktif'}
-                </button>
               </div>
 
               <div className="space-y-1.5">

@@ -3,11 +3,14 @@ import { z } from 'zod';
 import { apiError, apiOk } from '@/lib/apiResponse';
 import { broadcastAttendanceChange } from '@/lib/realtime/broadcast';
 import { requireAdmin } from '@/lib/security/authGuard';
+import { extractBoundDeviceToken } from '@/lib/security/deviceBinding';
 import { isSameOriginRequest } from '@/lib/security/originCheck';
 import { createAdminSupabaseClient } from '@/lib/supabase/admin';
 import {
   findEmployeeByNormalizedName,
   isAllowedPersonName,
+  isEmployeePositionUnset,
+  needsEmployeeFullNameInput,
   normalizePersonText,
   PERSON_NAME_RULE_MESSAGE,
 } from '@/lib/supabase/employeeLookup';
@@ -23,8 +26,9 @@ const createEmployeeSchema = z.object({
   position: z
     .string()
     .trim()
-    .min(2, 'Jabatan minimal 2 karakter.')
-    .max(120, 'Jabatan maksimal 120 karakter.'),
+    .max(120, 'Jabatan maksimal 120 karakter.')
+    .optional()
+    .default(''),
 });
 
 const updateEmployeeSchema = z.object({
@@ -38,10 +42,10 @@ const updateEmployeeSchema = z.object({
   position: z
     .string()
     .trim()
-    .min(2, 'Jabatan minimal 2 karakter.')
-    .max(120)
+    .max(120, 'Jabatan maksimal 120 karakter.')
     .optional(),
   isActive: z.boolean().optional(),
+  resetDevice: z.boolean().optional(),
 });
 
 const deleteSchema = z.object({
@@ -53,6 +57,7 @@ interface EmployeeRow {
   full_name: string;
   position: string;
   is_active: boolean;
+  pin_hash: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -64,6 +69,9 @@ function toEmployeeAdmin(row: EmployeeRow): EmployeeAdmin {
     position: row.position,
     is_active: row.is_active,
     geofence_exempt: false,
+    needs_position: isEmployeePositionUnset(row.position),
+    needs_full_name: needsEmployeeFullNameInput(row.full_name, row.position),
+    has_bound_device: Boolean(extractBoundDeviceToken(row.pin_hash)),
     created_at: row.created_at,
     updated_at: row.updated_at,
   };
@@ -80,7 +88,9 @@ export async function GET() {
     const { data, error } = await fetchAllRows<EmployeeRow>((from, to) =>
       adminClient
         .from('employees')
-        .select('id, full_name, position, is_active, created_at, updated_at')
+        .select(
+          'id, full_name, position, is_active, pin_hash, created_at, updated_at'
+        )
         .order('is_active', { ascending: false })
         .order('full_name', { ascending: true })
         .order('id', { ascending: true })
@@ -138,8 +148,11 @@ export async function POST(request: Request) {
   if (cleanName.length < 2 || !isAllowedPersonName(cleanName)) {
     return apiError(PERSON_NAME_RULE_MESSAGE, 400);
   }
-  if (cleanPosition.length < 2) {
-    return apiError('Jabatan minimal 2 karakter.', 400);
+  if (cleanPosition.length > 0 && cleanPosition.length < 2) {
+    return apiError(
+      'Jabatan minimal 2 karakter, atau kosongkan agar diisi sendiri oleh karyawan.',
+      400
+    );
   }
 
   try {
@@ -158,7 +171,9 @@ export async function POST(request: Request) {
         full_name: cleanName,
         position: cleanPosition,
       })
-      .select('id, full_name, position, is_active, created_at, updated_at')
+      .select(
+        'id, full_name, position, is_active, pin_hash, created_at, updated_at'
+      )
       .single();
 
     if (error || !data) {
@@ -201,7 +216,7 @@ export async function PATCH(request: Request) {
     );
   }
 
-  const updates: Record<string, string | boolean> = {};
+  const updates: Record<string, string | boolean | null> = {};
   if (parsed.data.fullName !== undefined) {
     const cleanName = normalizePersonText(parsed.data.fullName);
     if (cleanName.length < 2 || !isAllowedPersonName(cleanName)) {
@@ -211,13 +226,19 @@ export async function PATCH(request: Request) {
   }
   if (parsed.data.position !== undefined) {
     const cleanPosition = normalizePersonText(parsed.data.position);
-    if (cleanPosition.length < 2) {
-      return apiError('Jabatan minimal 2 karakter.', 400);
+    if (cleanPosition.length > 0 && cleanPosition.length < 2) {
+      return apiError(
+        'Jabatan minimal 2 karakter, atau kosongkan agar diisi sendiri oleh karyawan.',
+        400
+      );
     }
     updates.position = cleanPosition;
   }
   if (parsed.data.isActive !== undefined) {
     updates.is_active = parsed.data.isActive;
+  }
+  if (parsed.data.resetDevice === true) {
+    updates.pin_hash = null;
   }
 
   if (Object.keys(updates).length === 0) {
@@ -247,7 +268,9 @@ export async function PATCH(request: Request) {
       .from('employees')
       .update(updates)
       .eq('id', parsed.data.id)
-      .select('id, full_name, position, is_active, created_at, updated_at')
+      .select(
+        'id, full_name, position, is_active, pin_hash, created_at, updated_at'
+      )
       .maybeSingle();
 
     if (error) {

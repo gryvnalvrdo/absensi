@@ -88,14 +88,17 @@ function EmployeeFormBody({
       </div>
 
       <div className="space-y-1.5">
-        <Label htmlFor="emp-position">Jabatan / Divisi</Label>
+        <Label htmlFor="emp-position">Jabatan / Divisi (Opsional)</Label>
         <Input
           id="emp-position"
           value={position}
           onChange={(e) => setPosition(e.target.value)}
-          placeholder="Contoh: Staf Operasional"
-          required
+          placeholder="Kosongkan agar diisi karyawan saat absen"
         />
+        <p className="text-[11px] text-zinc-500">
+          Boleh dikosongkan — karyawan akan diminta mengisi posisi sendiri saat
+          absen pertama.
+        </p>
       </div>
 
       {error && (

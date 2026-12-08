@@ -96,7 +96,9 @@ export async function GET() {
       loadAttendancePolicy(),
       loadPushSubscribers(),
     ]);
-    return apiOk({ policy, subscriberCount: subscribers.length });
+    return apiOk({ policy, subscriberCount: subscribers.length }, 200, {
+      'Cache-Control': 'private, no-store',
+    });
   } catch (err) {
     console.error('GET /api/admin/settings error:', err);
     return apiError('Gagal memuat pengaturan aplikasi.', 500);

@@ -34,7 +34,7 @@ const updateConfigSchema = z.object({
     .trim()
     .min(2, 'Judul rekap harian minimal 2 karakter.')
     .max(80, 'Judul maksimal 80 karakter.'),
-  includeYesterdayComparison: z.boolean(),
+  includeYesterdayComparison: z.boolean().optional().default(false),
   customFooterNote: z.string().trim().max(300, 'Catatan maksimal 300 karakter.'),
 });
 
@@ -63,7 +63,9 @@ export async function GET() {
   }
 
   try {
-    return apiOk(await buildConfigPayload());
+    return apiOk(await buildConfigPayload(), 200, {
+      'Cache-Control': 'private, no-store',
+    });
   } catch (err) {
     console.error('GET /api/admin/telegram/config error:', err);
     return apiError('Gagal memuat pengaturan bot Telegram.', 500);
@@ -128,6 +130,7 @@ export async function PUT(request: Request) {
     const updated = await saveTelegramConfig({
       ...current,
       ...parsed.data,
+      includeYesterdayComparison: false,
       lastMorningSentDate: nextMorningSent,
       lastEveningSentDate: nextEveningSent,
     });

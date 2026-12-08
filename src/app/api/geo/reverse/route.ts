@@ -7,8 +7,11 @@ import {
   isValidCoordinate,
 } from '@/lib/geo/formatCoords';
 import { reverseGeocodeLocation } from '@/lib/geo/reverseGeocode';
+import { getAdminSessionOrNull } from '@/lib/security/authGuard';
 import { isSameOriginRequest } from '@/lib/security/originCheck';
 import { checkRateLimit } from '@/lib/security/rateLimit';
+
+const NO_STORE = { 'Cache-Control': 'private, no-store' };
 
 const querySchema = z.object({
   lat: z.coerce.number().min(-90).max(90),
@@ -16,17 +19,30 @@ const querySchema = z.object({
 });
 
 export async function GET(request: Request) {
-  if (!isSameOriginRequest(request)) {
-    return apiError(
-      'Permintaan tidak berasal dari domain aplikasi yang sah.',
-      403
-    );
+  const secFetchSite = request.headers
+    .get('sec-fetch-site')
+    ?.trim()
+    .toLowerCase();
+  const hasReferer = Boolean(request.headers.get('referer')?.trim());
+  const isBrowserSameOrigin =
+    secFetchSite === 'same-origin' && hasReferer && isSameOriginRequest(request);
+
+  if (!isBrowserSameOrigin) {
+    const adminSession = await getAdminSessionOrNull();
+    if (!adminSession) {
+      return apiError(
+        'Permintaan tidak berasal dari domain aplikasi yang sah.',
+        403,
+        NO_STORE
+      );
+    }
   }
 
   const ip = getClientIp(request);
   const rate = checkRateLimit(`geo:${ip}`, 30, RATE_LIMIT_WINDOW_MS);
   if (!rate.allowed) {
     return apiError('Terlalu banyak permintaan lokasi.', 429, {
+      ...NO_STORE,
       'Retry-After': String(rate.retryAfterSeconds),
     });
   }
@@ -38,7 +54,7 @@ export async function GET(request: Request) {
   });
 
   if (!parsed.success || !isValidCoordinate(parsed.data.lat, parsed.data.lng)) {
-    return apiError('Koordinat GPS tidak valid.', 400);
+    return apiError('Koordinat GPS tidak valid.', 400, NO_STORE);
   }
 
   const { lat, lng } = parsed.data;
@@ -46,9 +62,13 @@ export async function GET(request: Request) {
     cacheNamespace: `public:${ip}`,
   });
 
-  return apiOk({
-    address,
-    dms: formatDecimalToDms(lat, lng),
-    decimal: formatDecimalCoords(lat, lng),
-  });
+  return apiOk(
+    {
+      address,
+      dms: formatDecimalToDms(lat, lng),
+      decimal: formatDecimalCoords(lat, lng),
+    },
+    200,
+    NO_STORE
+  );
 }

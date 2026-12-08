@@ -26,6 +26,7 @@ import {
   getDailyCompletionStatus,
   isCheckOutOnlyLog,
 } from '@/lib/attendance/dailyState';
+import { formatEmployeePositionLabel } from '@/lib/attendance/personName';
 import {
   formatShortDateId,
   formatTimeId,
@@ -196,8 +197,8 @@ export function PhotoPreviewModal({
             <DailyCompletionBadge status={completion} />
           </div>
           <DialogDescription className="text-zinc-500">
-            {log.employee.position} • {formatShortDateId(log.attendance_date)} •
-            Durasi Kerja:{' '}
+            {formatEmployeePositionLabel(log.employee.position)} •{' '}
+            {formatShortDateId(log.attendance_date)} • Durasi Kerja:{' '}
             {completion === 'complete'
               ? formatWorkDurationId(log.work_duration_minutes)
               : '-'}

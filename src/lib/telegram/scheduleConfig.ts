@@ -36,6 +36,57 @@ export interface TelegramBotConfig {
   updatedAt: string;
 }
 
+export type TelegramSummaryFilter =
+  | 'all'
+  | 'morning'
+  | 'evening'
+  | 'late'
+  | 'check_in_only'
+  | 'absent';
+
+export interface TelegramInlineKeyboardMarkup {
+  inline_keyboard: Array<Array<{ text: string; callback_data: string }>>;
+}
+
+export function buildTelegramSummaryKeyboard(
+  dateStr: string,
+  currentFilter: TelegramSummaryFilter = 'evening',
+  returnFilter?: 'morning' | 'evening'
+): TelegramInlineKeyboardMarkup {
+  if (currentFilter === 'all') {
+    const backTarget = returnFilter === 'morning' ? 'morning' : 'evening';
+    const refreshAction = returnFilter === 'morning' ? 'all_m' : 'all';
+    return {
+      inline_keyboard: [
+        [
+          { text: 'Ringkas', callback_data: `v:${backTarget}:${dateStr}` },
+          { text: 'Refresh', callback_data: `v:${refreshAction}:${dateStr}` },
+        ],
+      ],
+    };
+  }
+
+  if (currentFilter === 'morning') {
+    return {
+      inline_keyboard: [
+        [
+          { text: 'Lihat Semua', callback_data: `v:all_m:${dateStr}` },
+          { text: 'Refresh', callback_data: `v:morning:${dateStr}` },
+        ],
+      ],
+    };
+  }
+
+  return {
+    inline_keyboard: [
+      [
+        { text: 'Lihat Semua', callback_data: `v:all:${dateStr}` },
+        { text: 'Refresh', callback_data: `v:${currentFilter}:${dateStr}` },
+      ],
+    ],
+  };
+}
+
 export const DEFAULT_TELEGRAM_CONFIG: TelegramBotConfig = {
   timezone: 'Asia/Makassar',
   activeDays: 'all',
@@ -45,7 +96,7 @@ export const DEFAULT_TELEGRAM_CONFIG: TelegramBotConfig = {
   eveningTime: '18:00',
   morningTitle: 'REKAP ABSEN MASUK PAGI',
   eveningTitle: 'REKAP ABSENSI HARIAN',
-  includeYesterdayComparison: true,
+  includeYesterdayComparison: false,
   customFooterNote: '',
   recipients: [],
   dismissedEnvIds: [],

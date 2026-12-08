@@ -122,18 +122,23 @@ export async function POST(request: Request) {
     const targetDate =
       rawDate && /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : undefined;
 
-    const filter: TelegramSummaryFilter =
-      rawAction === 'morning'
-        ? 'morning'
-        : rawAction === 'evening'
-          ? 'evening'
-          : rawAction === 'late'
-            ? 'late'
-            : rawAction === 'check_in_only'
-              ? 'check_in_only'
-              : rawAction === 'absent'
-                ? 'absent'
-                : 'all';
+    let filter: TelegramSummaryFilter = 'evening';
+    let returnFilter: 'morning' | 'evening' | undefined;
+    if (rawAction === 'all_m') {
+      filter = 'all';
+      returnFilter = 'morning';
+    } else if (rawAction === 'all') {
+      filter = 'all';
+      returnFilter = 'evening';
+    } else if (
+      rawAction === 'morning' ||
+      rawAction === 'evening' ||
+      rawAction === 'late' ||
+      rawAction === 'check_in_only' ||
+      rawAction === 'absent'
+    ) {
+      filter = rawAction;
+    }
 
     try {
       const config = await loadTelegramConfig();
@@ -146,7 +151,8 @@ export async function POST(request: Request) {
       const summary = await buildDailyTelegramSummary(
         targetDate,
         filter,
-        config
+        config,
+        { returnFilter }
       );
       await Promise.all([
         answerCallbackQuery(cq.id, 'Diperbarui'),

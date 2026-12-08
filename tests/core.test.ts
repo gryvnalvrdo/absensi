@@ -29,15 +29,26 @@ import {
 import {
   buildStoredDeviceToken,
   doesStoredTokenMatchDevice,
+  extractBoundDeviceToken,
+  formatBoundDeviceToken,
   isSameDeviceToken,
+  matchesBoundDevice,
   parseStoredDeviceToken,
 } from '../src/lib/security/deviceBinding';
 import { formatDeviceShortLabel } from '../src/lib/security/deviceToken';
 import { validateUploadedImage } from '../src/lib/security/imageValidator';
 import { isSameOriginRequest } from '../src/lib/security/originCheck';
+import { isAllowedPushEndpoint } from '../src/lib/security/pushEndpoint';
 import { checkRateLimit, resetRateLimitStore } from '../src/lib/security/rateLimit';
+import {
+  signLocationToken,
+  signSessionProof,
+  verifyLocationToken,
+  verifySessionProof,
+} from '../src/lib/security/signedProofs';
 import { detectVirtualCamera } from '../src/lib/security/virtualCamera';
 import {
+  buildTelegramSummaryKeyboard,
   DEFAULT_TELEGRAM_CONFIG,
   evaluateDynamicScheduleDue,
   isScheduleDayActive,
@@ -718,6 +729,14 @@ test('mapWithConcurrency preserves order and never exceeds the limit', async () 
   assert.ok(peak <= 2);
 });
 
+import {
+  formatEmployeePositionLabel,
+  hasMultipleNameWords,
+  isEmployeePositionUnset,
+  needsEmployeeFullNameInput,
+  validateCompleteFullNameInput,
+  validateEmployeePositionInput,
+} from '../src/lib/attendance/personName';
 import { DEFAULT_OFFICE_LOCATIONS } from '../src/lib/attendance/policyConfig';
 import {
   buildIsoTimestampInTimezone,
@@ -845,4 +864,255 @@ test('dailyState treats manual_admin check-in without CHECK_OUT_ONLY_MARKER as c
   };
   assert.equal(isCheckOutOnlyLog(manualInComplete), false);
   assert.equal(getDailyCompletionStatus(manualInComplete), 'complete');
+});
+
+test('self-completion helpers detect unset positions, single-word names, and validate inputs', () => {
+  assert.equal(isEmployeePositionUnset(''), true);
+  assert.equal(isEmployeePositionUnset('-'), true);
+  assert.equal(isEmployeePositionUnset('Karyawan'), true);
+  assert.equal(isEmployeePositionUnset('  karyawan  '), true);
+  assert.equal(isEmployeePositionUnset('A'), true);
+  assert.equal(isEmployeePositionUnset('Admin Sales'), false);
+
+  assert.equal(hasMultipleNameWords('Antonius'), false);
+  assert.equal(hasMultipleNameWords('  Antonius  '), false);
+  assert.equal(hasMultipleNameWords('Antonius Manoppo'), true);
+
+  assert.equal(needsEmployeeFullNameInput('Antonius', ''), true);
+  assert.equal(needsEmployeeFullNameInput('Antonius', 'Karyawan'), true);
+  assert.equal(needsEmployeeFullNameInput('Hendra S Lontoh', ''), false);
+  assert.equal(needsEmployeeFullNameInput('Antonius', 'Spv Ops'), false);
+
+  assert.equal(validateEmployeePositionInput('').valid, false);
+  assert.equal(validateEmployeePositionInput('A').valid, false);
+  assert.equal(validateEmployeePositionInput('-').valid, false);
+  assert.equal(validateEmployeePositionInput('Karyawan').valid, false);
+  assert.equal(validateEmployeePositionInput('karyawan').valid, false);
+  assert.equal(validateEmployeePositionInput('12345').valid, false);
+  assert.deepEqual(validateEmployeePositionInput('  Admin   Sales '), {
+    valid: true,
+    value: 'Admin Sales',
+  });
+  assert.deepEqual(validateEmployeePositionInput('HR & GA'), {
+    valid: true,
+    value: 'HR & GA',
+  });
+  assert.deepEqual(validateEmployeePositionInput('Staff IT / Ops'), {
+    valid: true,
+    value: 'Staff IT / Ops',
+  });
+
+  assert.equal(validateCompleteFullNameInput('').valid, false);
+  assert.equal(validateCompleteFullNameInput('Antonius').valid, false);
+  assert.equal(validateCompleteFullNameInput('A B').valid, false);
+  assert.equal(validateCompleteFullNameInput('Аntonius Manoppo').valid, false);
+  assert.deepEqual(validateCompleteFullNameInput('  Antonius   Manoppo  '), {
+    valid: true,
+    value: 'Antonius Manoppo',
+  });
+  assert.deepEqual(validateCompleteFullNameInput('Antonius S. Lontoh'), {
+    valid: true,
+    value: 'Antonius S. Lontoh',
+  });
+
+  assert.equal(formatEmployeePositionLabel(''), 'Jabatan belum diisi');
+  assert.equal(formatEmployeePositionLabel('Karyawan', '-'), '-');
+  assert.equal(formatEmployeePositionLabel('Kasir'), 'Kasir');
+});
+
+test('Telegram summary keyboard shows 2 contextual buttons and yesterday comparison is disabled', () => {
+  assert.equal(DEFAULT_TELEGRAM_CONFIG.includeYesterdayComparison, false);
+
+  assert.deepEqual(
+    buildTelegramSummaryKeyboard('2026-12-08', 'morning').inline_keyboard,
+    [
+      [
+        { text: 'Lihat Semua', callback_data: 'v:all_m:2026-12-08' },
+        { text: 'Refresh', callback_data: 'v:morning:2026-12-08' },
+      ],
+    ]
+  );
+
+  assert.deepEqual(
+    buildTelegramSummaryKeyboard('2026-12-08', 'evening').inline_keyboard,
+    [
+      [
+        { text: 'Lihat Semua', callback_data: 'v:all:2026-12-08' },
+        { text: 'Refresh', callback_data: 'v:evening:2026-12-08' },
+      ],
+    ]
+  );
+
+  assert.deepEqual(
+    buildTelegramSummaryKeyboard('2026-12-08', 'all', 'morning')
+      .inline_keyboard,
+    [
+      [
+        { text: 'Ringkas', callback_data: 'v:morning:2026-12-08' },
+        { text: 'Refresh', callback_data: 'v:all_m:2026-12-08' },
+      ],
+    ]
+  );
+
+  assert.deepEqual(
+    buildTelegramSummaryKeyboard('2026-12-08', 'all').inline_keyboard,
+    [
+      [
+        { text: 'Ringkas', callback_data: 'v:evening:2026-12-08' },
+        { text: 'Refresh', callback_data: 'v:all:2026-12-08' },
+      ],
+    ]
+  );
+});
+
+test('signedProofs enforce HMAC signature, expiry, cookie, and session binding', () => {
+  const secret = 'test-secret-key-for-hmac-proofs';
+  const now = 1_700_000_000_000;
+
+  const locToken = signLocationToken(
+    {
+      lat: 1.1843826,
+      lng: 124.5738108,
+      acc: 12,
+      officeId: 'kantor-amurang',
+      officeName: 'Kantor Amurang',
+      cookieHash: 'cookie-hash-abc',
+      exp: now + 60_000,
+    },
+    secret
+  );
+
+  const validLoc = verifyLocationToken(locToken, 'cookie-hash-abc', secret, now);
+  assert.equal(validLoc?.officeName, 'Kantor Amurang');
+
+  // Tampered, expired, or wrong cookie must fail
+  assert.equal(verifyLocationToken(`${locToken}x`, 'cookie-hash-abc', secret, now), null);
+  assert.equal(verifyLocationToken(locToken, 'other-cookie-hash', secret, now), null);
+  assert.equal(verifyLocationToken(locToken, 'cookie-hash-abc', secret, now + 60_001), null);
+
+  const proof = signSessionProof(
+    {
+      token: 'sess-123',
+      employeeId: 'emp-1',
+      actionType: 'check_in',
+      deviceHash: 'devhash123456',
+      cookieHash: 'cookie-hash-abc',
+      lat: 1.1843826,
+      lng: 124.5738108,
+      exp: now + 60_000,
+    },
+    secret
+  );
+
+  const expected = {
+    token: 'sess-123',
+    employeeId: 'emp-1',
+    actionType: 'check_in' as const,
+    deviceHash: 'devhash123456',
+    cookieHash: 'cookie-hash-abc',
+  };
+  assert.ok(verifySessionProof(proof, expected, secret, now));
+  assert.equal(verifySessionProof(`${proof}a`, expected, secret, now), null);
+  assert.equal(
+    verifySessionProof(proof, { ...expected, employeeId: 'emp-2' }, secret, now),
+    null
+  );
+  assert.equal(
+    verifySessionProof(proof, { ...expected, deviceHash: 'other-device' }, secret, now),
+    null
+  );
+  assert.equal(
+    verifySessionProof(proof, { ...expected, cookieHash: 'other-cookie' }, secret, now),
+    null
+  );
+  assert.equal(verifySessionProof(proof, expected, secret, now + 60_001), null);
+});
+
+test('evaluateGeofence rejects missing or zero gpsAccuracy when enforceGeofence is true', () => {
+  const geoPolicy = {
+    enforceGeofence: true,
+    maxGpsAccuracyMeters: 100,
+    officeLocations: DEFAULT_OFFICE_LOCATIONS,
+  };
+
+  assert.equal(
+    evaluateGeofence({
+      latitude: 1.1843826,
+      longitude: 124.5738108,
+      gpsAccuracy: undefined,
+      policy: geoPolicy,
+    }).allowed,
+    false
+  );
+  assert.equal(
+    evaluateGeofence({
+      latitude: 1.1843826,
+      longitude: 124.5738108,
+      gpsAccuracy: null,
+      policy: geoPolicy,
+    }).allowed,
+    false
+  );
+  assert.equal(
+    evaluateGeofence({
+      latitude: 1.1843826,
+      longitude: 124.5738108,
+      gpsAccuracy: 0,
+      policy: geoPolicy,
+    }).allowed,
+    false
+  );
+  assert.equal(
+    evaluateGeofence({
+      latitude: 1.1843826,
+      longitude: 124.5738108,
+      gpsAccuracy: 12,
+      policy: geoPolicy,
+    }).allowed,
+    true
+  );
+});
+
+test('isAllowedPushEndpoint allows only official Web Push HTTPS hosts', () => {
+  assert.equal(
+    isAllowedPushEndpoint('https://fcm.googleapis.com/fcm/send/abc123'),
+    true
+  );
+  assert.equal(
+    isAllowedPushEndpoint('https://web.push.apple.com/Q12345'),
+    true
+  );
+  assert.equal(
+    isAllowedPushEndpoint('https://updates.push.services.mozilla.com/wpush/v2/xyz'),
+    true
+  );
+  assert.equal(
+    isAllowedPushEndpoint('https://wns2-sg2p.notify.windows.com/w/?token=123'),
+    true
+  );
+
+  // Reject SSRF targets, non-HTTPS, custom ports, IPs, localhost
+  assert.equal(isAllowedPushEndpoint('http://fcm.googleapis.com/fcm/send/a'), false);
+  assert.equal(isAllowedPushEndpoint('https://evil.example.com/steal'), false);
+  assert.equal(isAllowedPushEndpoint('https://169.254.169.254/latest'), false);
+  assert.equal(isAllowedPushEndpoint('https://127.0.0.1/admin'), false);
+  assert.equal(isAllowedPushEndpoint('https://localhost/test'), false);
+  assert.equal(isAllowedPushEndpoint('https://fcm.googleapis.com:8443/send'), false);
+});
+
+test('permanent device binding helpers extract, format, and match bound tokens', () => {
+  const stored = buildStoredDeviceToken('abcdef1234567890', 'cookie-xyz-123456');
+  const bound = formatBoundDeviceToken(stored);
+  assert.ok(bound.startsWith('dev:'));
+  assert.equal(extractBoundDeviceToken(bound), stored);
+  assert.equal(extractBoundDeviceToken(null), null);
+  assert.equal(extractBoundDeviceToken('scrypt:abc'), null);
+
+  assert.equal(
+    matchesBoundDevice(bound, 'abcdef1234567890', 'cookie-xyz-123456'),
+    true
+  );
+  assert.equal(matchesBoundDevice(bound, 'abcdef1234567890', null), true);
+  assert.equal(matchesBoundDevice(bound, null, 'cookie-xyz-123456'), true);
+  assert.equal(matchesBoundDevice(bound, 'different-hash-9999', 'other-cookie'), false);
 });

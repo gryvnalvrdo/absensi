@@ -17,6 +17,7 @@ import {
   isCheckOutOnlyLog,
   type DailyCompletionStatus,
 } from '@/lib/attendance/dailyState';
+import { formatEmployeePositionLabel } from '@/lib/attendance/personName';
 import {
   formatDateId,
   formatTimeId,
@@ -151,7 +152,9 @@ export function AttendanceSuccessCard({
         </div>
         <div className="flex items-center justify-between px-3.5 py-2.5">
           <span className="text-zinc-500">Jabatan</span>
-          <span className="font-medium text-zinc-800">{employee.position}</span>
+          <span className="font-medium text-zinc-800">
+            {formatEmployeePositionLabel(employee.position, '-')}
+          </span>
         </div>
 
         <div className="flex items-center justify-between gap-2 px-3.5 py-2.5">

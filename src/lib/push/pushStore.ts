@@ -5,6 +5,10 @@ import {
   setVapidDetails,
 } from 'web-push';
 import { mapWithConcurrency } from '@/lib/concurrency';
+import {
+  isAllowedPushEndpoint,
+  MAX_PUSH_SUBSCRIBERS,
+} from '@/lib/security/pushEndpoint';
 import { createAdminSupabaseClient } from '@/lib/supabase/admin';
 
 const CONFIG_BUCKET = 'app-config';
@@ -136,7 +140,7 @@ export async function loadPushSubscribers(): Promise<PushSubscriber[]> {
         Boolean(
           item &&
             typeof item.endpoint === 'string' &&
-            item.endpoint.startsWith('https://') &&
+            isAllowedPushEndpoint(item.endpoint) &&
             item.keys &&
             typeof item.keys.p256dh === 'string' &&
             typeof item.keys.auth === 'string'
@@ -206,8 +210,12 @@ export async function upsertPushSubscriber(input: {
     });
   }
 
-  await savePushSubscribers(existing);
-  return { totalSubscribers: existing.length };
+  await savePushSubscribers(
+    existing
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      .slice(0, MAX_PUSH_SUBSCRIBERS)
+  );
+  return { totalSubscribers: Math.min(existing.length, MAX_PUSH_SUBSCRIBERS) };
 }
 
 export async function removePushSubscriber(

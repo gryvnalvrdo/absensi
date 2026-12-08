@@ -24,6 +24,10 @@ import {
   ManualAdminBadge,
 } from '@/components/shared/StatusBadge';
 import { CHECK_OUT_ONLY_MARKER } from '@/lib/attendance/dailyState';
+import {
+  formatEmployeePositionLabel,
+  isEmployeePositionUnset,
+} from '@/lib/attendance/personName';
 import { formatTimeId, formatWorkDurationId } from '@/lib/date/timeHelper';
 import type {
   AttendanceLogWithEmployee,
@@ -290,8 +294,14 @@ export function AttendanceTable({
                           </span>
                         )}
                       </div>
-                      <p className="truncate text-xs text-zinc-500">
-                        {employee.position}
+                      <p
+                        className={`truncate text-xs ${
+                          isEmployeePositionUnset(employee.position)
+                            ? 'font-medium text-amber-700'
+                            : 'text-zinc-500'
+                        }`}
+                      >
+                        {formatEmployeePositionLabel(employee.position)}
                       </p>
                     </div>
                   </div>
@@ -458,8 +468,14 @@ export function AttendanceTable({
                               </span>
                             )}
                           </div>
-                          <p className="mt-0.5 text-xs text-zinc-500">
-                            {employee.position}
+                          <p
+                            className={`mt-0.5 text-xs ${
+                              isEmployeePositionUnset(employee.position)
+                                ? 'font-medium text-amber-700'
+                                : 'text-zinc-500'
+                            }`}
+                          >
+                            {formatEmployeePositionLabel(employee.position)}
                           </p>
                         </div>
                       </div>

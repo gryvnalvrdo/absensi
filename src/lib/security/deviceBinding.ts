@@ -182,3 +182,85 @@ export async function hasOtherEmployeeDeviceConflict(
 
   return false;
 }
+
+export const BOUND_DEVICE_PREFIX = 'dev:';
+
+export interface BoundEmployeeRecord {
+  id: string;
+  full_name: string;
+  position: string;
+  is_active: boolean;
+  pin_hash: string | null;
+}
+
+export function extractBoundDeviceToken(
+  pinHash: string | null | undefined
+): string | null {
+  if (
+    typeof pinHash === 'string' &&
+    pinHash.startsWith(BOUND_DEVICE_PREFIX) &&
+    pinHash.length > BOUND_DEVICE_PREFIX.length
+  ) {
+    return pinHash.slice(BOUND_DEVICE_PREFIX.length);
+  }
+  return null;
+}
+
+export function formatBoundDeviceToken(storedDeviceToken: string): string {
+  return `${BOUND_DEVICE_PREFIX}${storedDeviceToken}`;
+}
+
+export function matchesBoundDevice(
+  pinHash: string | null | undefined,
+  clientHash: string | null | undefined,
+  cookieId: string | null | undefined
+): boolean {
+  const boundToken = extractBoundDeviceToken(pinHash);
+  if (!boundToken) return false;
+  return doesStoredTokenMatchDevice(boundToken, clientHash, cookieId);
+}
+
+export async function findEmployeeBoundToDevice(
+  adminClient: SupabaseClient,
+  clientHash: string | null | undefined,
+  cookieId: string | null | undefined
+): Promise<BoundEmployeeRecord | null> {
+  const cleanClient = normalizeClientDeviceHash(clientHash);
+  if (!cleanClient && !cookieId) {
+    return null;
+  }
+
+  const { data, error } = await adminClient
+    .from('employees')
+    .select('id, full_name, position, is_active, pin_hash')
+    .eq('is_active', true)
+    .like('pin_hash', `${BOUND_DEVICE_PREFIX}%`);
+
+  if (error || !data) {
+    throw new Error('Gagal memeriksa perangkat terdaftar karyawan.');
+  }
+
+  for (const row of data as BoundEmployeeRecord[]) {
+    if (matchesBoundDevice(row.pin_hash, cleanClient, cookieId)) {
+      return row;
+    }
+  }
+
+  return null;
+}
+
+export async function hasOtherEmployeePermanentDeviceConflict(
+  adminClient: SupabaseClient,
+  excludeEmployeeId: string | null,
+  clientHash: string | null | undefined,
+  cookieId: string | null | undefined
+): Promise<boolean> {
+  const bound = await findEmployeeBoundToDevice(
+    adminClient,
+    clientHash,
+    cookieId
+  );
+  if (!bound) return false;
+  if (excludeEmployeeId && bound.id === excludeEmployeeId) return false;
+  return true;
+}

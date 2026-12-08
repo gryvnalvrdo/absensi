@@ -96,10 +96,7 @@ function normalizeConfig(
       typeof raw?.eveningTitle === 'string' && raw.eveningTitle.trim()
         ? raw.eveningTitle.trim().slice(0, 80)
         : DEFAULT_TELEGRAM_CONFIG.eveningTitle,
-    includeYesterdayComparison:
-      typeof raw?.includeYesterdayComparison === 'boolean'
-        ? raw.includeYesterdayComparison
-        : DEFAULT_TELEGRAM_CONFIG.includeYesterdayComparison,
+    includeYesterdayComparison: false,
     customFooterNote:
       typeof raw?.customFooterNote === 'string'
         ? raw.customFooterNote.trim().slice(0, 300)

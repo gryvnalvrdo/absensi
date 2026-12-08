@@ -6,6 +6,7 @@ import {
   Pencil,
   Plus,
   Search,
+  Smartphone,
   Trash2,
   UserCheck,
   UserX,
@@ -33,6 +34,10 @@ import {
 } from '@/components/ui/table';
 import { EmployeeFormModal } from '@/features/admin/components/EmployeeFormModal';
 import { useRealtimeAttendance } from '@/features/admin/hooks/useRealtimeAttendance';
+import {
+  isEmployeePositionUnset,
+  needsEmployeeFullNameInput,
+} from '@/lib/attendance/personName';
 import type { ApiResponse, EmployeeAdmin } from '@/types/attendance';
 
 export function EmployeesManagerClient() {
@@ -49,6 +54,10 @@ export function EmployeesManagerClient() {
   const [deleteTarget, setDeleteTarget] = useState<EmployeeAdmin | null>(null);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
+
+  const [resetTarget, setResetTarget] = useState<EmployeeAdmin | null>(null);
+  const [resetOpen, setResetOpen] = useState(false);
+  const [resetting, setResetting] = useState(false);
 
   const fetchEmployees = useCallback(async () => {
     setLoading(true);
@@ -150,16 +159,63 @@ export function EmployeesManagerClient() {
     }
   };
 
-  const renderStatusBadge = (emp: EmployeeAdmin) =>
-    emp.is_active ? (
-      <Badge className="border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-50">
-        Aktif
-      </Badge>
-    ) : (
-      <Badge variant="outline" className="border-zinc-300 text-zinc-500">
-        Nonaktif
-      </Badge>
-    );
+  const requestResetDevice = (emp: EmployeeAdmin) => {
+    setResetTarget(emp);
+    setResetOpen(true);
+  };
+
+  const handleResetDevice = async () => {
+    const emp = resetTarget;
+    if (!emp) return;
+    setActionMessage(null);
+    setError(null);
+    setResetting(true);
+
+    try {
+      const res = await fetch('/api/admin/employees', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: emp.id, resetDevice: true }),
+      });
+      const json = (await res.json()) as ApiResponse<EmployeeAdmin>;
+      if (!res.ok || !json.success) {
+        setError(json.error ?? 'Gagal mereset perangkat anggota.');
+        return;
+      }
+      setActionMessage(
+        `Perangkat ${emp.full_name} berhasil direset. Mereka dapat menghubungkan HP baru saat absen berikutnya.`
+      );
+      await fetchEmployees();
+    } catch {
+      setError('Gagal terhubung ke server.');
+    } finally {
+      setResetting(false);
+      setResetOpen(false);
+    }
+  };
+
+  const renderStatusBadge = (emp: EmployeeAdmin) => (
+    <div className="flex flex-wrap items-center gap-1.5">
+      {emp.is_active ? (
+        <Badge className="border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-50">
+          Aktif
+        </Badge>
+      ) : (
+        <Badge variant="outline" className="border-zinc-300 text-zinc-500">
+          Nonaktif
+        </Badge>
+      )}
+      {emp.has_bound_device && (
+        <Badge
+          variant="outline"
+          className="border-sky-200 bg-sky-50 text-[11px] font-medium text-sky-800"
+        >
+          <Smartphone className="mr-1 h-3 w-3" />
+          HP Terhubung
+        </Badge>
+      )}
+    </div>
+  );
 
   // Kartu (HP) memakai target sentuh 44px; tabel (md+) tetap ringkas.
   const renderActions = (emp: EmployeeAdmin, layout: 'card' | 'table') => {
@@ -204,6 +260,22 @@ export function EmployeesManagerClient() {
             </>
           )}
         </Button>
+        {emp.has_bound_device && (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => requestResetDevice(emp)}
+            title={`Putuskan HP terhubung untuk ${emp.full_name}`}
+            className={cn(
+              'text-amber-700 hover:bg-amber-50 hover:text-amber-900',
+              isCard && 'h-11 flex-1'
+            )}
+          >
+            <Smartphone className="mr-1 h-3.5 w-3.5" />
+            Reset HP
+          </Button>
+        )}
         <Button
           type="button"
           variant="outline"
@@ -288,7 +360,20 @@ export function EmployeesManagerClient() {
                         <p className="font-semibold break-words text-zinc-950">
                           {emp.full_name}
                         </p>
-                        <p className="text-xs text-zinc-500">{emp.position}</p>
+                        {isEmployeePositionUnset(emp.position) ? (
+                          <p className="text-xs font-medium text-amber-700">
+                            {needsEmployeeFullNameInput(
+                              emp.full_name,
+                              emp.position
+                            )
+                              ? 'Belum isi nama lengkap & jabatan'
+                              : 'Belum diisi (isi saat absen)'}
+                          </p>
+                        ) : (
+                          <p className="text-xs text-zinc-500">
+                            {emp.position}
+                          </p>
+                        )}
                       </div>
                       <div className="shrink-0">{renderStatusBadge(emp)}</div>
                     </div>
@@ -336,8 +421,21 @@ export function EmployeesManagerClient() {
                         <TableCell className="font-semibold text-zinc-950">
                           {emp.full_name}
                         </TableCell>
-                        <TableCell className="text-zinc-600">
-                          {emp.position}
+                        <TableCell
+                          className={
+                            isEmployeePositionUnset(emp.position)
+                              ? 'text-xs font-medium text-amber-700'
+                              : 'text-zinc-600'
+                          }
+                        >
+                          {isEmployeePositionUnset(emp.position)
+                            ? needsEmployeeFullNameInput(
+                                emp.full_name,
+                                emp.position
+                              )
+                              ? 'Belum isi nama lengkap & jabatan'
+                              : 'Belum diisi (isi saat absen)'
+                            : emp.position}
                         </TableCell>
                         <TableCell>{renderStatusBadge(emp)}</TableCell>
                         <TableCell className="text-right">
@@ -359,6 +457,51 @@ export function EmployeesManagerClient() {
         editingEmployee={editingEmployee}
         onSaved={() => void fetchEmployees()}
       />
+
+      <Dialog
+        open={resetOpen}
+        onOpenChange={(open) => {
+          if (!resetting) setResetOpen(open);
+        }}
+      >
+        <DialogContent
+          showCloseButton={false}
+          className="border-zinc-200 bg-white sm:max-w-sm"
+        >
+          <DialogHeader>
+            <DialogTitle className="text-zinc-950">
+              Reset HP terhubung?
+            </DialogTitle>
+            <DialogDescription className="text-zinc-500">
+              Ikatan perangkat untuk {resetTarget?.full_name} akan dilepas
+              sehingga ia bisa memilih namanya lagi dari HP atau browser baru.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={resetting}
+              onClick={() => setResetOpen(false)}
+            >
+              Batal
+            </Button>
+            <Button
+              type="button"
+              disabled={resetting}
+              onClick={() => void handleResetDevice()}
+              className="bg-zinc-950 text-white hover:bg-zinc-800"
+            >
+              {resetting ? (
+                <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
+              ) : (
+                <Smartphone className="mr-1.5 h-4 w-4" />
+              )}
+              Ya, Reset HP
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <Dialog
         open={deleteOpen}

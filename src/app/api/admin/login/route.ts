@@ -39,12 +39,13 @@ export async function POST(request: Request) {
   if (!isSameOriginRequest(request)) {
     return apiError(
       'Permintaan tidak berasal dari domain aplikasi yang sah.',
-      403
+      403,
+      NO_STORE
     );
   }
 
   if (!isSupabaseConfigured() || !isSupabaseAdminConfigured()) {
-    return apiError('Konfigurasi server belum lengkap.', 503);
+    return apiError('Konfigurasi server belum lengkap.', 503, NO_STORE);
   }
 
   const ip = getClientIp(request);
@@ -57,7 +58,7 @@ export async function POST(request: Request) {
     return apiError(
       'Terlalu banyak percobaan login gagal. Coba lagi dalam 15 menit.',
       429,
-      { 'Retry-After': String(rate.retryAfterSeconds) }
+      { ...NO_STORE, 'Retry-After': String(rate.retryAfterSeconds) }
     );
   }
 
@@ -65,18 +66,32 @@ export async function POST(request: Request) {
   try {
     body = await request.json();
   } catch {
-    return apiError('Format permintaan tidak valid.', 400);
+    return apiError('Format permintaan tidak valid.', 400, NO_STORE);
   }
 
   const parsed = loginSchema.safeParse(body);
   if (!parsed.success) {
     return apiError(
       parsed.error.issues[0]?.message ?? 'Data login tidak valid.',
-      400
+      400,
+      NO_STORE
     );
   }
 
   const trimmed = parsed.data.identifier.trim().toLowerCase();
+  const idRate = checkRateLimit(
+    `admin_login_id:${trimmed}`,
+    LOGIN_RATE_LIMIT_MAX,
+    LOGIN_RATE_LIMIT_WINDOW_MS
+  );
+  if (!idRate.allowed) {
+    return apiError(
+      'Terlalu banyak percobaan login gagal. Coba lagi dalam 15 menit.',
+      429,
+      { ...NO_STORE, 'Retry-After': String(idRate.retryAfterSeconds) }
+    );
+  }
+
   const loginEmail = trimmed.includes('@')
     ? trimmed
     : `${trimmed}@${getAdminUsernameDomain()}`;
@@ -99,7 +114,7 @@ export async function POST(request: Request) {
     }
 
     if (signInError || !data.user) {
-      return apiError('Username / email atau kata sandi salah.', 401);
+      return apiError('Username / email atau kata sandi salah.', 401, NO_STORE);
     }
 
     const adminClient = createAdminSupabaseClient();
@@ -114,7 +129,7 @@ export async function POST(request: Request) {
       if (signOutErr) {
         await clearSupabaseAuthCookies();
       }
-      return apiError('Akun ini tidak memiliki akses administrator.', 401, NO_STORE);
+      return apiError('Username / email atau kata sandi salah.', 401, NO_STORE);
     }
 
     return apiOk(
@@ -126,6 +141,6 @@ export async function POST(request: Request) {
     );
   } catch (err) {
     console.error('POST /api/admin/login error:', err);
-    return apiError('Terjadi kesalahan saat memproses login.', 500);
+    return apiError('Terjadi kesalahan saat memproses login.', 500, NO_STORE);
   }
 }

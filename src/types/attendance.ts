@@ -1,8 +1,5 @@
 import type { DailyCompletionStatus } from '@/lib/attendance/dailyState';
-import type {
-  PublicGeofencePolicy,
-  PublicSchedulePolicy,
-} from '@/lib/attendance/policyConfig';
+import type { PublicSchedulePolicy } from '@/lib/attendance/policyConfig';
 
 export type { DailyCompletionStatus };
 
@@ -27,10 +24,15 @@ export interface EmployeePublic {
   full_name: string;
   position: string;
   geofence_exempt?: boolean;
+  needs_position?: boolean;
+  needs_full_name?: boolean;
+  bound_device?: boolean;
+  bound_to_other_device?: boolean;
 }
 
 export interface EmployeeAdmin extends EmployeePublic {
   is_active: boolean;
+  has_bound_device?: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -57,8 +59,21 @@ export interface PublicOfficeSettings {
   office_name: string;
   timezone: string;
   schedulePolicy?: PublicSchedulePolicy;
-  geofencePolicy?: PublicGeofencePolicy;
+  enforceGeofence?: boolean;
+  maxGpsAccuracyMeters?: number;
   vapidPublicKey?: string | null;
+}
+
+export interface LocationVerificationResult {
+  allowed: boolean;
+  officeName: string | null;
+  nearestOfficeName: string | null;
+  distanceMeters: number | null;
+  radiusMeters: number | null;
+  reason: string | null;
+  timezone: string;
+  locationToken: string | null;
+  expiresAt: string | null;
 }
 
 export interface PublicTodayLogSummary {

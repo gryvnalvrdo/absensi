@@ -41,7 +41,11 @@ self.addEventListener('notificationclick', (event) => {
     event.notification.data && typeof event.notification.data.url === 'string'
       ? event.notification.data.url
       : '/';
-  const targetUrl = new URL(rawUrl, self.location.origin).href;
+  const parsedTarget = new URL(rawUrl, self.location.origin);
+  const targetUrl =
+    parsedTarget.origin === self.location.origin
+      ? parsedTarget.href
+      : `${self.location.origin}/`;
 
   event.waitUntil(
     self.clients

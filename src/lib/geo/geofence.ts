@@ -128,21 +128,34 @@ export function evaluateGeofence(params: {
     };
   }
 
-  if (
-    gpsAccuracy !== null &&
-    gpsAccuracy !== undefined &&
-    Number.isFinite(gpsAccuracy) &&
-    policy.maxGpsAccuracyMeters > 0 &&
-    gpsAccuracy > policy.maxGpsAccuracyMeters
-  ) {
-    return {
-      allowed: false,
-      exempt: false,
-      matchedOffice: null,
-      nearestOffice: nearest?.office ?? null,
-      distanceMeters: nearest?.distanceMeters ?? null,
-      reason: `Sinyal GPS terlalu lemah (±${Math.round(gpsAccuracy)} m, maksimal ±${policy.maxGpsAccuracyMeters} m). Pindah ke area terbuka atau aktifkan Lokasi Akurat lalu perbarui GPS.`,
-    };
+  if (policy.enforceGeofence && policy.maxGpsAccuracyMeters > 0) {
+    if (
+      gpsAccuracy === null ||
+      gpsAccuracy === undefined ||
+      !Number.isFinite(gpsAccuracy) ||
+      gpsAccuracy <= 0
+    ) {
+      return {
+        allowed: false,
+        exempt: false,
+        matchedOffice: null,
+        nearestOffice: nearest?.office ?? null,
+        distanceMeters: nearest?.distanceMeters ?? null,
+        reason:
+          'Akurasi sinyal GPS tidak terbaca. Aktifkan Lokasi Akurat lalu perbarui lokasi.',
+      };
+    }
+
+    if (gpsAccuracy > policy.maxGpsAccuracyMeters) {
+      return {
+        allowed: false,
+        exempt: false,
+        matchedOffice: null,
+        nearestOffice: nearest?.office ?? null,
+        distanceMeters: nearest?.distanceMeters ?? null,
+        reason: `Sinyal GPS terlalu lemah (±${Math.round(gpsAccuracy)} m, maksimal ±${policy.maxGpsAccuracyMeters} m). Pindah ke area terbuka atau aktifkan Lokasi Akurat lalu perbarui GPS.`,
+      };
+    }
   }
 
   let matchedBest: { office: OfficeLocation; distanceMeters: number } | null =

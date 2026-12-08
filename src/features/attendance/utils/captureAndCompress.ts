@@ -126,12 +126,12 @@ export async function captureAndCompressFrame(
 
   ctx.fillStyle = '#ffffff';
   ctx.font = `600 ${titleFontSize}px sans-serif`;
-  ctx.fillText(
-    `${employeeName} (${position})`.slice(0, 48),
-    padX,
-    secondLineY,
-    maxTextWidth
-  );
+  const trimmedPosition = position.trim();
+  const titleLabel =
+    trimmedPosition && trimmedPosition !== '-'
+      ? `${employeeName} (${trimmedPosition})`
+      : employeeName;
+  ctx.fillText(titleLabel.slice(0, 48), padX, secondLineY, maxTextWidth);
 
   ctx.fillStyle = '#e2e8f0';
   ctx.font = `400 ${metaFontSize}px sans-serif`;

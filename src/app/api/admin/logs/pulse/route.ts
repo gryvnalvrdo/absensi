@@ -74,11 +74,15 @@ export async function GET(request: Request) {
 
     const fingerprint = `${dateStr}|l:${logsCount}:${latestLogUpdated}|e:${empCount}:${latestEmpUpdated}`;
 
-    return apiOk({
-      date: dateStr,
-      fingerprint,
-      serverNow: new Date().toISOString(),
-    });
+    return apiOk(
+      {
+        date: dateStr,
+        fingerprint,
+        serverNow: new Date().toISOString(),
+      },
+      200,
+      { 'Cache-Control': 'private, no-store' }
+    );
   } catch (err) {
     console.error('GET /api/admin/logs/pulse error:', err);
     return apiError('Gagal memeriksa pembaruan data.', 500);

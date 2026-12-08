@@ -17,22 +17,29 @@ import {
   captureAndCompressFrame,
   type CapturedPhotoResult,
 } from '@/features/attendance/utils/captureAndCompress';
+import {
+  validateCompleteFullNameInput,
+  validateEmployeePositionInput,
+} from '@/lib/attendance/personName';
 import { COUNTDOWN_SECONDS } from '@/lib/constants';
-import type { GeofenceEvaluationResult } from '@/lib/geo/geofence';
 import type {
   ApiResponse,
   AttendanceActionType,
   AttendanceSubmitResult,
   EmployeePublic,
+  LocationVerificationResult,
 } from '@/types/attendance';
 
 interface CameraAutoCaptureProps {
   employeeId?: string | null;
   fullName: string;
   position: string;
+  needsFullName?: boolean;
+  needsPosition?: boolean;
   actionType: AttendanceActionType;
   geo: GeolocationResult;
-  geofenceResult?: GeofenceEvaluationResult | null;
+  locationVerification?: LocationVerificationResult | null;
+  locationLabel?: string | null;
   deviceHash: string;
   timezone: string;
   statusBlockReason?: string | null;
@@ -43,7 +50,10 @@ interface CameraAutoCaptureProps {
 
 interface PendingSubmission {
   sessionToken: string;
+  sessionProof: string;
   employee: EmployeePublic;
+  submittedFullName?: string;
+  submittedPosition?: string;
   photo: CapturedPhotoResult;
   latitude: number;
   longitude: number;
@@ -55,9 +65,12 @@ export function CameraAutoCapture({
   employeeId,
   fullName,
   position,
+  needsFullName = false,
+  needsPosition = false,
   actionType,
   geo,
-  geofenceResult,
+  locationVerification,
+  locationLabel,
   deviceHash,
   timezone,
   statusBlockReason,
@@ -114,6 +127,7 @@ export function CameraAutoCapture({
 
       const formData = new FormData();
       formData.append('sessionToken', submission.sessionToken);
+      formData.append('sessionProof', submission.sessionProof);
       formData.append('employeeId', submission.employee.id);
       formData.append('actionType', actionType);
       formData.append('latitude', String(submission.latitude));
@@ -123,6 +137,12 @@ export function CameraAutoCapture({
       }
       if (deviceHash) {
         formData.append('deviceHash', deviceHash);
+      }
+      if (submission.submittedFullName) {
+        formData.append('fullName', submission.submittedFullName);
+      }
+      if (submission.submittedPosition) {
+        formData.append('position', submission.submittedPosition);
       }
       if (submission.cameraLabel) {
         formData.append('cameraLabel', submission.cameraLabel);
@@ -186,10 +206,23 @@ export function CameraAutoCapture({
     ]
   );
 
+  const hasSelectedEmployee = Boolean(employeeId);
   const normalizedName = fullName.trim().replace(/\s+/g, ' ');
   const normalizedPosition = position.trim().replace(/\s+/g, ' ');
-  const isNameValid = normalizedName.length >= 2;
-  const isPositionValid = normalizedPosition.length >= 2;
+  const nameValidation = needsFullName
+    ? validateCompleteFullNameInput(fullName)
+    : null;
+  const positionValidation = needsPosition
+    ? validateEmployeePositionInput(position)
+    : null;
+  const isNameValid =
+    hasSelectedEmployee &&
+    (needsFullName
+      ? Boolean(nameValidation?.valid)
+      : normalizedName.length >= 2);
+  const isPositionValid = needsPosition
+    ? Boolean(positionValidation?.valid)
+    : true;
   const isGpsValid =
     geo.state === 'ready' &&
     geo.latitude !== null &&
@@ -197,29 +230,39 @@ export function CameraAutoCapture({
   const isDeviceReady = deviceHash.trim().length >= 12;
   const isCameraReady = isCameraRequested && cameraState === 'live';
   const geofenceBlockReason =
-    isGpsValid && geofenceResult && !geofenceResult.allowed
-      ? (geofenceResult.reason ?? 'Di luar area kantor.')
+    isGpsValid && locationVerification && !locationVerification.allowed
+      ? (locationVerification.reason ?? 'Di luar area kantor.')
       : null;
   const effectiveBlockReason = statusBlockReason ?? geofenceBlockReason;
 
   const missingRequirementMessage = effectiveBlockReason
     ? effectiveBlockReason
-    : !isNameValid
+    : !hasSelectedEmployee
       ? 'Pilih nama karyawan terlebih dahulu.'
-      : !isGpsValid
-        ? 'Lokasi GPS belum tercatat.'
-        : !isDeviceReady
-          ? 'Menyiapkan identitas perangkat...'
-          : !isCameraRequested
-            ? 'Ketuk "Buka Kamera" untuk mengambil foto langsung.'
-            : cameraState !== 'live'
-              ? 'Menunggu kamera siap...'
-              : null;
+      : !isNameValid
+        ? nameValidation && !nameValidation.valid
+          ? nameValidation.error
+          : 'Masukkan nama lengkap Anda terlebih dahulu.'
+        : !isPositionValid
+          ? positionValidation && !positionValidation.valid
+            ? positionValidation.error
+            : 'Isi jabatan/posisi Anda terlebih dahulu.'
+          : !isGpsValid
+            ? 'Lokasi GPS belum tercatat.'
+            : !isDeviceReady
+              ? 'Menyiapkan identitas perangkat...'
+              : !isCameraRequested
+                ? 'Ketuk "Buka Kamera" untuk mengambil foto langsung.'
+                : cameraState !== 'live'
+                  ? 'Menunggu kamera siap...'
+                  : null;
 
   const canPressSubmit =
     phase === 'ready' &&
     !effectiveBlockReason &&
+    hasSelectedEmployee &&
     isNameValid &&
+    isPositionValid &&
     isGpsValid &&
     isDeviceReady &&
     isCameraReady;
@@ -227,12 +270,12 @@ export function CameraAutoCapture({
   const isOnlyIdentityMissing =
     phase === 'ready' &&
     !effectiveBlockReason &&
-    (!isNameValid || !isPositionValid);
+    (!hasSelectedEmployee || !isNameValid || !isPositionValid);
 
   const handleStartCapture = async () => {
     if (!canPressSubmit || !videoRef.current) {
       if (!effectiveBlockReason) {
-        if (!isNameValid) {
+        if (!hasSelectedEmployee || !isNameValid) {
           onMissingField?.('fullName');
         } else if (!isPositionValid) {
           onMissingField?.('position');
@@ -273,6 +316,7 @@ export function CameraAutoCapture({
     }).then(async (sessionRes) => {
       const sessionJson = (await sessionRes.json()) as ApiResponse<{
         sessionToken: string;
+        sessionProof: string;
         expiresAt: string;
         employee: EmployeePublic;
       }>;
@@ -346,7 +390,7 @@ export function CameraAutoCapture({
             return;
           }
 
-          const { sessionToken, employee } = sessionJson.data;
+          const { sessionToken, sessionProof, employee } = sessionJson.data;
           const videoEl = videoRef.current;
           if (
             !videoEl ||
@@ -369,7 +413,7 @@ export function CameraAutoCapture({
             employeeName: employee.full_name,
             position: employee.position,
             actionType,
-            locationText: geo.address ?? dms,
+            locationText: locationLabel ?? dms,
             dmsCoords: dms,
             timezone,
           });
@@ -378,7 +422,10 @@ export function CameraAutoCapture({
 
           await submitPayload({
             sessionToken,
+            sessionProof,
             employee,
+            submittedFullName: needsFullName ? employee.full_name : undefined,
+            submittedPosition: needsPosition ? employee.position : undefined,
             photo: captured,
             latitude: geo.latitude,
             longitude: geo.longitude,

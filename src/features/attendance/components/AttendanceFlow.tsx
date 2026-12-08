@@ -6,22 +6,32 @@ import {
   CheckCircle2,
   ChevronRight,
   Clock,
+  Loader2,
   LogIn,
   LogOut,
   Search,
   ShieldAlert,
+  Smartphone,
   UserCheck,
 } from 'lucide-react';
 import { InAppBrowserBanner } from '@/components/shared/InAppBrowserBanner';
 import { LiveClock } from '@/components/shared/LiveClock';
 import { LoadingSpinner } from '@/components/shared/LoadingSpinner';
+import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
 import { AttendanceSuccessCard } from '@/features/attendance/components/AttendanceSuccessCard';
 import { CameraAutoCapture } from '@/features/attendance/components/CameraAutoCapture';
 import { GpsStatusBanner } from '@/features/attendance/components/GpsStatusBanner';
 import { WebPushBanner } from '@/features/attendance/components/WebPushBanner';
 import { useDeviceHash } from '@/features/attendance/hooks/useDeviceHash';
 import { useGeolocation } from '@/features/attendance/hooks/useGeolocation';
+import {
+  isEmployeePositionUnset,
+  needsEmployeeFullNameInput,
+  validateCompleteFullNameInput,
+  validateEmployeePositionInput,
+} from '@/lib/attendance/personName';
 import {
   evaluateCheckInLateness,
   getScheduleWindowSnapshot,
@@ -32,13 +42,13 @@ import {
   detectBrowserIndonesianTimezone,
   resolveIndonesianTimezone,
 } from '@/lib/date/timezoneHelper';
-import { evaluateGeofence } from '@/lib/geo/geofence';
 import type {
   ApiResponse,
   AttendanceActionType,
   AttendanceStatusResponse,
   AttendanceSubmitResult,
   EmployeePublic,
+  LocationVerificationResult,
   PublicOfficeSettings,
 } from '@/types/attendance';
 
@@ -51,7 +61,6 @@ function getInitials(name: string): string {
 
 export function AttendanceFlow() {
   const [settings, setSettings] = useState<PublicOfficeSettings | null>(null);
-  const [employees, setEmployees] = useState<EmployeePublic[]>([]);
   const [serverNow, setServerNow] = useState<string | null>(null);
   const [liveClockMs, setLiveClockMs] = useState<number | null>(null);
   const [browserTimezone, setBrowserTimezone] = useState<string | null>(null);
@@ -60,15 +69,35 @@ export function AttendanceFlow() {
 
   const [selectedEmployee, setSelectedEmployee] =
     useState<EmployeePublic | null>(null);
+  const [pendingConfirm, setPendingConfirm] = useState<EmployeePublic | null>(
+    null
+  );
   const [pickerSearch, setPickerSearch] = useState('');
   const [pickerExpanded, setPickerExpanded] = useState(false);
-  const [actionType, setActionType] = useState<AttendanceActionType>('check_in');
+  const [searchResults, setSearchResults] = useState<EmployeePublic[]>([]);
+  const [searchLoading, setSearchLoading] = useState(false);
+  const [searchError, setSearchError] = useState<string | null>(null);
+
+  const [customFullName, setCustomFullName] = useState('');
+  const [customPosition, setCustomPosition] = useState('');
+  const [manualCheckOutOverride, setManualCheckOutOverride] = useState(false);
+  const fullNameInputRef = useRef<HTMLInputElement | null>(null);
+  const positionInputRef = useRef<HTMLInputElement | null>(null);
+
+  const [locationVerification, setLocationVerification] =
+    useState<LocationVerificationResult | null>(null);
+  const [verifyingLocation, setVerifyingLocation] = useState(false);
+  const [verifyNonce, setVerifyNonce] = useState(0);
+  const verifySeqRef = useRef(0);
+  const lastVerifiedKeyRef = useRef('');
 
   const [statusData, setStatusData] = useState<AttendanceStatusResponse | null>(
     null
   );
   const [statusLoading, setStatusLoading] = useState(false);
   const statusSeqRef = useRef(0);
+  const lookupSeqRef = useRef(0);
+  const identifyAttemptedRef = useRef(false);
 
   const [justSubmitted, setJustSubmitted] = useState<{
     result: AttendanceSubmitResult;
@@ -122,29 +151,147 @@ export function AttendanceFlow() {
 
   const activeEmployee = statusData?.employee ?? selectedEmployee;
 
-  const geofenceResult = useMemo(() => {
+  const needsPositionInput = Boolean(
+    activeEmployee &&
+      (activeEmployee.needs_position ??
+        isEmployeePositionUnset(activeEmployee.position))
+  );
+  const needsFullNameInput = Boolean(
+    activeEmployee &&
+      (activeEmployee.needs_full_name ??
+        needsEmployeeFullNameInput(
+          activeEmployee.full_name,
+          activeEmployee.position
+        ))
+  );
+
+  const fullNameCheck = useMemo(
+    () =>
+      needsFullNameInput ? validateCompleteFullNameInput(customFullName) : null,
+    [customFullName, needsFullNameInput]
+  );
+  const positionCheck = useMemo(
+    () =>
+      needsPositionInput ? validateEmployeePositionInput(customPosition) : null,
+    [customPosition, needsPositionInput]
+  );
+
+  const effectiveFullName = activeEmployee
+    ? needsFullNameInput
+      ? customFullName
+      : activeEmployee.full_name
+    : '';
+  const effectivePosition = activeEmployee
+    ? needsPositionInput
+      ? customPosition
+      : activeEmployee.position
+    : '';
+
+  const requiresRadiusGate =
+    !isCompleted &&
+    !isWaitingForCheckOut &&
+    (settings?.enforceGeofence ?? true);
+  const isInsideRadius =
+    !requiresRadiusGate || Boolean(locationVerification?.allowed);
+
+  const handleRefreshLocation = useCallback(() => {
+    lastVerifiedKeyRef.current = '';
+    setVerifyNonce((n) => n + 1);
+    geo.refreshLocation();
+  }, [geo]);
+
+  useEffect(() => {
     if (
+      initialLoading ||
+      initialError ||
+      justSubmitted ||
+      isCompleted ||
+      isWaitingForCheckOut ||
       geo.state !== 'ready' ||
       geo.latitude === null ||
-      geo.longitude === null ||
-      !settings?.geofencePolicy
+      geo.longitude === null
     ) {
-      return null;
+      return;
     }
-    return evaluateGeofence({
-      latitude: geo.latitude,
-      longitude: geo.longitude,
-      gpsAccuracy: geo.accuracy,
-      policy: settings.geofencePolicy,
-      isExempt: false,
-    });
-  }, [geo, settings]);
+
+    const key = `${geo.latitude.toFixed(6)},${geo.longitude.toFixed(6)},${Math.round(geo.accuracy ?? 0)},${verifyNonce}`;
+    if (lastVerifiedKeyRef.current === key) return;
+    lastVerifiedKeyRef.current = key;
+
+    const seq = ++verifySeqRef.current;
+    setVerifyingLocation(true);
+
+    void (async () => {
+      try {
+        const res = await fetch('/api/attendance/verify-location', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            latitude: geo.latitude,
+            longitude: geo.longitude,
+            gpsAccuracy: geo.accuracy ?? undefined,
+          }),
+        });
+        const json =
+          (await res.json()) as ApiResponse<LocationVerificationResult>;
+        if (seq !== verifySeqRef.current) return;
+        if (res.ok && json.success && json.data) {
+          setLocationVerification(json.data);
+        }
+      } catch {
+        // Biarkan state sebelumnya atau pengguna tekan Perbarui
+      } finally {
+        if (seq === verifySeqRef.current) {
+          setVerifyingLocation(false);
+        }
+      }
+    })();
+  }, [
+    geo.accuracy,
+    geo.latitude,
+    geo.longitude,
+    geo.state,
+    initialError,
+    initialLoading,
+    isCompleted,
+    isWaitingForCheckOut,
+    justSubmitted,
+    verifyNonce,
+  ]);
+
+  // Perpanjang token lokasi otomatis sebelum kedaluwarsa saat masih di halaman
+  useEffect(() => {
+    if (
+      !locationVerification?.allowed ||
+      !locationVerification.expiresAt ||
+      justSubmitted ||
+      isCompleted ||
+      isWaitingForCheckOut
+    ) {
+      return;
+    }
+    const expMs = new Date(locationVerification.expiresAt).getTime();
+    if (!Number.isFinite(expMs)) return;
+    const delay = Math.max(10_000, expMs - Date.now() - 15_000);
+    const timer = window.setTimeout(() => {
+      lastVerifiedKeyRef.current = '';
+      setVerifyNonce((n) => n + 1);
+    }, delay);
+    return () => window.clearTimeout(timer);
+  }, [
+    isCompleted,
+    isWaitingForCheckOut,
+    justSubmitted,
+    locationVerification?.allowed,
+    locationVerification?.expiresAt,
+  ]);
 
   const fetchStatusByEmployee = useCallback(
     async (
       emp: EmployeePublic,
       tzValue: string,
-      deviceHashValue?: string
+      deviceHashValue?: string,
+      locationTokenValue?: string | null
     ) => {
       const requestId = ++statusSeqRef.current;
       setStatusLoading(true);
@@ -155,6 +302,9 @@ export function AttendanceFlow() {
         });
         if (deviceHashValue && deviceHashValue.trim().length >= 12) {
           params.set('deviceHash', deviceHashValue.trim());
+        }
+        if (locationTokenValue) {
+          params.set('locationToken', locationTokenValue);
         }
 
         const res = await fetch(`/api/attendance/status?${params.toString()}`, {
@@ -177,16 +327,23 @@ export function AttendanceFlow() {
         setServerNow(json.data.serverNow);
 
         if (json.data.employee) {
-          setSelectedEmployee(json.data.employee);
+          const nextEmp = json.data.employee;
+          setSelectedEmployee((prev) =>
+            prev &&
+            prev.id === nextEmp.id &&
+            prev.full_name === nextEmp.full_name &&
+            prev.position === nextEmp.position &&
+            prev.needs_position === nextEmp.needs_position &&
+            prev.needs_full_name === nextEmp.needs_full_name &&
+            prev.bound_device === nextEmp.bound_device &&
+            prev.bound_to_other_device === nextEmp.bound_to_other_device
+              ? prev
+              : nextEmp
+          );
         }
 
         if (json.data.completionStatus === 'check_in_only') {
-          setActionType('check_out');
-        } else if (
-          json.data.completionStatus === 'check_out_only' ||
-          json.data.completionStatus === 'absent'
-        ) {
-          setActionType('check_in');
+          setManualCheckOutOverride(false);
         }
       } catch {
         // Abaikan error sementara
@@ -216,7 +373,7 @@ export function AttendanceFlow() {
           cache: 'no-store',
         });
         const json = (await res.json()) as ApiResponse<{
-          employees: EmployeePublic[];
+          boundEmployee: EmployeePublic | null;
           settings: PublicOfficeSettings;
           serverNow: string;
         }>;
@@ -231,36 +388,10 @@ export function AttendanceFlow() {
         }
 
         if (cancelled) return;
-        const activeList = json.data.employees ?? [];
-        setEmployees(activeList);
         setSettings(json.data.settings);
         setServerNow(json.data.serverNow);
-
-        const rawSaved = window.localStorage.getItem(LAST_IDENTITY_STORAGE_KEY);
-        if (rawSaved) {
-          try {
-            const parsed = JSON.parse(rawSaved) as {
-              employeeId?: string;
-              fullName?: string;
-            };
-            let matched: EmployeePublic | undefined;
-            if (parsed.employeeId) {
-              matched = activeList.find((e) => e.id === parsed.employeeId);
-            }
-            if (!matched && parsed.fullName) {
-              const target = parsed.fullName.trim().toLowerCase();
-              matched = activeList.find(
-                (e) => e.full_name.trim().toLowerCase() === target
-              );
-            }
-            if (matched) {
-              setSelectedEmployee(matched);
-            } else {
-              window.localStorage.removeItem(LAST_IDENTITY_STORAGE_KEY);
-            }
-          } catch {
-            // Abaikan JSON rusak
-          }
+        if (json.data.boundEmployee) {
+          setSelectedEmployee(json.data.boundEmployee);
         }
       } catch {
         if (!cancelled) {
@@ -282,9 +413,59 @@ export function AttendanceFlow() {
   }, []);
 
   useEffect(() => {
+    if (
+      initialLoading ||
+      initialError ||
+      selectedEmployee ||
+      identifyAttemptedRef.current ||
+      deviceHash.trim().length < 12
+    ) {
+      return;
+    }
+
+    identifyAttemptedRef.current = true;
+    let cancelled = false;
+
+    void (async () => {
+      try {
+        const res = await fetch('/api/attendance/identify', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ deviceHash: deviceHash.trim() }),
+        });
+        const json = (await res.json()) as ApiResponse<{
+          boundEmployee: EmployeePublic | null;
+        }>;
+        if (!cancelled && res.ok && json.success && json.data?.boundEmployee) {
+          setSelectedEmployee(json.data.boundEmployee);
+        }
+      } catch {
+        // Abaikan error sementara
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [deviceHash, initialError, initialLoading, selectedEmployee]);
+
+  useEffect(() => {
     if (justSubmitted || !selectedEmployee) return;
+    if (
+      !selectedEmployee.bound_device &&
+      (settings?.enforceGeofence ?? true) &&
+      !locationVerification?.locationToken
+    ) {
+      return;
+    }
+
     const timer = window.setTimeout(() => {
-      void fetchStatusByEmployee(selectedEmployee, activeTimezone, deviceHash);
+      void fetchStatusByEmployee(
+        selectedEmployee,
+        activeTimezone,
+        deviceHash,
+        locationVerification?.locationToken
+      );
     }, 150);
     return () => window.clearTimeout(timer);
   }, [
@@ -292,7 +473,9 @@ export function AttendanceFlow() {
     deviceHash,
     fetchStatusByEmployee,
     justSubmitted,
+    locationVerification?.locationToken,
     selectedEmployee,
+    settings?.enforceGeofence,
   ]);
 
   useEffect(() => {
@@ -320,15 +503,84 @@ export function AttendanceFlow() {
     );
   }, [selectedEmployee]);
 
-  const filteredEmployees = useMemo(() => {
-    const q = pickerSearch.trim().toLowerCase();
-    if (!q) return employees;
-    return employees.filter(
-      (emp) =>
-        emp.full_name.toLowerCase().includes(q) ||
-        emp.position.toLowerCase().includes(q)
-    );
-  }, [employees, pickerSearch]);
+  // Pencarian nama berbasis server (min 3 huruf, hanya saat sudah di dalam radius)
+  useEffect(() => {
+    if (
+      !isInsideRadius ||
+      pendingConfirm ||
+      (activeEmployee && !pickerExpanded)
+    ) {
+      return;
+    }
+
+    const q = pickerSearch.trim();
+    if (q.length < 3) {
+      lookupSeqRef.current += 1;
+      return;
+    }
+
+    const seq = ++lookupSeqRef.current;
+
+    const timer = window.setTimeout(() => {
+      setSearchLoading(true);
+      setSearchError(null);
+      void (async () => {
+        try {
+          const res = await fetch('/api/attendance/lookup-employee', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              query: q,
+              locationToken: locationVerification?.locationToken ?? undefined,
+              deviceHash:
+                deviceHash.trim().length >= 12 ? deviceHash.trim() : undefined,
+            }),
+          });
+          const json = (await res.json()) as ApiResponse<{
+            employees: EmployeePublic[];
+            deviceAlreadyBound: boolean;
+          }>;
+          if (seq !== lookupSeqRef.current) return;
+
+          if (!res.ok || !json.success || !json.data) {
+            setSearchResults([]);
+            setSearchError(json.error ?? 'Gagal mencari nama karyawan.');
+            return;
+          }
+
+          if (json.data.deviceAlreadyBound && json.data.employees[0]) {
+            setSelectedEmployee(json.data.employees[0]);
+            setPickerExpanded(false);
+            setPickerSearch('');
+            setSearchResults([]);
+            setPendingConfirm(null);
+            return;
+          }
+
+          setSearchResults(json.data.employees);
+        } catch {
+          if (seq === lookupSeqRef.current) {
+            setSearchResults([]);
+            setSearchError('Gagal terhubung ke server saat mencari nama.');
+          }
+        } finally {
+          if (seq === lookupSeqRef.current) {
+            setSearchLoading(false);
+          }
+        }
+      })();
+    }, 300);
+
+    return () => window.clearTimeout(timer);
+  }, [
+    activeEmployee,
+    deviceHash,
+    isInsideRadius,
+    locationVerification?.locationToken,
+    pendingConfirm,
+    pickerExpanded,
+    pickerSearch,
+  ]);
 
   const headerTitle =
     settings?.office_name && settings.office_name !== 'Lokasi Utama'
@@ -341,7 +593,9 @@ export function AttendanceFlow() {
     ? 'check_out'
     : isCheckOutLocked
       ? 'check_in'
-      : actionType;
+      : manualCheckOutOverride
+        ? 'check_out'
+        : 'check_in';
 
   const activeScheduleForTz =
     liveClockMs !== null
@@ -384,25 +638,34 @@ export function AttendanceFlow() {
     : scheduleClosedReason ??
       (statusData && !statusData.canSubmit ? statusData.blockReason : null);
 
-  const handleSelectEmployee = (emp: EmployeePublic) => {
+  const handleConfirmPendingEmployee = (emp: EmployeePublic) => {
     statusSeqRef.current += 1;
     setSelectedEmployee(emp);
+    setPendingConfirm(null);
     setPickerSearch('');
     setPickerExpanded(false);
+    setSearchResults([]);
+    setCustomFullName('');
+    setCustomPosition('');
+    setManualCheckOutOverride(false);
     setStatusData(null);
     setJustSubmitted(null);
-    setActionType('check_in');
   };
 
   const handleResetIdentity = () => {
+    if (activeEmployee?.bound_device) return;
     statusSeqRef.current += 1;
     setStatusLoading(false);
     setSelectedEmployee(null);
+    setPendingConfirm(null);
     setPickerSearch('');
     setPickerExpanded(true);
+    setSearchResults([]);
+    setCustomFullName('');
+    setCustomPosition('');
+    setManualCheckOutOverride(false);
     setStatusData(null);
     setJustSubmitted(null);
-    setActionType('check_in');
     if (typeof window !== 'undefined') {
       window.localStorage.removeItem(LAST_IDENTITY_STORAGE_KEY);
     }
@@ -549,17 +812,27 @@ export function AttendanceFlow() {
             onStartCheckOut={() => {
               const target = activeEmployee;
               setJustSubmitted(null);
-              setActionType('check_out');
+              setManualCheckOutOverride(false);
               if (target) {
-                void fetchStatusByEmployee(target, activeTimezone, deviceHash);
+                void fetchStatusByEmployee(
+                  target,
+                  activeTimezone,
+                  deviceHash,
+                  locationVerification?.locationToken
+                );
               }
             }}
             onStartCheckIn={() => {
               const target = activeEmployee;
               setJustSubmitted(null);
-              setActionType('check_in');
+              setManualCheckOutOverride(false);
               if (target) {
-                void fetchStatusByEmployee(target, activeTimezone, deviceHash);
+                void fetchStatusByEmployee(
+                  target,
+                  activeTimezone,
+                  deviceHash,
+                  locationVerification?.locationToken
+                );
               }
             }}
           />
@@ -578,238 +851,503 @@ export function AttendanceFlow() {
               null
             }
             checkOutStartTime={schedulePolicy?.checkOutStartTime ?? '17:00'}
-            onResetIdentity={handleResetIdentity}
+            onResetIdentity={
+              statusData.employee.bound_device
+                ? undefined
+                : handleResetIdentity
+            }
           />
         ) : (
           <>
-            <GpsStatusBanner geo={geo} geofenceResult={geofenceResult} />
+            <GpsStatusBanner
+              geo={geo}
+              locationVerification={locationVerification}
+              verifyingLocation={verifyingLocation}
+              onRefresh={handleRefreshLocation}
+            />
 
-            <section className="space-y-4 rounded-2xl border border-zinc-200/80 bg-white p-4 shadow-[0_1px_2px_rgba(16,24,40,0.04)]">
-              <div className="grid grid-cols-2 gap-1.5 rounded-xl bg-zinc-100 p-1">
-                <button
-                  type="button"
-                  disabled={isCheckInLocked}
-                  onClick={() => setActionType('check_in')}
-                  className={`flex min-h-11 items-center justify-center gap-1.5 rounded-lg text-sm font-semibold transition-all ${
-                    isCheckInLocked
-                      ? 'cursor-not-allowed text-zinc-400 opacity-70'
-                      : effectiveActionType === 'check_in'
-                        ? 'bg-zinc-950 text-white shadow-xs'
-                        : 'text-zinc-600 hover:text-zinc-950'
-                  }`}
-                >
-                  <LogIn className="h-4 w-4" />
-                  {isCheckInLocked ? 'Masuk ✓' : 'Absen Masuk'}
-                </button>
-                <button
-                  type="button"
-                  disabled={isCheckOutLocked}
-                  onClick={() => setActionType('check_out')}
-                  className={`flex min-h-11 items-center justify-center gap-1.5 rounded-lg text-sm font-semibold transition-all ${
-                    isCheckOutLocked
-                      ? 'cursor-not-allowed text-zinc-400 opacity-70'
-                      : effectiveActionType === 'check_out'
-                        ? 'bg-emerald-700 text-white shadow-xs'
-                        : 'text-zinc-600 hover:text-zinc-950'
-                  }`}
-                >
-                  <LogOut className="h-4 w-4" />
-                  {isCheckOutLocked ? 'Pulang ✓' : 'Absen Pulang'}
-                </button>
-              </div>
-
-              {/* Whitelist Employee Picker */}
-              {activeEmployee && !pickerExpanded ? (
-                <div className="flex items-center justify-between gap-3 rounded-xl border border-zinc-200/80 bg-zinc-50/70 px-3.5 py-3">
-                  <div className="flex min-w-0 items-center gap-3">
-                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-zinc-950 text-xs font-bold text-white">
-                      {getInitials(activeEmployee.full_name)}
+            {isInsideRadius && (
+              <>
+                <section className="space-y-4 rounded-2xl border border-zinc-200/80 bg-white p-4 shadow-[0_1px_2px_rgba(16,24,40,0.04)]">
+                  {/* Otomatisasi Mode Masuk / Pulang */}
+                  <div className="flex items-center justify-between gap-2 rounded-xl bg-zinc-50 px-3 py-2.5">
+                    <div className="flex items-center gap-2">
+                      {effectiveActionType === 'check_in' ? (
+                        <span className="inline-flex items-center gap-1.5 rounded-lg bg-zinc-950 px-2.5 py-1 text-xs font-semibold text-white">
+                          <LogIn className="h-3.5 w-3.5" />
+                          Absen Masuk
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-2.5 py-1 text-xs font-semibold text-white">
+                          <LogOut className="h-3.5 w-3.5" />
+                          Absen Pulang
+                        </span>
+                      )}
+                      <span className="text-[11px] text-zinc-500">
+                        {isCheckInLocked
+                          ? 'Sudah masuk hari ini'
+                          : isCheckOutLocked
+                            ? 'Melengkapi absen masuk'
+                            : 'Mode otomatis'}
+                      </span>
                     </div>
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5">
-                        <p className="truncate text-sm font-semibold text-zinc-950">
-                          {activeEmployee.full_name}
+
+                    {activeEmployee &&
+                      !pickerExpanded &&
+                      !pendingConfirm &&
+                      !isCheckInLocked &&
+                      !isCheckOutLocked &&
+                      statusData?.completionStatus === 'absent' &&
+                      activeScheduleForTz?.checkOutOpen && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setManualCheckOutOverride((prev) => !prev)
+                          }
+                          className="text-[11px] font-medium text-zinc-600 underline underline-offset-2 hover:text-zinc-950"
+                        >
+                          {manualCheckOutOverride
+                            ? 'Kembali ke Masuk'
+                            : 'Lupa masuk? Pulang'}
+                        </button>
+                      )}
+                  </div>
+
+                  {/* Identifikasi Karyawan: Terkunci per HP / Konfirmasi / Cari min 3 huruf */}
+                  {pendingConfirm ? (
+                    <div className="space-y-3 rounded-xl border border-zinc-200 bg-zinc-50/80 p-3.5">
+                      <div>
+                        <p className="text-xs font-semibold text-zinc-950">
+                          Pastikan ini benar Anda
                         </p>
-                        <UserCheck className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                        <p className="mt-0.5 text-[11px] text-zinc-500">
+                          Setelah absen pertama, HP ini akan terhubung ke akun
+                          Anda agar tidak salah pilih lagi.
+                        </p>
                       </div>
-                      <p className="truncate text-xs text-zinc-500">
-                        {activeEmployee.position}
-                      </p>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setPickerExpanded(true)}
-                    className="shrink-0 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-zinc-700 hover:bg-zinc-100 hover:text-zinc-950"
-                  >
-                    Ganti
-                  </button>
-                </div>
-              ) : (
-                <div className="space-y-2.5">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-semibold text-zinc-700">
-                      Pilih Nama Karyawan
-                    </span>
-                    {activeEmployee && (
-                      <button
-                        type="button"
-                        onClick={() => setPickerExpanded(false)}
-                        className="text-xs font-medium text-zinc-500 hover:text-zinc-900"
-                      >
-                        Batal
-                      </button>
-                    )}
-                  </div>
 
-                  <div className="relative">
-                    <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-zinc-400" />
-                    <Input
-                      id="input-employee-search"
-                      type="search"
-                      value={pickerSearch}
-                      onChange={(e) => setPickerSearch(e.target.value)}
-                      placeholder="Cari nama Anda..."
-                      className="h-10 border-zinc-200 bg-zinc-50/70 pl-9 text-sm focus:bg-white"
-                    />
-                  </div>
+                      <div className="rounded-lg border border-zinc-200 bg-white px-3 py-2.5">
+                        <p className="text-sm font-semibold text-zinc-950">
+                          {pendingConfirm.full_name}
+                        </p>
+                        <p
+                          className={`mt-0.5 text-xs ${
+                            pendingConfirm.needs_position ||
+                            isEmployeePositionUnset(pendingConfirm.position)
+                              ? 'font-medium text-amber-700'
+                              : 'text-zinc-500'
+                          }`}
+                        >
+                          {pendingConfirm.needs_position ||
+                          isEmployeePositionUnset(pendingConfirm.position)
+                            ? pendingConfirm.needs_full_name ||
+                              needsEmployeeFullNameInput(
+                                pendingConfirm.full_name,
+                                pendingConfirm.position
+                              )
+                              ? 'Lengkapi nama lengkap & jabatan saat absen'
+                              : 'Lengkapi jabatan saat absen'
+                            : pendingConfirm.position}
+                        </p>
+                      </div>
 
-                  <div className="max-h-56 divide-y divide-zinc-100 overflow-y-auto rounded-xl border border-zinc-200/80 bg-white">
-                    {filteredEmployees.length === 0 ? (
-                      <p className="px-3 py-5 text-center text-xs text-zinc-500">
-                        Nama tidak ditemukan dalam daftar aktif.
-                      </p>
-                    ) : (
-                      filteredEmployees.map((emp) => {
-                        const isSelected = activeEmployee?.id === emp.id;
-                        return (
-                          <button
-                            key={emp.id}
+                      {pendingConfirm.bound_to_other_device ? (
+                        <div className="space-y-2.5">
+                          <div className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-2.5 text-xs text-red-900">
+                            <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-red-600" />
+                            <span>
+                              Nama ini sudah terhubung dengan HP lain. Hubungi
+                              Admin untuk <strong>Reset HP</strong> jika Anda
+                              berganti perangkat.
+                            </span>
+                          </div>
+                          <Button
                             type="button"
-                            onClick={() => handleSelectEmployee(emp)}
-                            className={`flex w-full items-center justify-between gap-2 px-3 py-2.5 text-left transition-colors ${
-                              isSelected
-                                ? 'bg-zinc-950 text-white'
-                                : 'hover:bg-zinc-50'
+                            variant="outline"
+                            onClick={() => setPendingConfirm(null)}
+                            className="h-10 w-full text-xs font-semibold"
+                          >
+                            Cari Ulang
+                          </Button>
+                        </div>
+                      ) : (
+                        <div className="flex gap-2">
+                          <Button
+                            type="button"
+                            variant="outline"
+                            onClick={() => setPendingConfirm(null)}
+                            className="h-10 flex-1 text-xs font-semibold"
+                          >
+                            Bukan Saya
+                          </Button>
+                          <Button
+                            type="button"
+                            onClick={() =>
+                              handleConfirmPendingEmployee(pendingConfirm)
+                            }
+                            className="h-10 flex-1 bg-zinc-950 text-xs font-semibold text-white hover:bg-zinc-800"
+                          >
+                            Ya, Ini Saya
+                          </Button>
+                        </div>
+                      )}
+                    </div>
+                  ) : activeEmployee && !pickerExpanded ? (
+                    <div className="flex items-center justify-between gap-3 rounded-xl border border-zinc-200/80 bg-zinc-50/70 px-3.5 py-3">
+                      <div className="flex min-w-0 items-center gap-3">
+                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-zinc-950 text-xs font-bold text-white">
+                          {getInitials(activeEmployee.full_name)}
+                        </div>
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <p className="truncate text-sm font-semibold text-zinc-950">
+                              {activeEmployee.full_name}
+                            </p>
+                            <UserCheck className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                          </div>
+                          <p
+                            className={`truncate text-xs ${
+                              needsPositionInput
+                                ? 'font-medium text-amber-700'
+                                : 'text-zinc-500'
                             }`}
                           >
-                            <div className="min-w-0">
-                              <p
-                                className={`truncate text-sm font-semibold ${
-                                  isSelected ? 'text-white' : 'text-zinc-900'
-                                }`}
-                              >
-                                {emp.full_name}
-                              </p>
-                              <p
-                                className={`truncate text-[11px] ${
-                                  isSelected ? 'text-zinc-300' : 'text-zinc-500'
-                                }`}
-                              >
-                                {emp.position}
-                              </p>
-                            </div>
-                            <ChevronRight
-                              className={`h-4 w-4 shrink-0 ${
-                                isSelected ? 'text-white' : 'text-zinc-400'
-                              }`}
-                            />
-                          </button>
-                        );
-                      })
-                    )}
-                  </div>
-                </div>
-              )}
-
-              {statusLoading && activeEmployee && (
-                <p className="text-xs text-zinc-400">Memeriksa status...</p>
-              )}
-
-              {!statusLoading &&
-                statusData?.completionStatus === 'check_in_only' &&
-                statusData.todayLog && (
-                  <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-950">
-                    <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-700" />
-                    <span>
-                      Sudah absen masuk pukul{' '}
-                      <strong className="tabular-nums">
-                        {formatTimeId(
-                          statusData.todayLog.check_in_at,
-                          statusData.todayLog.check_in_timezone ??
-                            statusData.effectiveTimezone
-                        )}
-                      </strong>
-                    </span>
-                  </div>
-                )}
-
-              {!statusLoading &&
-                statusData?.completionStatus === 'check_out_only' &&
-                statusData.todayLog &&
-                statusData.todayLog.check_out_at && (
-                  <div className="flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-950">
-                    <Clock className="h-4 w-4 shrink-0 text-amber-700" />
-                    <span>
-                      Absen pulang tercatat pukul{' '}
-                      <strong className="tabular-nums">
-                        {formatTimeId(
-                          statusData.todayLog.check_out_at,
-                          statusData.todayLog.check_out_timezone ??
-                            statusData.effectiveTimezone
-                        )}
-                      </strong>{' '}
-                      (belum ada absen masuk).
-                    </span>
-                  </div>
-                )}
-
-              {!statusLoading && activeBlockReason && (
-                <div
-                  role="alert"
-                  className={`flex items-start gap-2 rounded-xl border px-3 py-2.5 text-xs leading-relaxed ${
-                    isSecurityOrDeviceBlock
-                      ? 'border-red-200 bg-red-50 text-red-900'
-                      : 'border-amber-200 bg-amber-50/80 text-amber-950'
-                  }`}
-                >
-                  {isSecurityOrDeviceBlock ? (
-                    <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-red-600" />
+                            {needsPositionInput
+                              ? needsFullNameInput
+                                ? 'Lengkapi nama lengkap & jabatan'
+                                : 'Lengkapi jabatan saat absen'
+                              : activeEmployee.position}
+                          </p>
+                        </div>
+                      </div>
+                      {activeEmployee.bound_device ? (
+                        <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-800">
+                          <Smartphone className="h-3 w-3" />
+                          Terhubung
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPickerExpanded(true);
+                            setPendingConfirm(null);
+                          }}
+                          className="shrink-0 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-zinc-700 hover:bg-zinc-100 hover:text-zinc-950"
+                        >
+                          Ganti
+                        </button>
+                      )}
+                    </div>
                   ) : (
-                    <Clock className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
-                  )}
-                  <span>{activeBlockReason}</span>
-                </div>
-              )}
-            </section>
+                    <div className="space-y-2.5">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-semibold text-zinc-700">
+                          Cari Nama Anda
+                        </span>
+                        {activeEmployee && !activeEmployee.bound_device && (
+                          <button
+                            type="button"
+                            onClick={() => setPickerExpanded(false)}
+                            className="text-xs font-medium text-zinc-500 hover:text-zinc-900"
+                          >
+                            Batal
+                          </button>
+                        )}
+                      </div>
 
-            <CameraAutoCapture
-              employeeId={activeEmployee?.id}
-              fullName={activeEmployee?.full_name ?? ''}
-              position={activeEmployee?.position ?? ''}
-              actionType={effectiveActionType}
-              geo={geo}
-              geofenceResult={geofenceResult}
-              deviceHash={deviceHash}
-              timezone={activeTimezone}
-              statusBlockReason={activeBlockReason}
-              onSuccess={(result, previewDataUrl) => {
-                setJustSubmitted({ result, previewDataUrl });
-              }}
-              onMissingField={() => {
-                setPickerExpanded(true);
-                document.getElementById('input-employee-search')?.focus();
-              }}
-              onConflictRefresh={() => {
-                if (activeEmployee) {
-                  void fetchStatusByEmployee(
-                    activeEmployee,
-                    activeTimezone,
-                    deviceHash
-                  );
-                }
-              }}
-            />
+                      <div className="relative">
+                        <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-zinc-400" />
+                        <Input
+                          id="input-employee-search"
+                          type="search"
+                          value={pickerSearch}
+                          onChange={(e) => {
+                            const next = e.target.value;
+                            setPickerSearch(next);
+                            if (next.trim().length < 3) {
+                              setSearchResults([]);
+                              setSearchError(null);
+                              setSearchLoading(false);
+                            }
+                          }}
+                          placeholder="Ketik minimal 3 huruf nama Anda..."
+                          autoComplete="off"
+                          className="h-10 border-zinc-200 bg-zinc-50/70 pl-9 text-sm focus:bg-white"
+                        />
+                      </div>
+
+                      {pickerSearch.trim().length > 0 &&
+                      pickerSearch.trim().length < 3 ? (
+                        <p className="px-1 text-[11px] text-zinc-500">
+                          Ketik minimal 3 huruf untuk menampilkan hasil.
+                        </p>
+                      ) : pickerSearch.trim().length >= 3 ? (
+                        <div className="divide-y divide-zinc-100 overflow-hidden rounded-xl border border-zinc-200/80 bg-white">
+                          {searchLoading ? (
+                            <div className="flex items-center justify-center gap-2 px-3 py-4 text-xs text-zinc-500">
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              Mencari nama...
+                            </div>
+                          ) : searchError ? (
+                            <p className="px-3 py-4 text-center text-xs text-red-700">
+                              {searchError}
+                            </p>
+                          ) : searchResults.length === 0 ? (
+                            <p className="px-3 py-4 text-center text-xs text-zinc-500">
+                              Nama tidak ditemukan dalam daftar aktif.
+                            </p>
+                          ) : (
+                            searchResults.map((emp) => {
+                              const empNeedsPos =
+                                emp.needs_position ??
+                                isEmployeePositionUnset(emp.position);
+                              const empNeedsFullName =
+                                emp.needs_full_name ??
+                                needsEmployeeFullNameInput(
+                                  emp.full_name,
+                                  emp.position
+                                );
+                              return (
+                                <button
+                                  key={emp.id}
+                                  type="button"
+                                  onClick={() => setPendingConfirm(emp)}
+                                  className="flex w-full items-center justify-between gap-2 px-3 py-2.5 text-left transition-colors hover:bg-zinc-50"
+                                >
+                                  <div className="min-w-0">
+                                    <p className="truncate text-sm font-semibold text-zinc-900">
+                                      {emp.full_name}
+                                    </p>
+                                    <p
+                                      className={`truncate text-[11px] ${
+                                        emp.bound_to_other_device
+                                          ? 'font-medium text-red-600'
+                                          : empNeedsPos
+                                            ? 'font-medium text-amber-700'
+                                            : 'text-zinc-500'
+                                      }`}
+                                    >
+                                      {emp.bound_to_other_device
+                                        ? 'Sudah terhubung dengan HP lain'
+                                        : empNeedsPos
+                                          ? empNeedsFullName
+                                            ? 'Lengkapi nama lengkap & jabatan'
+                                            : 'Jabatan belum diisi'
+                                          : emp.position}
+                                    </p>
+                                  </div>
+                                  <ChevronRight className="h-4 w-4 shrink-0 text-zinc-400" />
+                                </button>
+                              );
+                            })
+                          )}
+                        </div>
+                      ) : (
+                        <p className="px-1 text-[11px] text-zinc-500">
+                          Untuk menghindari salah pilih nama, ketik minimal 3
+                          huruf dari nama Anda.
+                        </p>
+                      )}
+                    </div>
+                  )}
+
+                  {activeEmployee &&
+                    !pickerExpanded &&
+                    !pendingConfirm &&
+                    (needsPositionInput || needsFullNameInput) && (
+                      <div className="space-y-3 rounded-xl border border-amber-200 bg-amber-50/70 p-3.5">
+                        <div>
+                          <p className="text-xs font-semibold text-amber-950">
+                            Lengkapi Data Anda (Sekali Saja)
+                          </p>
+                          <p className="mt-0.5 text-[11px] leading-relaxed text-amber-800">
+                            {needsFullNameInput
+                              ? 'Masukkan nama lengkap dan jabatan/posisi Anda. Data akan tersimpan otomatis setelah absen pertama.'
+                              : 'Masukkan jabatan/posisi Anda (jangan isi "Karyawan"). Data akan tersimpan otomatis setelah absen pertama.'}
+                          </p>
+                        </div>
+
+                        {needsFullNameInput && (
+                          <div className="space-y-1">
+                            <Label
+                              htmlFor="input-self-fullname"
+                              className="text-xs font-medium text-zinc-900"
+                            >
+                              Nama Lengkap{' '}
+                              <span className="text-red-500">*</span>
+                            </Label>
+                            <Input
+                              ref={fullNameInputRef}
+                              id="input-self-fullname"
+                              type="text"
+                              value={customFullName}
+                              onChange={(e) =>
+                                setCustomFullName(e.target.value)
+                              }
+                              placeholder="Contoh: Antonius Manoppo"
+                              maxLength={120}
+                              autoComplete="name"
+                              className="h-10 border-amber-200 bg-white text-sm focus:border-zinc-950"
+                            />
+                            {customFullName.trim().length > 0 &&
+                              fullNameCheck &&
+                              !fullNameCheck.valid && (
+                                <p className="text-[11px] font-medium text-red-700">
+                                  {fullNameCheck.error}
+                                </p>
+                              )}
+                          </div>
+                        )}
+
+                        {needsPositionInput && (
+                          <div className="space-y-1">
+                            <Label
+                              htmlFor="input-self-position"
+                              className="text-xs font-medium text-zinc-900"
+                            >
+                              Jabatan / Posisi{' '}
+                              <span className="text-red-500">*</span>
+                            </Label>
+                            <Input
+                              ref={positionInputRef}
+                              id="input-self-position"
+                              type="text"
+                              value={customPosition}
+                              onChange={(e) =>
+                                setCustomPosition(e.target.value)
+                              }
+                              placeholder="Contoh: Admin Sales, Kasir, Spv Ops"
+                              maxLength={120}
+                              className="h-10 border-amber-200 bg-white text-sm focus:border-zinc-950"
+                            />
+                            {customPosition.trim().length > 0 &&
+                              positionCheck &&
+                              !positionCheck.valid && (
+                                <p className="text-[11px] font-medium text-red-700">
+                                  {positionCheck.error}
+                                </p>
+                              )}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                  {statusLoading && activeEmployee && (
+                    <p className="text-xs text-zinc-400">Memeriksa status...</p>
+                  )}
+
+                  {!statusLoading &&
+                    statusData?.completionStatus === 'check_in_only' &&
+                    statusData.todayLog && (
+                      <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-950">
+                        <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-700" />
+                        <span>
+                          Sudah absen masuk pukul{' '}
+                          <strong className="tabular-nums">
+                            {formatTimeId(
+                              statusData.todayLog.check_in_at,
+                              statusData.todayLog.check_in_timezone ??
+                                statusData.effectiveTimezone
+                            )}
+                          </strong>
+                        </span>
+                      </div>
+                    )}
+
+                  {!statusLoading &&
+                    statusData?.completionStatus === 'check_out_only' &&
+                    statusData.todayLog &&
+                    statusData.todayLog.check_out_at && (
+                      <div className="flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-950">
+                        <Clock className="h-4 w-4 shrink-0 text-amber-700" />
+                        <span>
+                          Absen pulang tercatat pukul{' '}
+                          <strong className="tabular-nums">
+                            {formatTimeId(
+                              statusData.todayLog.check_out_at,
+                              statusData.todayLog.check_out_timezone ??
+                                statusData.effectiveTimezone
+                            )}
+                          </strong>{' '}
+                          (belum ada absen masuk).
+                        </span>
+                      </div>
+                    )}
+
+                  {!statusLoading && activeBlockReason && (
+                    <div
+                      role="alert"
+                      className={`flex items-start gap-2 rounded-xl border px-3 py-2.5 text-xs leading-relaxed ${
+                        isSecurityOrDeviceBlock
+                          ? 'border-red-200 bg-red-50 text-red-900'
+                          : 'border-amber-200 bg-amber-50/80 text-amber-950'
+                      }`}
+                    >
+                      {isSecurityOrDeviceBlock ? (
+                        <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-red-600" />
+                      ) : (
+                        <Clock className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+                      )}
+                      <span>{activeBlockReason}</span>
+                    </div>
+                  )}
+                </section>
+
+                <CameraAutoCapture
+                  employeeId={
+                    activeEmployee && !pickerExpanded && !pendingConfirm
+                      ? activeEmployee.id
+                      : null
+                  }
+                  fullName={effectiveFullName}
+                  position={effectivePosition}
+                  needsFullName={needsFullNameInput}
+                  needsPosition={needsPositionInput}
+                  actionType={effectiveActionType}
+                  geo={geo}
+                  locationVerification={locationVerification}
+                  locationLabel={locationVerification?.officeName ?? geo.dmsText}
+                  deviceHash={deviceHash}
+                  timezone={activeTimezone}
+                  statusBlockReason={activeBlockReason}
+                  onSuccess={(result, previewDataUrl) => {
+                    setJustSubmitted({ result, previewDataUrl });
+                    setSelectedEmployee(result.employee);
+                    setCustomFullName('');
+                    setCustomPosition('');
+                    setManualCheckOutOverride(false);
+                  }}
+                  onMissingField={(field) => {
+                    if (!activeEmployee || pickerExpanded || pendingConfirm) {
+                      setPickerExpanded(true);
+                      document.getElementById('input-employee-search')?.focus();
+                      return;
+                    }
+                    const targetRef =
+                      field === 'fullName'
+                        ? fullNameInputRef
+                        : positionInputRef;
+                    window.setTimeout(() => {
+                      targetRef.current?.scrollIntoView({
+                        behavior: 'smooth',
+                        block: 'center',
+                      });
+                      targetRef.current?.focus();
+                    }, 0);
+                  }}
+                  onConflictRefresh={() => {
+                    if (activeEmployee) {
+                      void fetchStatusByEmployee(
+                        activeEmployee,
+                        activeTimezone,
+                        deviceHash,
+                        locationVerification?.locationToken
+                      );
+                    }
+                  }}
+                />
+              </>
+            )}
           </>
         )}
       </main>
