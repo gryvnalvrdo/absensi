@@ -45,12 +45,11 @@ export async function GET(request: Request) {
       return apiError('Gagal memuat daftar anggota aktif.', 500);
     }
 
-    const exemptSet = new Set(policy.geofenceExemptEmployeeIds);
     const employees: EmployeePublic[] = employeesRes.data.map((row) => ({
       id: row.id,
       full_name: row.full_name,
       position: row.position,
-      geofence_exempt: exemptSet.has(row.id),
+      geofence_exempt: false,
     }));
 
     const { cookieId, isNew } = resolveOrCreateDeviceCookie(request);

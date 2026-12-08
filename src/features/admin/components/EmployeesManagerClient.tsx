@@ -3,7 +3,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Loader2,
-  MapPin,
   Pencil,
   Plus,
   Search,
@@ -119,30 +118,6 @@ export function EmployeesManagerClient() {
     }
   };
 
-  const handleToggleGeofence = async (emp: EmployeeAdmin) => {
-    setActionMessage(null);
-    setError(null);
-    const nextExempt = !emp.geofence_exempt;
-    try {
-      const res = await fetch('/api/admin/employees', {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id: emp.id, geofenceExempt: nextExempt }),
-      });
-      const json = (await res.json()) as ApiResponse<EmployeeAdmin>;
-      if (!res.ok || !json.success) {
-        setError(json.error ?? 'Gagal mengubah aturan lokasi anggota.');
-        return;
-      }
-      setActionMessage(
-        `${emp.full_name} diatur menjadi ${nextExempt ? 'Bebas Lokasi' : 'Wajib Area Kantor'}.`
-      );
-      await fetchEmployees();
-    } catch {
-      setError('Gagal terhubung ke server.');
-    }
-  };
-
   const requestDelete = (emp: EmployeeAdmin) => {
     setDeleteTarget(emp);
     setDeleteOpen(true);
@@ -175,32 +150,16 @@ export function EmployeesManagerClient() {
     }
   };
 
-  const renderStatusBadge = (emp: EmployeeAdmin) => (
-    <div className="flex flex-wrap items-center gap-1.5">
-      {emp.is_active ? (
-        <Badge className="border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-50">
-          Aktif
-        </Badge>
-      ) : (
-        <Badge variant="outline" className="border-zinc-300 text-zinc-500">
-          Nonaktif
-        </Badge>
-      )}
-      <button
-        type="button"
-        onClick={() => void handleToggleGeofence(emp)}
-        title="Klik untuk ubah aturan lokasi"
-        className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium transition-colors ${
-          emp.geofence_exempt
-            ? 'border-sky-200 bg-sky-50 text-sky-800 hover:bg-sky-100'
-            : 'border-zinc-200 bg-zinc-50 text-zinc-600 hover:bg-zinc-100'
-        }`}
-      >
-        <MapPin className="h-3 w-3" />
-        {emp.geofence_exempt ? 'Bebas Lokasi' : 'Area Kantor'}
-      </button>
-    </div>
-  );
+  const renderStatusBadge = (emp: EmployeeAdmin) =>
+    emp.is_active ? (
+      <Badge className="border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-50">
+        Aktif
+      </Badge>
+    ) : (
+      <Badge variant="outline" className="border-zinc-300 text-zinc-500">
+        Nonaktif
+      </Badge>
+    );
 
   // Kartu (HP) memakai target sentuh 44px; tabel (md+) tetap ringkas.
   const renderActions = (emp: EmployeeAdmin, layout: 'card' | 'table') => {

@@ -339,9 +339,7 @@ export async function GET(request: Request) {
         id: employeeRow.id as string,
         full_name: employeeRow.full_name as string,
         position: employeeRow.position as string,
-        geofence_exempt: policy.geofenceExemptEmployeeIds.includes(
-          employeeRow.id as string
-        ),
+        geofence_exempt: false,
       } satisfies EmployeePublic,
       settings: publicSettings,
       phase,

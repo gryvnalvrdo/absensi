@@ -212,16 +212,13 @@ export async function POST(request: Request) {
       return apiError('Anggota sedang dinonaktifkan oleh Admin.', 403);
     }
 
-    // 3. Validasi geofencing lokasi kantor di server
-    const isExempt = policy.geofenceExemptEmployeeIds.includes(
-      employeeRecord.id as string
-    );
+    // 3. Validasi geofencing lokasi kantor di server untuk seluruh anggota
     const geoEval = evaluateGeofence({
       latitude: parsed.data.latitude,
       longitude: parsed.data.longitude,
       gpsAccuracy: parsed.data.gpsAccuracy,
       policy: toPublicGeofencePolicy(policy),
-      isExempt,
+      isExempt: false,
     });
     if (!geoEval.allowed) {
       return apiError(
@@ -354,7 +351,7 @@ export async function POST(request: Request) {
       id: employeeRecord.id as string,
       full_name: employeeRecord.full_name as string,
       position: employeeRecord.position as string,
-      geofence_exempt: isExempt,
+      geofence_exempt: false,
     };
 
     const response = apiOk({

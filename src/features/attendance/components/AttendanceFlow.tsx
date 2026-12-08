@@ -136,9 +136,9 @@ export function AttendanceFlow() {
       longitude: geo.longitude,
       gpsAccuracy: geo.accuracy,
       policy: settings.geofencePolicy,
-      isExempt: Boolean(activeEmployee?.geofence_exempt),
+      isExempt: false,
     });
-  }, [activeEmployee, geo, settings]);
+  }, [geo, settings]);
 
   const fetchStatusByEmployee = useCallback(
     async (

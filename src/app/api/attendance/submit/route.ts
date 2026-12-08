@@ -339,14 +339,13 @@ export async function POST(request: Request) {
       );
     }
 
-    // 3b. Validasi geofencing lokasi kantor di server
-    const isExempt = policy.geofenceExemptEmployeeIds.includes(employeeId);
+    // 3b. Validasi geofencing lokasi kantor di server untuk seluruh anggota
     const geoEval = evaluateGeofence({
       latitude,
       longitude,
       gpsAccuracy,
       policy: toPublicGeofencePolicy(policy),
-      isExempt,
+      isExempt: false,
     });
     if (!geoEval.allowed) {
       return apiError(
@@ -412,7 +411,7 @@ export async function POST(request: Request) {
       id: employeeResult.data.id as string,
       full_name: employeeResult.data.full_name as string,
       position: employeeResult.data.position as string,
-      geofence_exempt: isExempt,
+      geofence_exempt: false,
     };
 
     const checkInLateness = evaluateCheckInLateness(

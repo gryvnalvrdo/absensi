@@ -177,16 +177,13 @@ function LocationSummary({
   const displayText = officeName ?? locationName ?? dms;
 
   return (
-    <div className="flex items-center gap-1.5 text-xs">
+    <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 text-xs">
       {label && (
         <span className="shrink-0 text-[11px] font-medium text-zinc-400">
           {label}:
         </span>
       )}
-      <p
-        className="max-w-[200px] truncate font-medium text-zinc-700"
-        title={displayText ?? ''}
-      >
+      <p className="max-w-[280px] whitespace-normal break-words leading-snug font-medium text-zinc-700">
         {displayText}
       </p>
       <a
@@ -340,7 +337,7 @@ export function AttendanceTable({
                       log.check_out_longitude !== null)) && (
                     <div className="flex items-start gap-1.5 text-xs text-zinc-500">
                       <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-zinc-400" />
-                      <span className="truncate">
+                      <span className="break-words leading-snug">
                         {log.check_out_office_name ??
                           log.check_in_office_name ??
                           log.check_out_location_name ??
@@ -481,7 +478,7 @@ export function AttendanceTable({
                       </div>
                     </TableCell>
 
-                    <TableCell>
+                    <TableCell className="whitespace-normal">
                       {!log ? (
                         <span className="text-xs text-zinc-400">-</span>
                       ) : (
@@ -514,7 +511,7 @@ export function AttendanceTable({
                       )}
                     </TableCell>
 
-                    <TableCell>
+                    <TableCell className="whitespace-normal">
                       {!log ? (
                         <span className="text-xs text-zinc-400">-</span>
                       ) : (
