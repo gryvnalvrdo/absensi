@@ -1,5 +1,6 @@
 'use client';
 
+import { useEffect, useState, type ReactNode } from 'react';
 import {
   AlertTriangle,
   CameraOff,
@@ -8,6 +9,7 @@ import {
   ShieldAlert,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { SegmentedTabs } from '@/components/ui/segmented-tabs';
 
 export type PermissionGuideKind =
   | 'gps_denied'
@@ -15,10 +17,30 @@ export type PermissionGuideKind =
   | 'camera_denied'
   | 'camera_unavailable';
 
+type MobilePlatform = 'android' | 'ios';
+
 interface PermissionGuideCardProps {
   kind: PermissionGuideKind;
   message?: string | null;
   onRetry: () => void;
+}
+
+function StepList({ steps }: { steps: ReactNode[] }) {
+  return (
+    <ol className="space-y-2.5 rounded-xl border border-zinc-200/80 bg-white p-3.5">
+      {steps.map((step, index) => (
+        <li
+          key={index}
+          className="flex items-start gap-2.5 text-xs leading-relaxed text-zinc-700"
+        >
+          <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-zinc-100 text-[11px] font-semibold tabular-nums text-zinc-700">
+            {index + 1}
+          </span>
+          <div className="min-w-0 flex-1">{step}</div>
+        </li>
+      ))}
+    </ol>
+  );
 }
 
 export function PermissionGuideCard({
@@ -26,135 +48,205 @@ export function PermissionGuideCard({
   message,
   onRetry,
 }: PermissionGuideCardProps) {
-  if (kind === 'gps_denied') {
+  const [platform, setPlatform] = useState<MobilePlatform>('android');
+
+  useEffect(() => {
+    if (typeof navigator === 'undefined') return;
+    const ua = navigator.userAgent;
+    const isIos =
+      /iPad|iPhone|iPod/.test(ua) ||
+      (ua.includes('Mac') && 'ontouchend' in document);
+    if (isIos) {
+      const timer = window.setTimeout(() => {
+        setPlatform('ios');
+      }, 0);
+      return () => window.clearTimeout(timer);
+    }
+  }, []);
+
+  if (kind === 'gps_denied' || kind === 'camera_denied') {
+    const isGps = kind === 'gps_denied';
+    const Icon = isGps ? MapPinOff : ShieldAlert;
+    const title = isGps
+      ? 'Izin Lokasi Diblokir'
+      : 'Izin Kamera Belum Aktif';
+    const subtitle = isGps
+      ? 'Absensi membutuhkan GPS aktif untuk memverifikasi area kantor.'
+      : 'Absensi hanya menerima foto kamera langsung (tidak bisa dari galeri).';
+    const ctaLabel = isGps ? 'Cek Ulang Lokasi' : 'Aktifkan Ulang Kamera';
+
+    const steps: ReactNode[] = isGps
+      ? platform === 'android'
+        ? [
+            <>
+              Ketuk ikon <strong className="text-zinc-950">setelan / gembok</strong>{' '}
+              di sebelah kiri alamat web.
+            </>,
+            <>
+              Pilih <strong className="text-zinc-950">Izin</strong> →{' '}
+              <strong className="text-zinc-950">Lokasi</strong>, lalu ubah ke{' '}
+              <strong className="text-zinc-950">Izinkan</strong>.
+            </>,
+            <>
+              Kembali ke halaman ini lalu ketuk{' '}
+              <strong className="text-zinc-950">Cek Ulang Lokasi</strong>.
+            </>,
+          ]
+        : [
+            <>
+              Buka <strong className="text-zinc-950">Pengaturan HP</strong> →{' '}
+              <strong className="text-zinc-950">Privasi &amp; Keamanan</strong> →{' '}
+              <strong className="text-zinc-950">Layanan Lokasi</strong>.
+            </>,
+            <>
+              Pilih <strong className="text-zinc-950">Situs Web Safari</strong>,
+              lalu pilih{' '}
+              <strong className="text-zinc-950">Saat Menggunakan Aplikasi</strong>.
+            </>,
+            <>
+              Kembali ke Safari lalu ketuk{' '}
+              <strong className="text-zinc-950">Cek Ulang Lokasi</strong>.
+            </>,
+          ]
+      : platform === 'android'
+        ? [
+            <>
+              Ketuk ikon <strong className="text-zinc-950">setelan / gembok</strong>{' '}
+              di bilah alamat Chrome.
+            </>,
+            <>
+              Pilih <strong className="text-zinc-950">Izin</strong> →{' '}
+              <strong className="text-zinc-950">Kamera</strong>, lalu pilih{' '}
+              <strong className="text-zinc-950">Izinkan</strong>.
+            </>,
+            <>
+              Ketuk <strong className="text-zinc-950">Aktifkan Ulang Kamera</strong>{' '}
+              di bawah ini.
+            </>,
+          ]
+        : [
+            <>
+              Ketuk ikon <strong className="text-zinc-950">AA / Pengaturan</strong>{' '}
+              di bilah alamat Safari.
+            </>,
+            <>
+              Pilih{' '}
+              <strong className="text-zinc-950">Pengaturan Situs Web</strong> →{' '}
+              <strong className="text-zinc-950">Kamera</strong> →{' '}
+              <strong className="text-zinc-950">Izinkan</strong>.
+            </>,
+            <>
+              Ketuk <strong className="text-zinc-950">Aktifkan Ulang Kamera</strong>{' '}
+              di bawah ini.
+            </>,
+          ];
+
     return (
-      <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-red-950">
+      <div
+        role="alert"
+        aria-live="polite"
+        className="space-y-3.5 rounded-2xl border border-red-200/90 bg-red-50/70 p-4 text-zinc-950 shadow-[0_1px_2px_rgba(16,24,40,0.04)]"
+      >
         <div className="flex items-start gap-3">
-          <MapPinOff className="mt-0.5 h-5 w-5 shrink-0 text-red-600" />
-          <div className="space-y-2 text-sm">
-            <p className="font-semibold">
-              Akses lokasi ditolak. Absensi wajib menyalakan lokasi.
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-red-100 text-red-600">
+            <Icon className="h-5 w-5" />
+          </div>
+          <div className="min-w-0 flex-1">
+            <h3 className="text-sm leading-snug font-semibold text-balance text-red-950">
+              {title}
+            </h3>
+            <p className="mt-0.5 text-xs leading-relaxed text-red-900/90">
+              {subtitle}
             </p>
-            <div className="space-y-1 rounded-lg bg-white/80 p-3 text-xs leading-relaxed text-red-900">
-              <p>
-                <span className="font-semibold">Chrome Android:</span> Ketuk
-                ikon setelan / gembok di bilah alamat → <span className="font-semibold">Izin</span> →{' '}
-                <span className="font-semibold">Lokasi</span> → pilih{' '}
-                <span className="font-semibold">Izinkan</span>.
-              </p>
-              <p>
-                <span className="font-semibold">Safari iOS:</span> Buka{' '}
-                <span className="font-semibold">Pengaturan HP</span> →{' '}
-                <span className="font-semibold">Privasi &amp; Keamanan</span> →{' '}
-                <span className="font-semibold">Layanan Lokasi</span> →{' '}
-                <span className="font-semibold">Situs Web Safari</span> →{' '}
-                <span className="font-semibold">Saat Menggunakan Aplikasi</span>.
-              </p>
-            </div>
-            <Button
-              type="button"
-              onClick={onRetry}
-              className="min-h-11 w-full bg-red-600 text-white hover:bg-red-700"
-            >
-              <RefreshCw className="mr-2 h-4 w-4" />
-              Cek Ulang Lokasi
-            </Button>
           </div>
         </div>
+
+        <SegmentedTabs<MobilePlatform>
+          ariaLabel="Pilih panduan browser perangkat"
+          size="sm"
+          fullWidth
+          value={platform}
+          onChange={setPlatform}
+          items={[
+            { value: 'android', label: 'Android (Chrome)' },
+            { value: 'ios', label: 'iPhone (Safari)' },
+          ]}
+        />
+
+        <StepList steps={steps} />
+
+        <Button
+          type="button"
+          onClick={onRetry}
+          className="min-h-12 w-full rounded-xl bg-red-600 text-sm font-semibold text-white hover:bg-red-700"
+        >
+          <RefreshCw className="mr-2 h-4 w-4" />
+          {ctaLabel}
+        </Button>
       </div>
     );
   }
 
-  if (kind === 'gps_unavailable') {
-    return (
-      <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-amber-950">
-        <div className="flex items-start gap-3">
-          <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-600" />
-          <div className="space-y-2 text-sm">
-            <p className="font-semibold">Lokasi Tidak Dapat Ditemukan</p>
-            <p className="text-xs leading-relaxed text-amber-900">
-              {message ??
-                'Lokasi tidak dapat ditemukan. Pastikan GPS di HP Anda menyala dan coba pindah ke area yang lebih terbuka.'}
-            </p>
-            <Button
-              type="button"
-              variant="outline"
-              onClick={onRetry}
-              className="min-h-11 w-full border-amber-300 bg-white text-amber-950 hover:bg-amber-100"
-            >
-              <RefreshCw className="mr-2 h-4 w-4" />
-              Coba Lagi
-            </Button>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  if (kind === 'camera_denied') {
-    return (
-      <div className="flex flex-col justify-center rounded-xl border border-red-200 bg-red-50 p-4 text-red-950">
-        <div className="flex items-start gap-3">
-          <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-red-600" />
-          <div className="space-y-2 text-sm">
-            <p className="font-semibold">
-              Akses kamera belum diizinkan.
-            </p>
-            <p className="text-xs leading-relaxed text-red-900">
-              Absensi hanya bisa dilakukan dengan kamera live (tidak bisa
-              upload foto dari galeri).
-            </p>
-            <div className="space-y-1 rounded-lg bg-white/80 p-3 text-xs leading-relaxed text-red-900">
-              <p>
-                <span className="font-semibold">Chrome Android:</span> Ketuk
-                ikon gembok/setelan di sebelah alamat web →{' '}
-                <span className="font-semibold">Izin</span> →{' '}
-                <span className="font-semibold">Kamera</span> →{' '}
-                <span className="font-semibold">Izinkan</span>.
-              </p>
-              <p>
-                <span className="font-semibold">Safari iOS:</span> Ketuk{' '}
-                <span className="font-semibold">AA</span> / ikon pengaturan di
-                bilah alamat → <span className="font-semibold">Pengaturan Situs Web</span>{' '}
-                → <span className="font-semibold">Kamera</span> →{' '}
-                <span className="font-semibold">Izinkan</span>.
-              </p>
-            </div>
-            <Button
-              type="button"
-              onClick={onRetry}
-              className="min-h-11 w-full bg-red-600 text-white hover:bg-red-700"
-            >
-              <RefreshCw className="mr-2 h-4 w-4" />
-              Aktifkan Ulang Kamera
-            </Button>
-          </div>
-        </div>
-      </div>
-    );
-  }
+  const isGpsUnavailable = kind === 'gps_unavailable';
+  const UnavailableIcon = isGpsUnavailable ? AlertTriangle : CameraOff;
+  const title = isGpsUnavailable
+    ? 'Lokasi Tidak Dapat Ditemukan'
+    : 'Kamera Tidak Dapat Dibuka';
+  const defaultBody = isGpsUnavailable
+    ? 'Sinyal GPS belum terbaca. Pastikan GPS HP aktif lalu coba lagi di area yang lebih terbuka.'
+    : 'Kamera sedang digunakan aplikasi lain atau tidak merespons. Tutup aplikasi lain lalu coba lagi.';
+  const tips: ReactNode[] = isGpsUnavailable
+    ? [
+        <>
+          Pastikan tombol <strong className="text-zinc-950">Lokasi / GPS</strong>{' '}
+          di pengaturan cepat HP menyala.
+        </>,
+        <>
+          Aktifkan <strong className="text-zinc-950">Akurasi Lokasi Tinggi</strong>{' '}
+          lalu geser sedikit ke dekat jendela atau area terbuka.
+        </>,
+      ]
+    : [
+        <>
+          Tutup aplikasi lain yang memakai kamera (WhatsApp Video, Kamera,
+          Instagram).
+        </>,
+        <>
+          Jika masih gagal, muat ulang halaman lalu izinkan akses kamera.
+        </>,
+      ];
 
   return (
-    <div className="flex flex-col justify-center rounded-xl border border-amber-200 bg-amber-50 p-4 text-amber-950">
+    <div
+      role="alert"
+      aria-live="polite"
+      className="space-y-3.5 rounded-2xl border border-amber-200/90 bg-amber-50/70 p-4 text-zinc-950 shadow-[0_1px_2px_rgba(16,24,40,0.04)]"
+    >
       <div className="flex items-start gap-3">
-        <CameraOff className="mt-0.5 h-5 w-5 shrink-0 text-amber-600" />
-        <div className="space-y-2 text-sm">
-          <p className="font-semibold">Kamera Tidak Dapat Dibuka</p>
-          <p className="text-xs leading-relaxed text-amber-900">
-            {message ??
-              'Kamera tidak dapat dibuka atau sedang digunakan aplikasi lain. Tutup aplikasi kamera lain lalu coba lagi.'}
+        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-100 text-amber-700">
+          <UnavailableIcon className="h-5 w-5" />
+        </div>
+        <div className="min-w-0 flex-1">
+          <h3 className="text-sm leading-snug font-semibold text-balance text-amber-950">
+            {title}
+          </h3>
+          <p className="mt-0.5 text-xs leading-relaxed text-amber-900">
+            {message ?? defaultBody}
           </p>
-          <Button
-            type="button"
-            variant="outline"
-            onClick={onRetry}
-            className="min-h-11 w-full border-amber-300 bg-white text-amber-950 hover:bg-amber-100"
-          >
-            <RefreshCw className="mr-2 h-4 w-4" />
-            Coba Ulang Kamera
-          </Button>
         </div>
       </div>
+
+      <StepList steps={tips} />
+
+      <Button
+        type="button"
+        variant="outline"
+        onClick={onRetry}
+        className="min-h-12 w-full rounded-xl border-amber-300 bg-white text-sm font-semibold text-amber-950 hover:bg-amber-100"
+      >
+        <RefreshCw className="mr-2 h-4 w-4" />
+        {isGpsUnavailable ? 'Coba Lagi' : 'Coba Ulang Kamera'}
+      </Button>
     </div>
   );
 }

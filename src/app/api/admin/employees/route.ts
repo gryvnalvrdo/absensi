@@ -77,7 +77,15 @@ function toEmployeeAdmin(row: EmployeeRow): EmployeeAdmin {
   };
 }
 
-export async function GET() {
+export async function GET(request: Request) {
+  if (!isSameOriginRequest(request)) {
+    return apiError(
+      'Permintaan tidak berasal dari domain aplikasi yang sah.',
+      403,
+      { 'Cache-Control': 'private, no-store' }
+    );
+  }
+
   const auth = await requireAdmin();
   if (!auth.authorized) {
     return auth.response;

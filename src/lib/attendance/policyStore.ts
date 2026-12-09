@@ -11,12 +11,22 @@ import {
 } from '@/lib/attendance/policyConfig';
 import { parseGoogleMapsCoords } from '@/lib/geo/geofence';
 import { createAdminSupabaseClient } from '@/lib/supabase/admin';
+import { invalidateAppSettingsCache } from '@/lib/supabase/settingsHelper';
 
 export { toPublicGeofencePolicy, toPublicSchedulePolicy };
 
 const CONFIG_BUCKET = 'app-config';
 const POLICY_PATH = 'attendance-policy.json';
+const POLICY_CACHE_TTL_MS = 30_000;
 const ALLOWED_RETENTION_DAYS = new Set([0, 30, 60, 90, 180]);
+
+let cachedPolicy: { value: AttendancePolicyConfig; expiresAt: number } | null =
+  null;
+let inFlightPolicy: Promise<AttendancePolicyConfig> | null = null;
+
+export function invalidateAttendancePolicyCache(): void {
+  cachedPolicy = null;
+}
 
 async function ensureConfigBucket(
   adminClient: ReturnType<typeof createAdminSupabaseClient>
@@ -227,24 +237,52 @@ function normalizePolicy(
   };
 }
 
-export async function loadAttendancePolicy(): Promise<AttendancePolicyConfig> {
-  const adminClient = createAdminSupabaseClient();
-  let parsed: Partial<AttendancePolicyConfig> | null = null;
-
-  try {
-    const { data, error } = await adminClient.storage
-      .from(CONFIG_BUCKET)
-      .download(POLICY_PATH);
-
-    if (!error && data) {
-      const text = await data.text();
-      parsed = JSON.parse(text) as Partial<AttendancePolicyConfig>;
-    }
-  } catch {
-    parsed = null;
+export async function loadAttendancePolicy(options?: {
+  bypassCache?: boolean;
+}): Promise<AttendancePolicyConfig> {
+  const bypassCache = options?.bypassCache ?? false;
+  if (!bypassCache && cachedPolicy && cachedPolicy.expiresAt > Date.now()) {
+    return structuredClone(cachedPolicy.value);
   }
 
-  return normalizePolicy(parsed);
+  if (!bypassCache && inFlightPolicy) {
+    return structuredClone(await inFlightPolicy);
+  }
+
+  const run = async (): Promise<AttendancePolicyConfig> => {
+    const adminClient = createAdminSupabaseClient();
+    let parsed: Partial<AttendancePolicyConfig> | null = null;
+
+    try {
+      const { data, error } = await adminClient.storage
+        .from(CONFIG_BUCKET)
+        .download(POLICY_PATH);
+
+      if (!error && data) {
+        const text = await data.text();
+        parsed = JSON.parse(text) as Partial<AttendancePolicyConfig>;
+      }
+    } catch {
+      parsed = null;
+    }
+
+    const normalized = normalizePolicy(parsed);
+    cachedPolicy = {
+      value: normalized,
+      expiresAt: Date.now() + POLICY_CACHE_TTL_MS,
+    };
+    return normalized;
+  };
+
+  if (bypassCache) {
+    return structuredClone(await run());
+  }
+
+  inFlightPolicy = run().finally(() => {
+    inFlightPolicy = null;
+  });
+
+  return structuredClone(await inFlightPolicy);
 }
 
 export async function saveAttendancePolicy(
@@ -277,5 +315,11 @@ export async function saveAttendancePolicy(
     .update({ office_name: next.companyName })
     .eq('id', 1);
 
-  return next;
+  cachedPolicy = {
+    value: structuredClone(next),
+    expiresAt: Date.now() + POLICY_CACHE_TTL_MS,
+  };
+  invalidateAppSettingsCache();
+
+  return structuredClone(next);
 }

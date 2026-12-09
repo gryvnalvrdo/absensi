@@ -14,6 +14,7 @@ import {
   validateCompleteFullNameInput,
   validateEmployeePositionInput,
 } from '@/lib/attendance/personName';
+import { invalidateFirstAttendanceCache } from '@/lib/attendance/monthlyRecapServer';
 import {
   loadAttendancePolicy,
   toPublicGeofencePolicy,
@@ -804,6 +805,7 @@ export async function POST(request: Request) {
       }
 
       const log = insertedRow as AttendanceLog;
+      invalidateFirstAttendanceCache();
       const resolvedEmployee = await applyEmployeeProfileUpdate();
       metric('attendance.submitted', 1, {
         action: 'check_in',
@@ -914,6 +916,7 @@ export async function POST(request: Request) {
       }
 
       const outOnlyLog = insertedOutRow as AttendanceLog;
+      invalidateFirstAttendanceCache();
       const resolvedEmployee = await applyEmployeeProfileUpdate();
       metric('attendance.submitted', 1, {
         action: 'check_out',

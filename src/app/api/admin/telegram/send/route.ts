@@ -56,6 +56,13 @@ export async function POST(request: Request) {
   }
 
   try {
+    if (!process.env.TELEGRAM_BOT_TOKEN?.trim()) {
+      return apiError(
+        'Bot Telegram belum siap (TELEGRAM_BOT_TOKEN).',
+        503
+      );
+    }
+
     const config = await loadTelegramConfig();
     const check = isTelegramConfigured(config);
     if (!check.configured && !parsed.data.chatId) {

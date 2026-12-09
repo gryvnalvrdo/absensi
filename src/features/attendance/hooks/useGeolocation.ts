@@ -25,6 +25,8 @@ export interface GeolocationResult {
   refreshLocation: () => void;
 }
 
+const FRESH_FIX_GRACE_MS = 60_000;
+
 export function useGeolocation(enabled: boolean): GeolocationResult {
   const [state, setState] = useState<GeolocationState>('idle');
   const [coords, setCoords] = useState<{
@@ -35,8 +37,11 @@ export function useGeolocation(enabled: boolean): GeolocationResult {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const watchIdRef = useRef<number | null>(null);
+  const requestSeqRef = useRef(0);
+  const lastGoodFixAtRef = useRef(0);
 
   const stopWatch = useCallback(() => {
+    requestSeqRef.current += 1;
     if (
       watchIdRef.current !== null &&
       typeof navigator !== 'undefined' &&
@@ -57,36 +62,52 @@ export function useGeolocation(enabled: boolean): GeolocationResult {
     }
 
     stopWatch();
+    const seq = ++requestSeqRef.current;
+    lastGoodFixAtRef.current = 0;
     setState('loading');
     setErrorMessage(null);
 
     const handleSuccess = (position: GeolocationPosition) => {
+      if (seq !== requestSeqRef.current) return;
       const { latitude, longitude, accuracy } = position.coords;
+      lastGoodFixAtRef.current = Date.now();
       setCoords({ latitude, longitude, accuracy });
       setState('ready');
       setErrorMessage(null);
     };
 
     const handleError = (err: GeolocationPositionError) => {
-      switch (err.code) {
-        case err.PERMISSION_DENIED:
-          setState('permission_denied');
-          setErrorMessage(
-            'Akses lokasi ditolak. Aktifkan izin lokasi agar absensi dapat dikirim.'
-          );
-          break;
-        case err.TIMEOUT:
-          setState('timeout');
-          setErrorMessage(
-            'Waktu pencarian GPS habis. Pastikan GPS HP menyala dan coba lagi.'
-          );
-          break;
-        default:
-          setState('unavailable');
-          setErrorMessage(
-            'Lokasi tidak dapat ditemukan. Pastikan GPS di HP Anda menyala.'
-          );
-          break;
+      if (seq !== requestSeqRef.current) return;
+
+      if (err.code === err.PERMISSION_DENIED) {
+        stopWatch();
+        lastGoodFixAtRef.current = 0;
+        setState('permission_denied');
+        setErrorMessage(
+          'Akses lokasi ditolak. Aktifkan izin lokasi agar absensi dapat dikirim.'
+        );
+        return;
+      }
+
+      // Pertahankan posisi ready jika belum lama menerima koordinat valid
+      // agar flicker/timeout sesaat dari watchPosition tidak menutup kamera.
+      if (
+        lastGoodFixAtRef.current > 0 &&
+        Date.now() - lastGoodFixAtRef.current < FRESH_FIX_GRACE_MS
+      ) {
+        return;
+      }
+
+      if (err.code === err.TIMEOUT) {
+        setState('timeout');
+        setErrorMessage(
+          'Waktu pencarian GPS habis. Pastikan GPS HP menyala dan coba lagi.'
+        );
+      } else {
+        setState('unavailable');
+        setErrorMessage(
+          'Lokasi tidak dapat ditemukan. Pastikan GPS di HP Anda menyala.'
+        );
       }
     };
 
@@ -96,7 +117,6 @@ export function useGeolocation(enabled: boolean): GeolocationResult {
       maximumAge: 0,
     };
 
-    navigator.geolocation.getCurrentPosition(handleSuccess, handleError, options);
     watchIdRef.current = navigator.geolocation.watchPosition(
       handleSuccess,
       handleError,

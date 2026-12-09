@@ -3,6 +3,7 @@
 import {
   AlertTriangle,
   ArrowRight,
+  Clock,
   ExternalLink,
   Eye,
   MapPin,
@@ -43,6 +44,7 @@ interface AttendanceTableProps {
     tab: 'check_in' | 'check_out'
   ) => void;
   onManualCheckIn?: (row: DailyAttendanceRow) => void;
+  onOverrideTime?: (row: DailyAttendanceRow) => void;
 }
 
 function getInitials(name: string): string {
@@ -149,12 +151,42 @@ function ManualCheckInButton({
       onClick={onClick}
       aria-label={`Absenkan ${employeeName}`}
       className={cn(
-        'inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-zinc-800 outline-none hover:border-zinc-300 hover:bg-zinc-50 focus-visible:ring-3 focus-visible:ring-ring/50',
+        'inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-zinc-800 outline-none hover:border-zinc-300 hover:bg-zinc-50 focus-visible:ring-2 focus-visible:ring-zinc-900/15',
         className
       )}
     >
       <UserCheck className="h-3.5 w-3.5 text-emerald-600" />
       Absenkan
+    </button>
+  );
+}
+
+function OverrideTimeButton({
+  employeeName,
+  isLate,
+  onClick,
+  className,
+}: {
+  employeeName: string;
+  isLate?: boolean;
+  onClick: () => void;
+  className?: string;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-label={`Ubah jam ${employeeName}`}
+      className={cn(
+        'inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-zinc-900/15',
+        isLate
+          ? 'border-amber-200 bg-amber-50/90 text-amber-800 hover:bg-amber-100/80 hover:text-amber-950'
+          : 'border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50 hover:text-zinc-950',
+        className
+      )}
+    >
+      <Clock className="h-3.5 w-3.5 shrink-0" />
+      Ubah Jam
     </button>
   );
 }
@@ -249,6 +281,7 @@ export function AttendanceTable({
   recentlyUpdatedIds,
   onPreviewPhoto,
   onManualCheckIn,
+  onOverrideTime,
 }: AttendanceTableProps) {
   return (
     <div>
@@ -270,46 +303,48 @@ export function AttendanceTable({
             const canManualIn =
               Boolean(onManualCheckIn) &&
               (status === 'absent' || status === 'check_out_only');
+            const canOverrideLate = Boolean(onOverrideTime && log?.is_late);
+            const mobileLocationLabel = log
+              ? log.check_out_office_name ??
+                log.check_in_office_name ??
+                log.check_out_location_name ??
+                log.check_in_location_name ??
+                log.check_out_dms ??
+                log.check_in_dms
+              : null;
+            const subtitleLocation = mobileLocationLabel ?? row.office_name;
+            const positionLabel = formatEmployeePositionLabel(employee.position);
 
             return (
               <div
                 key={employee.id}
-                className={`space-y-2.5 p-4 transition-colors ${
+                className={`space-y-2.5 px-3.5 py-3.5 transition-colors ${
                   isRecent ? 'bg-emerald-50/40' : 'bg-white'
                 }`}
               >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="flex min-w-0 items-center gap-2.5">
-                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-zinc-100 text-xs font-bold text-zinc-700">
-                      {getInitials(employee.full_name)}
-                    </div>
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5">
-                        <p className="truncate font-semibold text-zinc-950">
-                          {employee.full_name}
-                        </p>
-                        {isRecent && (
-                          <span className="rounded-full bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-800">
-                            Baru
-                          </span>
-                        )}
-                      </div>
-                      <p
-                        className={`truncate text-xs ${
-                          isEmployeePositionUnset(employee.position)
-                            ? 'font-medium text-amber-700'
-                            : 'text-zinc-500'
-                        }`}
-                      >
-                        {formatEmployeePositionLabel(employee.position)}
+                <div className="flex items-start justify-between gap-2.5">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5">
+                      <p className="truncate text-[14px] font-semibold text-zinc-950">
+                        {employee.full_name}
                       </p>
-                      {row.office_name && (
-                        <span className="mt-1 inline-flex items-center gap-1 rounded-md border border-zinc-200 bg-zinc-50 px-1.5 py-0.5 text-[10px] font-medium text-zinc-600">
-                          <MapPin className="h-2.5 w-2.5 text-zinc-400" />
-                          {row.office_name}
+                      {isRecent && (
+                        <span className="shrink-0 rounded-full bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-800">
+                          Baru
                         </span>
                       )}
                     </div>
+                    <p
+                      className={`mt-0.5 truncate text-xs ${
+                        isEmployeePositionUnset(employee.position)
+                          ? 'font-medium text-amber-700'
+                          : 'text-zinc-500'
+                      }`}
+                    >
+                      {subtitleLocation
+                        ? `${positionLabel} • ${subtitleLocation}`
+                        : positionLabel}
+                    </p>
                   </div>
 
                   <div className="flex shrink-0 flex-col items-end gap-1">
@@ -322,84 +357,143 @@ export function AttendanceTable({
                   </div>
                 </div>
 
-                {log && (
-                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-zinc-50 px-3 py-2 text-xs">
-                    <div className="flex items-center gap-2 font-medium tabular-nums text-zinc-900">
-                      <span>
-                        {status === 'check_out_only'
-                          ? '-'
-                          : formatTimeId(log.check_in_at, checkInTz)}
-                      </span>
-                      <ArrowRight className="h-3 w-3 text-zinc-300" />
-                      <span>
-                        {log.check_out_at
-                          ? formatTimeId(log.check_out_at, checkOutTz)
-                          : '-'}
-                      </span>
+                {log ? (
+                  <>
+                    <div className="grid grid-cols-2 gap-2">
+                      {status === 'check_out_only' ? (
+                        <div className="flex min-h-[52px] flex-col justify-center rounded-xl border border-dashed border-zinc-200/90 bg-zinc-50/50 px-2.5 py-2">
+                          <p className="text-[10px] font-medium tracking-wide text-zinc-400 uppercase">
+                            Masuk
+                          </p>
+                          <p className="truncate text-xs text-zinc-400">
+                            Tidak tercatat
+                          </p>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => onPreviewPhoto(row, 'check_in')}
+                          aria-label={`Lihat detail masuk ${employee.full_name}`}
+                          className="flex min-h-[52px] w-full items-center gap-2 rounded-xl border border-zinc-200/80 bg-zinc-50/70 p-2 text-left transition-colors outline-none hover:border-zinc-300 hover:bg-zinc-100/70 focus-visible:ring-2 focus-visible:ring-zinc-900/15"
+                        >
+                          {log.check_in_photo_url && (
+                            <div className="relative h-9 w-9 shrink-0 overflow-hidden rounded-lg border border-zinc-200/90 bg-zinc-100">
+                              {/* eslint-disable-next-line @next/next/no-img-element */}
+                              <img
+                                src={log.check_in_photo_url}
+                                alt={`Foto masuk ${employee.full_name}`}
+                                loading="lazy"
+                                decoding="async"
+                                className="h-full w-full object-cover"
+                              />
+                            </div>
+                          )}
+                          <div className="min-w-0 flex-1">
+                            <p className="text-[10px] font-medium tracking-wide text-zinc-400 uppercase">
+                              Masuk
+                            </p>
+                            <p className="truncate text-xs font-semibold tabular-nums text-zinc-900">
+                              {formatTimeId(log.check_in_at, checkInTz)}
+                            </p>
+                          </div>
+                        </button>
+                      )}
+
+                      {log.check_out_at ? (
+                        <button
+                          type="button"
+                          onClick={() => onPreviewPhoto(row, 'check_out')}
+                          aria-label={`Lihat detail pulang ${employee.full_name}`}
+                          className="flex min-h-[52px] w-full items-center gap-2 rounded-xl border border-zinc-200/80 bg-zinc-50/70 p-2 text-left transition-colors outline-none hover:border-zinc-300 hover:bg-zinc-100/70 focus-visible:ring-2 focus-visible:ring-zinc-900/15"
+                        >
+                          {log.check_out_photo_url && (
+                            <div className="relative h-9 w-9 shrink-0 overflow-hidden rounded-lg border border-zinc-200/90 bg-zinc-100">
+                              {/* eslint-disable-next-line @next/next/no-img-element */}
+                              <img
+                                src={log.check_out_photo_url}
+                                alt={`Foto pulang ${employee.full_name}`}
+                                loading="lazy"
+                                decoding="async"
+                                className="h-full w-full object-cover"
+                              />
+                            </div>
+                          )}
+                          <div className="min-w-0 flex-1">
+                            <p className="text-[10px] font-medium tracking-wide text-zinc-400 uppercase">
+                              Pulang
+                            </p>
+                            <p className="truncate text-xs font-semibold tabular-nums text-zinc-900">
+                              {formatTimeId(log.check_out_at, checkOutTz)}
+                            </p>
+                          </div>
+                        </button>
+                      ) : (
+                        <div className="flex min-h-[52px] flex-col justify-center rounded-xl border border-dashed border-zinc-200/90 bg-zinc-50/40 px-2.5 py-2">
+                          <p className="text-[10px] font-medium tracking-wide text-zinc-400 uppercase">
+                            Pulang
+                          </p>
+                          <p className="truncate text-xs text-zinc-400">
+                            Belum pulang
+                          </p>
+                        </div>
+                      )}
                     </div>
-                    {status === 'complete' && (
-                      <WorkDurationChip
-                        log={log}
-                        className="rounded-md bg-white px-2 py-0.5 text-[11px] font-medium text-zinc-700 ring-1 ring-zinc-200/80"
-                      />
+
+                    {(status === 'complete' ||
+                      log.admin_note ||
+                      canManualIn ||
+                      canOverrideLate) && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                        <div className="min-w-0 flex-1 space-y-0.5">
+                          {status === 'complete' && (
+                            <p className="text-[11px] text-zinc-500">
+                              Durasi:{' '}
+                              <WorkDurationChip
+                                log={log}
+                                className="font-semibold text-zinc-800"
+                              />
+                            </p>
+                          )}
+                          {log.admin_note && (
+                            <p className="line-clamp-1 text-[11px] text-zinc-500">
+                              Catatan: {log.admin_note}
+                            </p>
+                          )}
+                        </div>
+                        {(canManualIn || canOverrideLate) && (
+                          <div className="flex shrink-0 items-center gap-2">
+                            {canManualIn && onManualCheckIn && (
+                              <ManualCheckInButton
+                                employeeName={employee.full_name}
+                                onClick={() => onManualCheckIn(row)}
+                                className="h-8 px-2.5"
+                              />
+                            )}
+                            {canOverrideLate && onOverrideTime && (
+                              <OverrideTimeButton
+                                employeeName={employee.full_name}
+                                isLate={log.is_late}
+                                onClick={() => onOverrideTime(row)}
+                                className="h-8 px-2.5"
+                              />
+                            )}
+                          </div>
+                        )}
+                      </div>
                     )}
-                  </div>
-                )}
-
-                {log &&
-                  ((log.check_in_latitude !== null &&
-                    log.check_in_longitude !== null) ||
-                    (log.check_out_latitude !== null &&
-                      log.check_out_longitude !== null)) && (
-                    <div className="flex items-start gap-1.5 text-xs text-zinc-500">
-                      <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-zinc-400" />
-                      <span className="break-words leading-snug">
-                        {log.check_out_office_name ??
-                          log.check_in_office_name ??
-                          log.check_out_location_name ??
-                          log.check_in_location_name ??
-                          log.check_out_dms ??
-                          log.check_in_dms}
-                      </span>
+                  </>
+                ) : (
+                  canManualIn &&
+                  onManualCheckIn && (
+                    <div className="flex justify-end pt-0.5">
+                      <ManualCheckInButton
+                        employeeName={employee.full_name}
+                        onClick={() => onManualCheckIn(row)}
+                        className="h-8 px-2.5"
+                      />
                     </div>
-                  )}
-
-                <div className="flex items-center justify-end gap-2 pt-0.5">
-                  {canManualIn && onManualCheckIn && (
-                    <ManualCheckInButton
-                      employeeName={employee.full_name}
-                      onClick={() => onManualCheckIn(row)}
-                      className="h-10 px-3"
-                    />
-                  )}
-                  {log && (log.check_in_photo_url || log.check_out_photo_url) ? (
-                    <>
-                      <PhotoThumbnail
-                        url={log.check_in_photo_url}
-                        alt={`Foto masuk ${employee.full_name}`}
-                        caption="Masuk"
-                        onClick={() => onPreviewPhoto(row, 'check_in')}
-                      />
-                      <PhotoThumbnail
-                        url={log.check_out_photo_url}
-                        alt={`Foto pulang ${employee.full_name}`}
-                        caption="Pulang"
-                        onClick={() => onPreviewPhoto(row, 'check_out')}
-                      />
-                    </>
-                  ) : log ? (
-                    <DetailButton
-                      employeeName={employee.full_name}
-                      onClick={() =>
-                        onPreviewPhoto(
-                          row,
-                          status === 'check_out_only' ? 'check_out' : 'check_in'
-                        )
-                      }
-                      className="h-10 px-3"
-                    />
-                  ) : null}
-                </div>
+                  )
+                )}
               </div>
             );
           })
@@ -576,6 +670,13 @@ export function AttendanceTable({
                           <ManualCheckInButton
                             employeeName={employee.full_name}
                             onClick={() => onManualCheckIn(row)}
+                          />
+                        )}
+                        {onOverrideTime && log?.is_late && (
+                          <OverrideTimeButton
+                            employeeName={employee.full_name}
+                            isLate
+                            onClick={() => onOverrideTime(row)}
                           />
                         )}
                         {log && (

@@ -16,6 +16,8 @@ interface GpsStatusBannerProps {
   geo: GeolocationResult;
   locationVerification?: LocationVerificationResult | null;
   verifyingLocation?: boolean;
+  verifyError?: string | null;
+  requiresLocationVerification?: boolean;
   onRefresh?: () => void;
 }
 
@@ -23,6 +25,8 @@ export function GpsStatusBanner({
   geo,
   locationVerification,
   verifyingLocation = false,
+  verifyError = null,
+  requiresLocationVerification = true,
   onRefresh,
 }: GpsStatusBannerProps) {
   const handleRefresh = onRefresh ?? geo.refreshLocation;
@@ -57,12 +61,12 @@ export function GpsStatusBanner({
     (verifyingLocation && !locationVerification)
   ) {
     return (
-      <div className="flex items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-3 text-amber-950">
-        <div className="flex items-start gap-2.5 text-xs">
+      <div className="flex items-center justify-between gap-3 rounded-2xl border border-amber-200/90 bg-amber-50/70 px-3.5 py-3 text-amber-950 shadow-[0_1px_2px_rgba(16,24,40,0.03)]">
+        <div className="flex min-w-0 flex-1 items-start gap-2.5 text-xs">
           <Loader2 className="mt-0.5 h-4 w-4 shrink-0 animate-spin text-amber-700" />
-          <div>
+          <div className="min-w-0 flex-1">
             <p className="font-semibold">Memverifikasi lokasi area kantor...</p>
-            <p className="text-amber-900">
+            <p className="mt-0.5 leading-relaxed text-amber-900">
               Form absensi otomatis terbuka jika Anda berada di dalam radius
               kantor.
             </p>
@@ -73,10 +77,46 @@ export function GpsStatusBanner({
           variant="outline"
           size="sm"
           onClick={handleRefresh}
-          className="h-9 shrink-0 border-amber-300 bg-white text-xs text-amber-950 hover:bg-amber-100"
+          className="min-h-10 shrink-0 rounded-xl border-amber-300 bg-white px-3 text-xs font-semibold text-amber-950 hover:bg-amber-100"
         >
           <RefreshCw className="mr-1.5 h-3.5 w-3.5" />
           Cek
+        </Button>
+      </div>
+    );
+  }
+
+  if (
+    verifyError ||
+    (requiresLocationVerification && !verifyingLocation && !locationVerification)
+  ) {
+    return (
+      <div
+        role="alert"
+        className="space-y-3 rounded-2xl border border-amber-200/90 bg-amber-50/70 p-4 text-amber-950 shadow-[0_1px_2px_rgba(16,24,40,0.04)]"
+      >
+        <div className="flex items-start gap-3">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-100 text-amber-700">
+            <AlertTriangle className="h-5 w-5" />
+          </div>
+          <div className="min-w-0 flex-1">
+            <h3 className="text-sm leading-snug font-semibold text-balance text-amber-950">
+              Gagal Memverifikasi Lokasi Kantor
+            </h3>
+            <p className="mt-0.5 text-xs leading-relaxed text-amber-900">
+              {verifyError ??
+                'Koneksi ke server terganggu saat mengecek radius kantor. Silakan coba lagi.'}
+            </p>
+          </div>
+        </div>
+        <Button
+          type="button"
+          variant="outline"
+          onClick={handleRefresh}
+          className="min-h-11 w-full rounded-xl border-amber-300 bg-white text-xs font-semibold text-amber-950 hover:bg-amber-100"
+        >
+          <RefreshCw className="mr-1.5 h-3.5 w-3.5" />
+          Cek Ulang Lokasi
         </Button>
       </div>
     );
@@ -92,16 +132,19 @@ export function GpsStatusBanner({
 
   if (locationVerification && !locationVerification.allowed) {
     return (
-      <div className="space-y-3 rounded-2xl border border-red-200 bg-red-50 p-4 text-red-950">
-        <div className="flex min-w-0 items-start gap-3">
-          <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-red-100 text-red-700">
+      <div
+        role="alert"
+        className="space-y-3.5 rounded-2xl border border-red-200/90 bg-red-50/70 p-4 text-red-950 shadow-[0_1px_2px_rgba(16,24,40,0.04)]"
+      >
+        <div className="flex items-start gap-3">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-red-100 text-red-700">
             <AlertTriangle className="h-5 w-5" />
           </div>
-          <div className="min-w-0 space-y-1 text-xs">
-            <p className="text-sm font-bold text-red-950">
+          <div className="min-w-0 flex-1 space-y-1 text-xs">
+            <h3 className="text-sm leading-snug font-semibold text-balance text-red-950">
               Anda Berada di Luar Radius Lokasi
-            </p>
-            <p className="font-medium text-red-900">
+            </h3>
+            <p className="font-medium leading-relaxed text-red-900">
               {locationVerification.nearestOfficeName && distText
                 ? `Jarak ${distText} dari ${locationVerification.nearestOfficeName}${
                     locationVerification.radiusMeters
@@ -123,7 +166,7 @@ export function GpsStatusBanner({
               radius lokasi kantor.
             </p>
             {accuracy !== null && (
-              <p className="font-mono text-[10px] text-red-700">
+              <p className="text-[11px] font-medium tabular-nums text-red-700">
                 Akurasi GPS ±{accuracy}m
               </p>
             )}
@@ -132,11 +175,10 @@ export function GpsStatusBanner({
         <Button
           type="button"
           variant="outline"
-          size="sm"
           onClick={handleRefresh}
-          className="min-h-10 w-full border-red-200 bg-white text-xs font-semibold text-red-900 hover:bg-red-100"
+          className="min-h-12 w-full rounded-xl border-red-200 bg-white text-sm font-semibold text-red-900 hover:bg-red-100"
         >
-          <RefreshCw className="mr-1.5 h-3.5 w-3.5" />
+          <RefreshCw className="mr-1.5 h-4 w-4" />
           Cek Ulang Lokasi
         </Button>
       </div>
@@ -147,7 +189,7 @@ export function GpsStatusBanner({
 
   return (
     <div className="flex items-center justify-between gap-3 rounded-2xl border border-zinc-200/80 bg-white px-3.5 py-3 shadow-[0_1px_2px_rgba(16,24,40,0.04)]">
-      <div className="flex min-w-0 items-start gap-2.5">
+      <div className="flex min-w-0 flex-1 items-start gap-2.5">
         <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-emerald-50 text-emerald-700">
           {matchedOfficeName ? (
             <CheckCircle2 className="h-4 w-4" />
@@ -155,7 +197,7 @@ export function GpsStatusBanner({
             <MapPin className="h-4 w-4" />
           )}
         </div>
-        <div className="min-w-0 text-xs">
+        <div className="min-w-0 flex-1 text-xs">
           <div className="flex flex-wrap items-center gap-1.5">
             <p className="truncate font-semibold text-zinc-950">
               {matchedOfficeName
@@ -168,7 +210,7 @@ export function GpsStatusBanner({
               </span>
             )}
           </div>
-          <p className="mt-0.5 font-mono text-[11px] text-zinc-500">
+          <p className="mt-0.5 truncate text-[11px] tabular-nums text-zinc-500">
             {geo.dmsText}
             {accuracy !== null ? ` • ±${accuracy}m` : ''}
           </p>
@@ -182,7 +224,7 @@ export function GpsStatusBanner({
         onClick={handleRefresh}
         title="Perbarui lokasi GPS"
         aria-label="Perbarui lokasi GPS"
-        className="size-10 shrink-0 text-zinc-500 hover:bg-zinc-100 hover:text-zinc-950"
+        className="size-11 shrink-0 text-zinc-500 hover:bg-zinc-100 hover:text-zinc-950"
       >
         <RefreshCw className="h-4 w-4" />
       </Button>

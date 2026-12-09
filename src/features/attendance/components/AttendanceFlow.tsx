@@ -90,6 +90,9 @@ export function AttendanceFlow() {
   const [locationVerification, setLocationVerification] =
     useState<LocationVerificationResult | null>(null);
   const [verifyingLocation, setVerifyingLocation] = useState(false);
+  const [verifyLocationError, setVerifyLocationError] = useState<string | null>(
+    null
+  );
   const [verifyNonce, setVerifyNonce] = useState(0);
   const verifySeqRef = useRef(0);
   const lastVerifiedKeyRef = useRef('');
@@ -204,6 +207,7 @@ export function AttendanceFlow() {
   const handleRefreshLocation = useCallback(() => {
     lastVerifiedKeyRef.current = '';
     setLocationVerification(null);
+    setVerifyLocationError(null);
     setVerifyNonce((n) => n + 1);
     geo.refreshLocation();
   }, [geo]);
@@ -213,6 +217,7 @@ export function AttendanceFlow() {
     lastVerifiedKeyRef.current = '';
     const timer = window.setTimeout(() => {
       setLocationVerification(null);
+      setVerifyLocationError(null);
     }, 0);
     return () => window.clearTimeout(timer);
   }, [geo.state]);
@@ -237,6 +242,7 @@ export function AttendanceFlow() {
 
     const seq = ++verifySeqRef.current;
     setVerifyingLocation(true);
+    setVerifyLocationError(null);
 
     void (async () => {
       try {
@@ -254,9 +260,19 @@ export function AttendanceFlow() {
         if (seq !== verifySeqRef.current) return;
         if (res.ok && json.success && json.data) {
           setLocationVerification(json.data);
+          setVerifyLocationError(null);
+        } else {
+          setLocationVerification(null);
+          setVerifyLocationError(
+            json.error ?? 'Gagal memverifikasi lokasi kantor.'
+          );
         }
       } catch {
-        // Biarkan state sebelumnya atau pengguna tekan Perbarui
+        if (seq === verifySeqRef.current) {
+          setVerifyLocationError(
+            'Gagal terhubung ke server saat memverifikasi lokasi.'
+          );
+        }
       } finally {
         if (seq === verifySeqRef.current) {
           setVerifyingLocation(false);
@@ -517,6 +533,14 @@ export function AttendanceFlow() {
   }, [serverNow]);
 
   useEffect(() => {
+    const previewUrl = justSubmitted?.previewDataUrl;
+    if (!previewUrl || !previewUrl.startsWith('blob:')) return;
+    return () => {
+      URL.revokeObjectURL(previewUrl);
+    };
+  }, [justSubmitted?.previewDataUrl]);
+
+  useEffect(() => {
     if (typeof window === 'undefined' || !selectedEmployee) return;
     window.localStorage.setItem(
       LAST_IDENTITY_STORAGE_KEY,
@@ -698,7 +722,7 @@ export function AttendanceFlow() {
   const activeTzShort = getTimezoneShortLabel(activeTimezone);
 
   return (
-    <div className="flex min-h-screen flex-col bg-[#F9FAFB]">
+    <div className="flex min-h-dvh w-full flex-col overflow-x-clip bg-[#F9FAFB]">
       <InAppBrowserBanner />
 
       <header className="sticky top-0 z-20 border-b border-zinc-200/80 bg-white/95 backdrop-blur-md">
@@ -720,7 +744,7 @@ export function AttendanceFlow() {
               <button
                 type="button"
                 onClick={() => setHistoryOpen(true)}
-                className="inline-flex h-7 items-center gap-1 rounded-full border border-zinc-200 bg-white px-2.5 text-[11px] font-semibold text-zinc-700 hover:bg-zinc-50 hover:text-zinc-950"
+                className="inline-flex min-h-9 items-center gap-1 rounded-full border border-zinc-200 bg-white px-2.5 text-[11px] font-semibold text-zinc-700 hover:bg-zinc-50 hover:text-zinc-950"
               >
                 <CalendarDays className="h-3 w-3 text-zinc-500" />
                 Riwayat
@@ -890,6 +914,8 @@ export function AttendanceFlow() {
               geo={geo}
               locationVerification={locationVerification}
               verifyingLocation={verifyingLocation}
+              verifyError={verifyLocationError}
+              requiresLocationVerification={requiresRadiusGate}
               onRefresh={handleRefreshLocation}
             />
 
@@ -989,7 +1015,7 @@ export function AttendanceFlow() {
                             type="button"
                             variant="outline"
                             onClick={() => setPendingConfirm(null)}
-                            className="h-10 w-full text-xs font-semibold"
+                            className="min-h-11 w-full text-xs font-semibold"
                           >
                             Cari Ulang
                           </Button>
@@ -1000,7 +1026,7 @@ export function AttendanceFlow() {
                             type="button"
                             variant="outline"
                             onClick={() => setPendingConfirm(null)}
-                            className="h-10 flex-1 text-xs font-semibold"
+                            className="min-h-11 flex-1 text-xs font-semibold"
                           >
                             Bukan Saya
                           </Button>
@@ -1009,7 +1035,7 @@ export function AttendanceFlow() {
                             onClick={() =>
                               handleConfirmPendingEmployee(pendingConfirm)
                             }
-                            className="h-10 flex-1 bg-zinc-950 text-xs font-semibold text-white hover:bg-zinc-800"
+                            className="min-h-11 flex-1 bg-zinc-950 text-xs font-semibold text-white hover:bg-zinc-800"
                           >
                             Ya, Ini Saya
                           </Button>
@@ -1056,7 +1082,7 @@ export function AttendanceFlow() {
                             setPickerExpanded(true);
                             setPendingConfirm(null);
                           }}
-                          className="shrink-0 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-zinc-700 hover:bg-zinc-100 hover:text-zinc-950"
+                          className="min-h-11 shrink-0 rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs font-semibold text-zinc-700 hover:bg-zinc-100 hover:text-zinc-950"
                         >
                           Ganti
                         </button>
@@ -1096,7 +1122,7 @@ export function AttendanceFlow() {
                           }}
                           placeholder="Ketik minimal 3 huruf nama Anda..."
                           autoComplete="off"
-                          className="h-10 border-zinc-200 bg-zinc-50/70 pl-9 text-sm focus:bg-white"
+                          className="h-11 border-zinc-200 bg-zinc-50/70 pl-9 text-base focus:bg-white sm:text-sm"
                         />
                       </div>
 
@@ -1138,7 +1164,7 @@ export function AttendanceFlow() {
                                   key={emp.id}
                                   type="button"
                                   onClick={() => setPendingConfirm(emp)}
-                                  className="flex w-full items-center justify-between gap-2 px-3 py-2.5 text-left transition-colors hover:bg-zinc-50"
+                                  className="flex min-h-11 w-full items-center justify-between gap-2 px-3 py-2.5 text-left transition-colors hover:bg-zinc-50"
                                 >
                                   <div className="min-w-0">
                                     <p className="truncate text-sm font-semibold text-zinc-900">
@@ -1213,7 +1239,7 @@ export function AttendanceFlow() {
                               placeholder="Contoh: Antonius Manoppo"
                               maxLength={120}
                               autoComplete="name"
-                              className="h-10 border-amber-200 bg-white text-sm focus:border-zinc-950"
+                              className="h-11 border-amber-200 bg-white text-base focus:border-zinc-950 sm:text-sm"
                             />
                             {customFullName.trim().length > 0 &&
                               fullNameCheck &&
@@ -1244,7 +1270,7 @@ export function AttendanceFlow() {
                               }
                               placeholder="Contoh: Admin Sales, Kasir, Spv Ops"
                               maxLength={120}
-                              className="h-10 border-amber-200 bg-white text-sm focus:border-zinc-950"
+                              className="h-11 border-amber-200 bg-white text-base focus:border-zinc-950 sm:text-sm"
                             />
                             {customPosition.trim().length > 0 &&
                               positionCheck &&

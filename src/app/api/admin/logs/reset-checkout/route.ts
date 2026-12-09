@@ -2,6 +2,7 @@ import { after } from 'next/server';
 import { z } from 'zod';
 import { apiError, apiOk } from '@/lib/apiResponse';
 import { isCheckOutOnlyLog } from '@/lib/attendance/dailyState';
+import { invalidateFirstAttendanceCache } from '@/lib/attendance/monthlyRecapServer';
 import { STORAGE_BUCKET_NAME } from '@/lib/constants';
 import { broadcastAttendanceChange } from '@/lib/realtime/broadcast';
 import { requireAdmin } from '@/lib/security/authGuard';
@@ -97,6 +98,7 @@ export async function POST(request: Request) {
       }
     }
 
+    invalidateFirstAttendanceCache();
     after(() =>
       broadcastAttendanceChange({
         date: log.attendance_date,

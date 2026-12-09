@@ -25,10 +25,10 @@ async function AdminAuthGate({ children }: { children: ReactNode }) {
   }
 
   return (
-    <div className="flex min-h-screen flex-col bg-[#F9FAFB] text-zinc-950 lg:flex-row">
+    <div className="flex min-h-dvh flex-col overflow-x-clip bg-[#F9FAFB] text-zinc-950 lg:flex-row">
       <AdminNav adminName={session.adminName} />
-      <main className="min-w-0 flex-1 pb-20 lg:pb-10">
-        <div className="mx-auto max-w-6xl px-4 py-6 sm:px-6 lg:px-8">
+      <main className="min-w-0 flex-1 pb-24 lg:pb-10">
+        <div className="mx-auto max-w-6xl px-3.5 py-4 sm:px-6 sm:py-6 lg:px-8">
           {children}
         </div>
       </main>

@@ -46,6 +46,7 @@ export interface MonthlyEmployeeRow {
   isActive: boolean;
   officeId: string | null;
   officeName: string | null;
+  firstAttendanceDate: string | null;
   workingDaysElapsed: number;
   presentDays: number;
   completeDays: number;
@@ -60,6 +61,7 @@ export interface MonthlyEmployeeRow {
 
 export interface MonthlyRecapSummary {
   totalEmployees: number;
+  trackedEmployees: number;
   avgAttendanceRatePercent: number;
   totalPresentDays: number;
   totalLateDays: number;
@@ -70,6 +72,9 @@ export interface MonthlyRecapSummary {
 
 export interface MonthlyRecapResult {
   month: string;
+  currentMonth: string;
+  firstRecordedDate: string | null;
+  firstRecordedMonth: string | null;
   workingDaysInMonth: number;
   workingDaysElapsed: number;
   holidaysInMonth: OfficeHoliday[];
@@ -105,6 +110,8 @@ export function computeMonthlyRecap(params: {
   lateAfterTime: string;
   employees: Array<EmployeePublic & { is_active: boolean }>;
   monthLogs: MonthlyAttendanceLogRow[];
+  firstAttendanceByEmployee?: Record<string, string>;
+  earliestDbAttendanceDate?: string | null;
   historyLogs?: Array<{
     employee_id: string;
     check_in_latitude: number | null;
@@ -124,6 +131,8 @@ export function computeMonthlyRecap(params: {
     lateAfterTime,
     employees,
     monthLogs,
+    firstAttendanceByEmployee,
+    earliestDbAttendanceDate,
     historyLogs = [],
     officeFilter = 'all',
     defaultTimezone,
@@ -133,6 +142,12 @@ export function computeMonthlyRecap(params: {
   const year = Number.parseInt(yearStr ?? '', 10);
   const monthNum = Number.parseInt(monthNumStr ?? '', 10);
   const todayMonth = todayStr.slice(0, 7);
+  const lastDay =
+    Number.isFinite(year) && Number.isFinite(monthNum)
+      ? new Date(Date.UTC(year, monthNum, 0)).getUTCDate()
+      : 31;
+  const monthStart = `${month}-01`;
+  const monthEnd = `${month}-${String(lastDay).padStart(2, '0')}`;
 
   const upToDateStr =
     month === todayMonth
@@ -145,20 +160,62 @@ export function computeMonthlyRecap(params: {
     .filter((h) => h.date.startsWith(`${month}-`))
     .sort((a, b) => a.date.localeCompare(b.date));
 
-  const workingDaysInMonth = countWorkingDaysInMonth(
-    year,
-    monthNum,
-    activeDays,
-    holidays,
-    undefined
+  const firstAttendanceMap = new Map<string, string>();
+  if (firstAttendanceByEmployee) {
+    for (const [empId, firstDate] of Object.entries(firstAttendanceByEmployee)) {
+      if (firstDate) {
+        firstAttendanceMap.set(empId, firstDate);
+      }
+    }
+  }
+  for (const log of monthLogs) {
+    const prev = firstAttendanceMap.get(log.employee_id);
+    if (!prev || log.attendance_date < prev) {
+      firstAttendanceMap.set(log.employee_id, log.attendance_date);
+    }
+  }
+
+  let firstRecordedDate: string | null =
+    earliestDbAttendanceDate && earliestDbAttendanceDate.trim().length > 0
+      ? earliestDbAttendanceDate.trim()
+      : null;
+  for (const d of firstAttendanceMap.values()) {
+    if (!firstRecordedDate || d < firstRecordedDate) {
+      firstRecordedDate = d;
+    }
+  }
+  const firstRecordedMonth = firstRecordedDate
+    ? firstRecordedDate.slice(0, 7)
+    : null;
+
+  const hasStartedInMonth = Boolean(
+    firstRecordedDate && firstRecordedDate <= monthEnd
   );
-  const workingDaysElapsed = countWorkingDaysInMonth(
-    year,
-    monthNum,
-    activeDays,
-    holidays,
-    upToDateStr
-  );
+  const effectiveMonthStart =
+    firstRecordedDate && firstRecordedDate > monthStart
+      ? firstRecordedDate
+      : monthStart;
+
+  const workingDaysInMonth = hasStartedInMonth
+    ? countWorkingDaysInMonth(
+        year,
+        monthNum,
+        activeDays,
+        holidays,
+        undefined,
+        effectiveMonthStart
+      )
+    : 0;
+  const workingDaysElapsed = hasStartedInMonth
+    ? countWorkingDaysInMonth(
+        year,
+        monthNum,
+        activeDays,
+        holidays,
+        upToDateStr,
+        effectiveMonthStart
+      )
+    : 0;
 
   // Kelompokkan log per employee_id
   const logsByEmployee = new Map<string, typeof monthLogs>();
@@ -256,11 +313,32 @@ export function computeMonthlyRecap(params: {
       }
     }
 
-    const absentDays = Math.max(0, workingDaysElapsed - presentDays);
+    const empFirstDate = firstAttendanceMap.get(emp.id) ?? null;
+    const empHasStarted = Boolean(
+      empFirstDate &&
+        empFirstDate <= monthEnd &&
+        (!upToDateStr || empFirstDate <= upToDateStr)
+    );
+    const empEffectiveStart =
+      empFirstDate && empFirstDate > monthStart ? empFirstDate : monthStart;
+    const empWorkingDaysElapsed = empHasStarted
+      ? countWorkingDaysInMonth(
+          year,
+          monthNum,
+          activeDays,
+          holidays,
+          upToDateStr,
+          empEffectiveStart
+        )
+      : 0;
+
+    const absentDays = Math.max(0, empWorkingDaysElapsed - presentDays);
     const attendanceRatePercent =
-      workingDaysElapsed > 0
-        ? Math.min(100, Math.round((presentDays / workingDaysElapsed) * 100))
-        : 0;
+      empWorkingDaysElapsed > 0
+        ? Math.min(100, Math.round((presentDays / empWorkingDaysElapsed) * 100))
+        : presentDays > 0
+          ? 100
+          : 0;
     const matchedOffice = officeByEmpId.get(emp.id) ?? null;
 
     return {
@@ -270,7 +348,8 @@ export function computeMonthlyRecap(params: {
       isActive: emp.is_active,
       officeId: matchedOffice?.officeId ?? null,
       officeName: matchedOffice?.officeName ?? null,
-      workingDaysElapsed,
+      firstAttendanceDate: empFirstDate,
+      workingDaysElapsed: empWorkingDaysElapsed,
       presentDays,
       completeDays,
       onTimeDays,
@@ -350,6 +429,10 @@ export function computeMonthlyRecap(params: {
         : allRows.filter((r) => r.officeId === selectedOffice);
 
   const totalEmployees = scopedRows.length;
+  const trackedRows = scopedRows.filter(
+    (r) => r.workingDaysElapsed > 0 || r.presentDays > 0
+  );
+  const trackedEmployees = trackedRows.length;
   const totalPresentDays = scopedRows.reduce((s, r) => s + r.presentDays, 0);
   const totalLateDays = scopedRows.reduce((s, r) => s + r.lateDays, 0);
   const totalLateMinutes = scopedRows.reduce(
@@ -362,15 +445,18 @@ export function computeMonthlyRecap(params: {
   );
   const totalAbsentDays = scopedRows.reduce((s, r) => s + r.absentDays, 0);
   const avgAttendanceRatePercent =
-    totalEmployees > 0
+    trackedEmployees > 0
       ? Math.round(
-          scopedRows.reduce((s, r) => s + r.attendanceRatePercent, 0) /
-            totalEmployees
+          trackedRows.reduce((s, r) => s + r.attendanceRatePercent, 0) /
+            trackedEmployees
         )
       : 0;
 
   return {
     month,
+    currentMonth: todayMonth,
+    firstRecordedDate,
+    firstRecordedMonth,
     workingDaysInMonth,
     workingDaysElapsed,
     holidaysInMonth,
@@ -378,6 +464,7 @@ export function computeMonthlyRecap(params: {
     offices,
     summary: {
       totalEmployees,
+      trackedEmployees,
       avgAttendanceRatePercent,
       totalPresentDays,
       totalLateDays,
@@ -398,6 +485,7 @@ export function generateMonthlyRecapCsv(
     'Nama Anggota',
     'Jabatan',
     'Kantor',
+    'Mulai Absen',
     'Hari Kerja',
     'Hadir',
     'Lengkap',
@@ -419,6 +507,7 @@ export function generateMonthlyRecapCsv(
         row.fullName,
         row.position || '-',
         row.officeName ?? 'Belum Ada Riwayat Lokasi',
+        row.firstAttendanceDate ?? '-',
         String(row.workingDaysElapsed),
         String(row.presentDays),
         String(row.completeDays),

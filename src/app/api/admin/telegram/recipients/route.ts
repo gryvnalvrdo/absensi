@@ -57,7 +57,7 @@ export async function POST(request: Request) {
   }
 
   try {
-    const config = await loadTelegramConfig();
+    const config = await loadTelegramConfig({ bypassCache: true });
     const nowIso = new Date().toISOString();
     const idx = config.recipients.findIndex(
       (r) => r.chatId === parsed.data.chatId
@@ -124,7 +124,7 @@ export async function PATCH(request: Request) {
   }
 
   try {
-    const config = await loadTelegramConfig();
+    const config = await loadTelegramConfig({ bypassCache: true });
     const idx = config.recipients.findIndex(
       (r) => r.chatId === parsed.data.chatId
     );
@@ -181,7 +181,7 @@ export async function DELETE(request: Request) {
   }
 
   try {
-    const config = await loadTelegramConfig();
+    const config = await loadTelegramConfig({ bypassCache: true });
     config.recipients = config.recipients.filter((r) => r.chatId !== chatId);
     if (!config.dismissedEnvIds.includes(chatId)) {
       config.dismissedEnvIds.push(chatId);

@@ -64,11 +64,10 @@ export async function GET(request: Request) {
       normalizeIndonesianTimezone(settings.timezone) ?? 'Asia/Makassar';
     const { searchParams } = new URL(request.url);
 
+    const todayDate = getLocalDateTimeParts(new Date(), defaultTimezone).dateStr;
     const rawDate = searchParams.get('date');
     const dateStr =
-      rawDate && /^\d{4}-\d{2}-\d{2}$/.test(rawDate)
-        ? rawDate
-        : getLocalDateTimeParts(new Date(), defaultTimezone).dateStr;
+      rawDate && /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : todayDate;
 
     const search = (searchParams.get('search') ?? '').trim().toLowerCase();
     const statusFilter = searchParams.get('status') ?? 'all';
@@ -452,7 +451,9 @@ export async function GET(request: Request) {
     return apiOk(
       {
         date: dateStr,
+        todayDate,
         defaultTimezone,
+        lateAfterTime: policy.lateAfterTime,
         holiday: findHolidayOnDate(dateStr, policy.holidays),
         selectedOffice: effectiveOfficeFilter,
         offices,

@@ -5,6 +5,7 @@ import {
   LOGIN_RATE_LIMIT_WINDOW_MS,
 } from '@/lib/constants';
 import { getAdminUsernameDomain } from '@/lib/security/adminAccount';
+import { primeAdminRoleCache } from '@/lib/security/authGuard';
 import { isSameOriginRequest } from '@/lib/security/originCheck';
 import { checkRateLimit } from '@/lib/security/rateLimit';
 import { createAdminSupabaseClient } from '@/lib/supabase/admin';
@@ -125,9 +126,12 @@ export async function POST(request: Request) {
       return apiError('Username / email atau kata sandi salah.', 401, NO_STORE);
     }
 
+    const adminName = (adminRecord.full_name as string) || 'Admin';
+    primeAdminRoleCache(data.user.id, adminName);
+
     return apiOk(
       {
-        adminName: (adminRecord.full_name as string) || 'Admin',
+        adminName,
       },
       200,
       NO_STORE

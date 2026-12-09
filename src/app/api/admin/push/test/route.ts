@@ -1,9 +1,12 @@
 import { z } from 'zod';
 import { apiError, apiOk } from '@/lib/apiResponse';
 import { loadAttendancePolicy } from '@/lib/attendance/policyStore';
+import { getTimezoneShortLabel } from '@/lib/date/timeHelper';
+import { normalizeIndonesianTimezone } from '@/lib/date/timezoneHelper';
 import { sendWebPushReminder } from '@/lib/push/pushStore';
 import { requireAdmin } from '@/lib/security/authGuard';
 import { isSameOriginRequest } from '@/lib/security/originCheck';
+import { fetchAppSettings } from '@/lib/supabase/settingsHelper';
 
 const testPushSchema = z.object({
   type: z.enum(['morning', 'evening']).default('morning'),
@@ -35,15 +38,20 @@ export async function POST(request: Request) {
   }
 
   try {
-    const policy = await loadAttendancePolicy();
+    const [settings, policy] = await Promise.all([
+      fetchAppSettings(),
+      loadAttendancePolicy(),
+    ]);
+    const tz = normalizeIndonesianTimezone(settings.timezone) ?? 'Asia/Makassar';
+    const tzLabel = getTimezoneShortLabel(tz);
     const isMorning = parsed.data.type === 'morning';
     const result = await sendWebPushReminder({
       title: isMorning
         ? `[Tes] Pengingat Absen Masuk — ${policy.companyName}`
         : `[Tes] Pengingat Absen Pulang — ${policy.companyName}`,
       body: isMorning
-        ? `Jangan lupa absen masuk sebelum pukul ${policy.lateAfterTime} WITA.`
-        : `Sudah pukul ${policy.checkOutStartTime} WITA. Silakan lakukan absen pulang.`,
+        ? `Jangan lupa absen masuk sebelum pukul ${policy.lateAfterTime} ${tzLabel}.`
+        : `Sudah pukul ${policy.checkOutStartTime} ${tzLabel}. Silakan lakukan absen pulang.`,
       url: '/',
       tag: 'absensi-test',
     });

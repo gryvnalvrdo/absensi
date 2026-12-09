@@ -154,7 +154,8 @@ export function countWorkingDaysInMonth(
   month1Based: number,
   activeDays: 'all' | 'mon_fri' | 'mon_sat',
   holidays: OfficeHoliday[],
-  upToDateStr?: string
+  upToDateStr?: string,
+  fromDateStr?: string
 ): number {
   if (
     !Number.isFinite(year) ||
@@ -173,6 +174,9 @@ export function countWorkingDaysInMonth(
   for (let day = 1; day <= daysInMonth; day += 1) {
     const dayPadded = String(day).padStart(2, '0');
     const dateStr = `${year}-${monthPadded}-${dayPadded}`;
+    if (fromDateStr && dateStr < fromDateStr) {
+      continue;
+    }
     if (upToDateStr && dateStr > upToDateStr) {
       break;
     }

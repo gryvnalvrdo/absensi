@@ -2,6 +2,7 @@ import 'server-only';
 
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { getSupabaseServiceRoleKey, getSupabaseUrl } from '@/lib/supabase/env';
+import { resilientSupabaseFetch } from '@/lib/supabase/resilientFetch';
 
 let adminClient: SupabaseClient | null = null;
 
@@ -27,6 +28,9 @@ export function createAdminSupabaseClient(): SupabaseClient {
     auth: {
       autoRefreshToken: false,
       persistSession: false,
+    },
+    global: {
+      fetch: resilientSupabaseFetch,
     },
   });
 

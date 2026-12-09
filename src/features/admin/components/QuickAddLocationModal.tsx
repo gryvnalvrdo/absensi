@@ -260,7 +260,7 @@ function QuickAddLocationForm({
             value={latitude}
             onChange={(e) => setLatitude(e.target.value)}
             placeholder="1.474830"
-            className="h-9 font-mono text-xs"
+            className="h-9 text-xs tabular-nums"
             required
           />
         </div>
@@ -275,7 +275,7 @@ function QuickAddLocationForm({
             value={longitude}
             onChange={(e) => setLongitude(e.target.value)}
             placeholder="124.842079"
-            className="h-9 font-mono text-xs"
+            className="h-9 text-xs tabular-nums"
             required
           />
         </div>

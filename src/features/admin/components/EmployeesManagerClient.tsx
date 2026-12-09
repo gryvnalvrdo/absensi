@@ -224,7 +224,7 @@ export function EmployeesManagerClient() {
       <div
         className={
           isCard
-            ? 'flex items-center gap-2'
+            ? 'grid grid-cols-2 gap-2'
             : 'inline-flex flex-wrap items-center justify-end gap-1.5'
         }
       >
@@ -236,7 +236,7 @@ export function EmployeesManagerClient() {
             setEditingEmployee(emp);
             setModalOpen(true);
           }}
-          className={isCard ? 'h-11 flex-1' : undefined}
+          className={isCard ? 'min-h-11 w-full' : undefined}
         >
           <Pencil className="mr-1 h-3.5 w-3.5" />
           Ubah
@@ -246,7 +246,7 @@ export function EmployeesManagerClient() {
           variant="outline"
           size="sm"
           onClick={() => void handleToggleActive(emp)}
-          className={isCard ? 'h-11 flex-1' : undefined}
+          className={isCard ? 'min-h-11 w-full' : undefined}
         >
           {emp.is_active ? (
             <>
@@ -269,7 +269,7 @@ export function EmployeesManagerClient() {
             title={`Putuskan HP terhubung untuk ${emp.full_name}`}
             className={cn(
               'text-amber-700 hover:bg-amber-50 hover:text-amber-900',
-              isCard && 'h-11 flex-1'
+              isCard && 'min-h-11 w-full'
             )}
           >
             <Smartphone className="mr-1 h-3.5 w-3.5" />
@@ -285,10 +285,11 @@ export function EmployeesManagerClient() {
           title={`Hapus ${emp.full_name}`}
           className={cn(
             'text-red-600 hover:bg-red-50 hover:text-red-700',
-            isCard && 'size-11'
+            isCard && (emp.has_bound_device ? 'min-h-11 w-full' : 'col-span-2 min-h-11 w-full')
           )}
         >
-          <Trash2 className="h-3.5 w-3.5" />
+          <Trash2 className={cn('h-3.5 w-3.5', isCard && 'mr-1.5')} />
+          {isCard ? 'Hapus' : null}
         </Button>
       </div>
     );
@@ -297,7 +298,7 @@ export function EmployeesManagerClient() {
   return (
     <div className="space-y-5">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <h1 className="text-2xl font-bold tracking-tight text-zinc-950">
+        <h1 className="text-xl font-bold tracking-tight text-zinc-950 sm:text-2xl">
           Data Anggota
         </h1>
         <Button
@@ -306,7 +307,7 @@ export function EmployeesManagerClient() {
             setEditingEmployee(null);
             setModalOpen(true);
           }}
-          className="h-9 self-start rounded-lg bg-[#18181B] px-3.5 text-xs font-semibold text-white hover:bg-zinc-800 sm:self-auto"
+          className="h-9 w-full rounded-lg bg-[#18181B] px-3.5 text-xs font-semibold text-white hover:bg-zinc-800 sm:w-auto"
         >
           <Plus className="mr-1.5 h-3.5 w-3.5" />
           Tambah Anggota
@@ -323,7 +324,7 @@ export function EmployeesManagerClient() {
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Cari nama atau jabatan..."
               aria-label="Cari nama atau jabatan"
-              className="h-8 border-zinc-200 bg-white pl-8 text-xs"
+              className="h-9 border-zinc-200 bg-white pl-8 text-base sm:h-8 sm:text-xs"
             />
           </div>
         </div>

@@ -59,7 +59,7 @@ export default function PrivateAdminLoginPage() {
               className="h-full w-full object-contain"
             />
           </div>
-          <h1 className="font-heading text-lg leading-snug font-bold text-zinc-950">
+          <h1 className="text-lg leading-snug font-bold text-zinc-950">
             Login Admin
           </h1>
         </CardHeader>

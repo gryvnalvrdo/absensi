@@ -128,7 +128,7 @@ export function verifyLocationToken(
     return null;
   }
 
-  if (payload.cookieHash && payload.cookieHash !== expectedCookieHash) {
+  if (payload.cookieHash !== expectedCookieHash) {
     return null;
   }
 
@@ -186,7 +186,7 @@ export function verifySessionProof(
     return null;
   }
 
-  if (payload.cookieHash && payload.cookieHash !== expected.cookieHash) {
+  if (payload.cookieHash !== expected.cookieHash) {
     return null;
   }
 

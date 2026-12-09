@@ -6,7 +6,7 @@ import {
   getAdminUsernameDomain,
   validateAndResolveAdminIdentifier,
 } from '@/lib/security/adminAccount';
-import { requireAdmin } from '@/lib/security/authGuard';
+import { invalidateAdminRoleCache, requireAdmin } from '@/lib/security/authGuard';
 import { isSameOriginRequest } from '@/lib/security/originCheck';
 import { checkRateLimit } from '@/lib/security/rateLimit';
 import { createAdminSupabaseClient } from '@/lib/supabase/admin';
@@ -41,7 +41,15 @@ export interface AdminAccountSummary {
   isCurrentUser: boolean;
 }
 
-export async function GET() {
+export async function GET(request: Request) {
+  if (!isSameOriginRequest(request)) {
+    return apiError(
+      'Permintaan tidak berasal dari domain aplikasi yang sah.',
+      403,
+      NO_STORE
+    );
+  }
+
   const auth = await requireAdmin();
   if (!auth.authorized) {
     return auth.response;
@@ -57,7 +65,10 @@ export async function GET() {
       adminClient.auth.admin.listUsers({ page: 1, perPage: 200 }),
     ]);
 
-    if (adminErr) {
+    if (adminErr || authRes.error) {
+      if (authRes.error) {
+        console.error('auth.admin.listUsers error:', authRes.error);
+      }
       return apiError('Gagal memuat daftar akun admin.', 500, NO_STORE);
     }
 
@@ -98,7 +109,7 @@ export async function POST(request: Request) {
     );
   }
 
-  const auth = await requireAdmin();
+  const auth = await requireAdmin({ strict: true });
   if (!auth.authorized) {
     return auth.response;
   }
@@ -196,6 +207,7 @@ export async function POST(request: Request) {
       isCurrentUser: false,
     };
 
+    invalidateAdminRoleCache();
     return apiOk({ account }, 201, NO_STORE);
   } catch (err) {
     console.error('POST /api/admin/accounts error:', err);
@@ -212,7 +224,7 @@ export async function DELETE(request: Request) {
     );
   }
 
-  const auth = await requireAdmin();
+  const auth = await requireAdmin({ strict: true });
   if (!auth.authorized) {
     return auth.response;
   }
@@ -276,6 +288,7 @@ export async function DELETE(request: Request) {
       console.error('auth.admin.deleteUser warning:', delAuthErr);
     }
 
+    invalidateAdminRoleCache(userId);
     return apiOk({ deletedUserId: userId }, 200, NO_STORE);
   } catch (err) {
     console.error('DELETE /api/admin/accounts error:', err);

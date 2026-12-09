@@ -39,6 +39,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import { SegmentedTabs } from '@/components/ui/segmented-tabs';
+import { SettingToggleRow, Switch } from '@/components/ui/switch';
 import { QuickAddAccountModal } from '@/features/admin/components/QuickAddAccountModal';
 import type {
   AttendancePolicyConfig,
@@ -678,7 +680,7 @@ export function SettingsManagerClient() {
     <div className="space-y-5">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h1 className="font-heading text-2xl font-bold tracking-[-0.02em] text-zinc-950">
+          <h1 className="text-xl font-bold tracking-tight text-zinc-950 sm:text-2xl">
             Pengaturan
           </h1>
           <p className="mt-0.5 text-xs text-zinc-500">
@@ -691,7 +693,7 @@ export function SettingsManagerClient() {
           type="button"
           disabled={loading || saving}
           onClick={() => void saveSettings()}
-          className="h-9 self-start rounded-lg bg-[#18181B] px-4 text-xs font-semibold text-white hover:bg-zinc-800 sm:self-auto"
+          className="h-9 w-full rounded-lg bg-[#18181B] px-4 text-xs font-semibold text-white hover:bg-zinc-800 sm:w-auto"
         >
           {saving ? (
             <>
@@ -707,37 +709,24 @@ export function SettingsManagerClient() {
         </Button>
       </div>
 
-      {/* 4-Tab Chunked Navigation (Miller's Law) */}
-      <div className="flex flex-wrap items-center gap-1 rounded-xl border border-zinc-200/90 bg-zinc-100/80 p-1">
-        {[
-          { id: 'general' as const, label: 'Umum & Jadwal', icon: Clock },
-          { id: 'locations' as const, label: 'Lokasi Kantor', icon: MapPin },
+      {/* 4-Tab Chunked Navigation (Konsisten Segmented Tabs) */}
+      <SegmentedTabs<'general' | 'locations' | 'notifications' | 'accounts'>
+        ariaLabel="Kategori pengaturan"
+        fullWidth
+        value={activeTab}
+        onChange={setActiveTab}
+        items={[
+          { value: 'general', label: 'Umum & Jadwal', icon: Clock },
+          { value: 'locations', label: 'Lokasi Kantor', icon: MapPin },
           {
-            id: 'notifications' as const,
+            value: 'notifications',
             label: 'Notifikasi & Keamanan',
+            shortLabel: 'Notifikasi',
             icon: Bell,
           },
-          { id: 'accounts' as const, label: 'Akun Admin', icon: ShieldCheck },
-        ].map((tab) => {
-          const Icon = tab.icon;
-          const active = activeTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setActiveTab(tab.id)}
-              className={`inline-flex h-8 flex-1 items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-medium whitespace-nowrap transition-colors sm:flex-none ${
-                active
-                  ? 'bg-white font-semibold text-zinc-950 shadow-xs'
-                  : 'text-zinc-600 hover:text-zinc-950'
-              }`}
-            >
-              <Icon className="h-3.5 w-3.5" />
-              {tab.label}
-            </button>
-          );
-        })}
-      </div>
+          { value: 'accounts', label: 'Akun Admin', icon: ShieldCheck },
+        ]}
+      />
 
       {notice && (
         <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs text-emerald-900">
@@ -778,7 +767,7 @@ export function SettingsManagerClient() {
           {activeTab === 'general' && (
             <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
               {/* 1. Identitas & Jam Absensi */}
-              <div className="space-y-4 rounded-2xl border border-zinc-200/90 bg-white p-5 shadow-[0_1px_2px_rgba(16,24,40,0.04)] lg:col-span-6">
+              <div className="space-y-4 rounded-2xl border border-zinc-200/90 bg-white p-4 shadow-[0_1px_2px_rgba(16,24,40,0.04)] sm:p-5 lg:col-span-6">
                 <h2 className="border-b border-zinc-100 pb-3 text-sm font-semibold text-zinc-950">
                   Identitas &amp; Jam Absensi
                 </h2>
@@ -795,29 +784,21 @@ export function SettingsManagerClient() {
                   value={companyName}
                   onChange={(e) => setCompanyName(e.target.value)}
                   placeholder="Absensi Karyawan"
-                  className="h-9 border-zinc-200 bg-white text-xs"
+                  className="h-9 border-zinc-200 bg-white text-base sm:text-xs"
                   required
                 />
               </div>
 
-              <div className="flex items-center justify-between rounded-lg border border-zinc-200/80 px-3 py-2.5">
-                <span className="text-xs font-medium text-zinc-800">
-                  Terapkan aturan jam kerja &amp; terlambat
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setEnforceSchedule((prev) => !prev)}
-                  className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
-                    enforceSchedule
-                      ? 'bg-[#18181B] text-white'
-                      : 'bg-zinc-100 text-zinc-500'
-                  }`}
-                >
-                  {enforceSchedule ? 'Aktif' : 'Nonaktif'}
-                </button>
-              </div>
+              <SettingToggleRow
+                label="Terapkan aturan jam kerja & terlambat"
+                description="Menandai keterlambatan dan menerapkan batas jam pulang."
+                checked={enforceSchedule}
+                onCheckedChange={setEnforceSchedule}
+                checkedLabel="Aktif"
+                uncheckedLabel="Nonaktif"
+              />
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div className="space-y-1.5">
                   <Label
                     htmlFor="late-after"
@@ -831,7 +812,7 @@ export function SettingsManagerClient() {
                     disabled={!enforceSchedule}
                     value={lateAfterTime}
                     onChange={(e) => setLateAfterTime(e.target.value)}
-                    className="h-9 border-zinc-200 bg-white text-xs"
+                    className="h-9 border-zinc-200 bg-white text-base sm:text-xs"
                     required
                   />
                 </div>
@@ -849,50 +830,34 @@ export function SettingsManagerClient() {
                     disabled={!enforceSchedule || !lockCheckOutBeforeStart}
                     value={checkOutStartTime}
                     onChange={(e) => setCheckOutStartTime(e.target.value)}
-                    className="h-9 border-zinc-200 bg-white text-xs"
+                    className="h-9 border-zinc-200 bg-white text-base sm:text-xs"
                     required
                   />
                 </div>
               </div>
 
-              <div className="flex items-center justify-between rounded-lg border border-zinc-200/80 px-3 py-2.5">
-                <span className="text-xs font-medium text-zinc-800">
-                  Kunci absen pulang sebelum jamnya
-                </span>
-                <button
-                  type="button"
-                  disabled={!enforceSchedule}
-                  onClick={() => setLockCheckOutBeforeStart((prev) => !prev)}
-                  className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
-                    enforceSchedule && lockCheckOutBeforeStart
-                      ? 'bg-[#18181B] text-white'
-                      : 'bg-zinc-100 text-zinc-500'
-                  }`}
-                >
-                  {lockCheckOutBeforeStart ? 'Dikunci' : 'Bebas'}
-                </button>
-              </div>
+              <SettingToggleRow
+                label="Kunci absen pulang sebelum jamnya"
+                description="Karyawan hanya bisa absen pulang setelah jam pulang mulai."
+                checked={lockCheckOutBeforeStart}
+                disabled={!enforceSchedule}
+                onCheckedChange={setLockCheckOutBeforeStart}
+                checkedLabel="Dikunci"
+                uncheckedLabel="Bebas"
+              />
 
-              <div className="flex items-center justify-between rounded-lg border border-zinc-200/80 px-3 py-2.5">
-                <span className="text-xs font-medium text-zinc-800">
-                  Batasi rentang jam absen masuk
-                </span>
-                <button
-                  type="button"
-                  disabled={!enforceSchedule}
-                  onClick={() => setLockCheckInWindow((prev) => !prev)}
-                  className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
-                    enforceSchedule && lockCheckInWindow
-                      ? 'bg-[#18181B] text-white'
-                      : 'bg-zinc-100 text-zinc-500'
-                  }`}
-                >
-                  {lockCheckInWindow ? 'Dibatasi' : 'Masuk Bebas'}
-                </button>
-              </div>
+              <SettingToggleRow
+                label="Batasi rentang jam absen masuk"
+                description="Jika nonaktif, absen masuk tetap terbuka sepanjang hari."
+                checked={lockCheckInWindow}
+                disabled={!enforceSchedule}
+                onCheckedChange={setLockCheckInWindow}
+                checkedLabel="Dibatasi"
+                uncheckedLabel="Masuk Bebas"
+              />
 
               {enforceSchedule && lockCheckInWindow && (
-                <div className="grid grid-cols-2 gap-3 rounded-lg bg-zinc-50 p-3">
+                <div className="grid grid-cols-1 gap-3 rounded-xl border border-zinc-200/70 bg-zinc-50 p-3 sm:grid-cols-2">
                   <div className="space-y-1.5">
                     <Label
                       htmlFor="checkin-start"
@@ -905,7 +870,7 @@ export function SettingsManagerClient() {
                       type="time"
                       value={checkInStartTime}
                       onChange={(e) => setCheckInStartTime(e.target.value)}
-                      className="h-9 border-zinc-200 bg-white text-xs"
+                      className="h-9 border-zinc-200 bg-white text-base sm:text-xs"
                       required
                     />
                   </div>
@@ -921,7 +886,7 @@ export function SettingsManagerClient() {
                       type="time"
                       value={checkInEndTime}
                       onChange={(e) => setCheckInEndTime(e.target.value)}
-                      className="h-9 border-zinc-200 bg-white text-xs"
+                      className="h-9 border-zinc-200 bg-white text-base sm:text-xs"
                       required
                     />
                   </div>
@@ -930,7 +895,7 @@ export function SettingsManagerClient() {
               </div>
 
               {/* Hari Libur & Tanggal Merah */}
-              <div className="space-y-4 rounded-2xl border border-zinc-200/90 bg-white p-5 shadow-[0_1px_2px_rgba(16,24,40,0.04)] lg:col-span-6">
+              <div className="space-y-4 rounded-2xl border border-zinc-200/90 bg-white p-4 shadow-[0_1px_2px_rgba(16,24,40,0.04)] sm:p-5 lg:col-span-6">
                 <div className="border-b border-zinc-100 pb-3">
                   <h2 className="flex items-center gap-2 text-sm font-semibold text-zinc-950">
                     <CalendarOff className="h-4 w-4 text-zinc-500" />
@@ -955,7 +920,7 @@ export function SettingsManagerClient() {
                       type="date"
                       value={newHolidayDate}
                       onChange={(e) => setNewHolidayDate(e.target.value)}
-                      className="h-9 border-zinc-200 bg-white text-xs"
+                      className="h-9 border-zinc-200 bg-white text-base sm:text-xs"
                     />
                   </div>
                   <div className="flex-1 space-y-1">
@@ -972,7 +937,7 @@ export function SettingsManagerClient() {
                       onChange={(e) => setNewHolidayName(e.target.value)}
                       placeholder="Contoh: Hari Natal / Cuti Bersama"
                       maxLength={80}
-                      className="h-9 border-zinc-200 bg-white text-xs"
+                      className="h-9 border-zinc-200 bg-white text-base sm:text-xs"
                     />
                   </div>
                   <Button
@@ -1023,7 +988,7 @@ export function SettingsManagerClient() {
 
           {activeTab === 'notifications' && (
             <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-              <div className="space-y-4 rounded-2xl border border-zinc-200/90 bg-white p-5 shadow-[0_1px_2px_rgba(16,24,40,0.04)] lg:col-span-6">
+              <div className="space-y-4 rounded-2xl border border-zinc-200/90 bg-white p-4 shadow-[0_1px_2px_rgba(16,24,40,0.04)] sm:p-5 lg:col-span-6">
                 <div className="flex items-center justify-between border-b border-zinc-100 pb-3">
                   <h2 className="flex items-center gap-2 text-sm font-semibold text-zinc-950">
                     <Bell className="h-4 w-4 text-zinc-500" />
@@ -1039,24 +1004,15 @@ export function SettingsManagerClient() {
                   pulang (serta otomatis berhenti saat tanggal merah).
                 </p>
 
-                <div className="flex items-center justify-between rounded-lg border border-zinc-200/80 px-3 py-2.5">
-                  <span className="text-xs font-medium text-zinc-800">
-                    Kirim pengingat pagi &amp; pulang ke HP karyawan
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setWebPushEnabled((prev) => !prev)}
-                    className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
-                      webPushEnabled
-                        ? 'bg-[#18181B] text-white'
-                        : 'bg-zinc-100 text-zinc-500'
-                    }`}
-                  >
-                    {webPushEnabled ? 'Aktif' : 'Nonaktif'}
-                  </button>
-                </div>
+                <SettingToggleRow
+                  label="Kirim pengingat pagi & pulang ke HP karyawan"
+                  checked={webPushEnabled}
+                  onCheckedChange={setWebPushEnabled}
+                  checkedLabel="Aktif"
+                  uncheckedLabel="Nonaktif"
+                />
 
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div className="space-y-1.5">
                     <Label
                       htmlFor="push-morning"
@@ -1070,7 +1026,7 @@ export function SettingsManagerClient() {
                       disabled={!webPushEnabled}
                       value={morningReminderTime}
                       onChange={(e) => setMorningReminderTime(e.target.value)}
-                      className="h-9 border-zinc-200 bg-white text-xs"
+                      className="h-9 border-zinc-200 bg-white text-base sm:text-xs"
                       required
                     />
                   </div>
@@ -1087,7 +1043,7 @@ export function SettingsManagerClient() {
                       disabled={!webPushEnabled}
                       value={eveningReminderTime}
                       onChange={(e) => setEveningReminderTime(e.target.value)}
-                      className="h-9 border-zinc-200 bg-white text-xs"
+                      className="h-9 border-zinc-200 bg-white text-base sm:text-xs"
                       required
                     />
                   </div>
@@ -1127,29 +1083,19 @@ export function SettingsManagerClient() {
                 </div>
               </div>
 
-              <div className="space-y-4 rounded-2xl border border-zinc-200/90 bg-white p-5 shadow-[0_1px_2px_rgba(16,24,40,0.04)] lg:col-span-6">
+              <div className="space-y-4 rounded-2xl border border-zinc-200/90 bg-white p-4 shadow-[0_1px_2px_rgba(16,24,40,0.04)] sm:p-5 lg:col-span-6">
                 <h2 className="border-b border-zinc-100 pb-3 text-sm font-semibold text-zinc-950">
                   Keamanan &amp; Penyimpanan
                 </h2>
 
-                <div className="flex items-center justify-between rounded-lg border border-zinc-200/80 px-3 py-2.5">
-                  <span className="text-xs font-medium text-zinc-800">
-                    Kunci 1 perangkat per orang per hari
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setEnforceSingleDevicePerDay((prev) => !prev)
-                    }
-                    className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
-                      enforceSingleDevicePerDay
-                        ? 'bg-[#18181B] text-white'
-                        : 'bg-zinc-100 text-zinc-500'
-                    }`}
-                  >
-                    {enforceSingleDevicePerDay ? 'Aktif' : 'Nonaktif'}
-                  </button>
-                </div>
+                <SettingToggleRow
+                  label="Kunci 1 perangkat per orang per hari"
+                  description="Mencegah titip absen dari HP yang sama dalam satu hari."
+                  checked={enforceSingleDevicePerDay}
+                  onCheckedChange={setEnforceSingleDevicePerDay}
+                  checkedLabel="Aktif"
+                  uncheckedLabel="Nonaktif"
+                />
 
                 <div className="space-y-1.5">
                   <Label className="text-xs font-medium text-zinc-600">
@@ -1163,8 +1109,12 @@ export function SettingsManagerClient() {
                       }
                     }}
                   >
-                    <SelectTrigger className="h-9 border-zinc-200 bg-white text-xs">
-                      <SelectValue />
+                    <SelectTrigger className="h-9 w-full border-zinc-200 bg-white text-xs">
+                      <SelectValue>
+                        {photoRetentionDays === 0
+                          ? 'Nonaktif (Simpan Selamanya)'
+                          : `${photoRetentionDays} Hari`}
+                      </SelectValue>
                     </SelectTrigger>
                     <SelectContent>
                       <SelectItem value="30">30 Hari</SelectItem>
@@ -1183,7 +1133,7 @@ export function SettingsManagerClient() {
 
           {/* 3. Lokasi Kantor (Geofencing) */}
           {activeTab === 'locations' && (
-            <div className="space-y-4 rounded-2xl border border-zinc-200/90 bg-white p-5 shadow-[0_1px_2px_rgba(16,24,40,0.04)]">
+            <div className="space-y-4 rounded-2xl border border-zinc-200/90 bg-white p-4 shadow-[0_1px_2px_rgba(16,24,40,0.04)] sm:p-5">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-100 pb-3">
               <div className="flex items-center gap-2">
                 <MapPin className="h-4 w-4 text-zinc-500" />
@@ -1191,18 +1141,21 @@ export function SettingsManagerClient() {
                   Lokasi Kantor (Geofencing)
                 </h2>
               </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setEnforceGeofence((prev) => !prev)}
-                  className={`rounded-full px-3 py-1 text-[11px] font-semibold ${
-                    enforceGeofence
-                      ? 'bg-[#18181B] text-white'
-                      : 'bg-zinc-100 text-zinc-500'
-                  }`}
-                >
-                  {enforceGeofence ? 'Geofence Aktif' : 'Bebas Lokasi'}
-                </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="inline-flex cursor-pointer items-center gap-2.5 rounded-lg border border-zinc-200 bg-zinc-50/70 px-3 py-1.5 transition-colors hover:border-zinc-300 hover:bg-zinc-100/70 select-none">
+                  <span
+                    className={`text-xs font-medium ${
+                      enforceGeofence ? 'text-zinc-900' : 'text-zinc-500'
+                    }`}
+                  >
+                    {enforceGeofence ? 'Geofence Aktif' : 'Bebas Lokasi'}
+                  </span>
+                  <Switch
+                    size="sm"
+                    checked={enforceGeofence}
+                    onCheckedChange={setEnforceGeofence}
+                  />
+                </label>
                 <Button
                   type="button"
                   variant="outline"
@@ -1229,23 +1182,26 @@ export function SettingsManagerClient() {
                         updateOffice(idx, { name: e.target.value })
                       }
                       aria-label={`Nama kantor ${idx + 1}`}
-                      className="h-8 border-zinc-200 bg-white text-xs font-semibold"
+                      className="h-8 border-zinc-200 bg-white text-base font-semibold sm:text-xs"
                       required
                     />
                     <div className="flex shrink-0 items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          updateOffice(idx, { enabled: !office.enabled })
-                        }
-                        className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
-                          office.enabled
-                            ? 'bg-emerald-600 text-white'
-                            : 'bg-zinc-200 text-zinc-600'
-                        }`}
-                      >
-                        {office.enabled ? 'Aktif' : 'Off'}
-                      </button>
+                      <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-zinc-200 bg-white px-2.5 py-1 transition-colors hover:border-zinc-300 select-none">
+                        <span
+                          className={`text-[11px] font-medium ${
+                            office.enabled ? 'text-zinc-900' : 'text-zinc-400'
+                          }`}
+                        >
+                          {office.enabled ? 'Aktif' : 'Nonaktif'}
+                        </span>
+                        <Switch
+                          size="sm"
+                          checked={office.enabled}
+                          onCheckedChange={(checked) =>
+                            updateOffice(idx, { enabled: checked })
+                          }
+                        />
+                      </label>
                       {officeLocations.length > 1 && (
                         <button
                           type="button"
@@ -1259,7 +1215,7 @@ export function SettingsManagerClient() {
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-3 gap-2">
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                     <div className="space-y-1">
                       <Label className="text-[11px] text-zinc-500">
                         Latitude
@@ -1274,7 +1230,7 @@ export function SettingsManagerClient() {
                             updateOffice(idx, { latitude: v });
                           }
                         }}
-                        className="h-8 border-zinc-200 bg-white font-mono text-xs"
+                        className="h-8 border-zinc-200 bg-white text-base tabular-nums sm:text-xs"
                         required
                       />
                     </div>
@@ -1292,7 +1248,7 @@ export function SettingsManagerClient() {
                             updateOffice(idx, { longitude: v });
                           }
                         }}
-                        className="h-8 border-zinc-200 bg-white font-mono text-xs"
+                        className="h-8 border-zinc-200 bg-white text-base tabular-nums sm:text-xs"
                         required
                       />
                     </div>
@@ -1311,7 +1267,7 @@ export function SettingsManagerClient() {
                             updateOffice(idx, { radiusMeters: v });
                           }
                         }}
-                        className="h-8 border-zinc-200 bg-white text-xs"
+                        className="h-8 border-zinc-200 bg-white text-base tabular-nums sm:text-xs"
                         required
                       />
                     </div>
@@ -1358,7 +1314,7 @@ export function SettingsManagerClient() {
                         )
                       }
                       placeholder="https://www.google.com/maps?q=... atau maps.app.goo.gl/..."
-                      className="h-8 border-zinc-200 bg-white text-[11px]"
+                      className="h-8 border-zinc-200 bg-white text-base sm:text-[11px]"
                     />
                     {resolvingIdx === idx ? (
                       <p className="inline-flex items-center gap-1 text-[10px] text-zinc-500">
@@ -1412,7 +1368,7 @@ export function SettingsManagerClient() {
                         setMaxGpsAccuracyMeters(v);
                       }
                     }}
-                    className="h-8 w-24 border-zinc-200 bg-white text-xs"
+                    className="h-8 w-24 border-zinc-200 bg-white text-base tabular-nums sm:text-xs"
                     required
                   />
                 </div>
@@ -1441,7 +1397,7 @@ export function SettingsManagerClient() {
 
           {/* 4. Akun Pengelola (Admin) */}
           {activeTab === 'accounts' && (
-            <div className="space-y-4 rounded-2xl border border-zinc-200/90 bg-white p-5 shadow-[0_1px_2px_rgba(16,24,40,0.04)]">
+            <div className="space-y-4 rounded-2xl border border-zinc-200/90 bg-white p-4 shadow-[0_1px_2px_rgba(16,24,40,0.04)] sm:p-5">
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-100 pb-3">
                 <div className="flex items-center gap-2">
                   <ShieldCheck className="h-4 w-4 text-zinc-500" />
@@ -1498,7 +1454,7 @@ export function SettingsManagerClient() {
                           </Badge>
                         )}
                       </div>
-                      <p className="truncate font-mono text-[11px] text-zinc-500">
+                      <p className="truncate text-[11px] text-zinc-500">
                         {acc.username
                           ? `username: ${acc.username} (${acc.email})`
                           : acc.email}

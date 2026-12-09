@@ -56,7 +56,15 @@ async function buildConfigPayload() {
   };
 }
 
-export async function GET() {
+export async function GET(request: Request) {
+  if (!isSameOriginRequest(request)) {
+    return apiError(
+      'Permintaan tidak berasal dari domain aplikasi yang sah.',
+      403,
+      { 'Cache-Control': 'private, no-store' }
+    );
+  }
+
   const auth = await requireAdmin();
   if (!auth.authorized) {
     return auth.response;
@@ -101,7 +109,7 @@ export async function PUT(request: Request) {
   }
 
   try {
-    const current = await loadTelegramConfig();
+    const current = await loadTelegramConfig({ bypassCache: true });
     const now = new Date();
     const { dateStr: todayStr, timeSeconds } = getLocalDateTimeParts(
       now,

@@ -13,6 +13,7 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { SegmentedTabs } from '@/components/ui/segmented-tabs';
 import type { ApiResponse, EmployeeAdmin } from '@/types/attendance';
 
 export type AccountCreationKind = 'employee' | 'admin';
@@ -114,38 +115,27 @@ function QuickAddAccountBody({
 
   return (
     <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
-      <div className="grid grid-cols-2 gap-1 rounded-xl bg-zinc-100 p-1">
-        <button
-          type="button"
-          onClick={() => {
-            setTab('employee');
-            setError(null);
-          }}
-          className={`flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-semibold transition-colors ${
-            tab === 'employee'
-              ? 'bg-white text-zinc-950 shadow-xs'
-              : 'text-zinc-600 hover:text-zinc-950'
-          }`}
-        >
-          <UserPlus className="h-3.5 w-3.5" />
-          Anggota (Karyawan)
-        </button>
-        <button
-          type="button"
-          onClick={() => {
-            setTab('admin');
-            setError(null);
-          }}
-          className={`flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-semibold transition-colors ${
-            tab === 'admin'
-              ? 'bg-white text-zinc-950 shadow-xs'
-              : 'text-zinc-600 hover:text-zinc-950'
-          }`}
-        >
-          <ShieldPlus className="h-3.5 w-3.5" />
-          Akun Admin
-        </button>
-      </div>
+      <SegmentedTabs<AccountCreationKind>
+        ariaLabel="Jenis akun baru"
+        fullWidth
+        value={tab}
+        onChange={(nextTab) => {
+          setTab(nextTab);
+          setError(null);
+        }}
+        items={[
+          {
+            value: 'employee',
+            label: 'Anggota (Karyawan)',
+            icon: UserPlus,
+          },
+          {
+            value: 'admin',
+            label: 'Akun Admin',
+            icon: ShieldPlus,
+          },
+        ]}
+      />
 
       {tab === 'employee' ? (
         <div className="space-y-3">

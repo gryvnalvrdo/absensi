@@ -6,6 +6,7 @@ import {
   hasActualCheckIn,
   isCheckOutOnlyLog,
 } from '@/lib/attendance/dailyState';
+import { invalidateFirstAttendanceCache } from '@/lib/attendance/monthlyRecapServer';
 import { parseClockToSeconds } from '@/lib/attendance/policyConfig';
 import { buildIsoTimestampInTimezone } from '@/lib/attendance/scheduleWindow';
 import { getLocalDateTimeParts } from '@/lib/date/timeHelper';
@@ -151,6 +152,7 @@ export async function POST(request: Request) {
       }
     }
 
+    invalidateFirstAttendanceCache();
     after(() =>
       broadcastAttendanceChange({ date: attendanceDate, source: 'check_in' })
     );

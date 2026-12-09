@@ -4,6 +4,7 @@ import { useState } from 'react';
 import {
   AlertTriangle,
   Camera,
+  Clock,
   ExternalLink,
   Loader2,
   RotateCcw,
@@ -43,6 +44,7 @@ interface PhotoPreviewModalProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onResetCheckOut?: (logId: string) => Promise<void>;
+  onOverrideTime?: () => void;
 }
 
 function ResetCheckOutButton({
@@ -178,6 +180,7 @@ export function PhotoPreviewModal({
   open,
   onOpenChange,
   onResetCheckOut,
+  onOverrideTime,
 }: PhotoPreviewModalProps) {
   if (!log) return null;
 
@@ -222,13 +225,25 @@ export function PhotoPreviewModal({
               </div>
             ) : (
               <>
-                <div className="flex items-center justify-between text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                   <span className="text-zinc-500">
                     Jam Masuk:{' '}
                     <strong className="text-zinc-950 tabular-nums">
                       {formatTimeId(log.check_in_at, checkInTimezone)}
                     </strong>
                   </span>
+                  {onOverrideTime && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={onOverrideTime}
+                      className="h-7 border-zinc-200 px-2.5 text-xs text-zinc-700 hover:bg-zinc-50 hover:text-zinc-950"
+                    >
+                      <Clock className="mr-1 h-3 w-3" />
+                      Ubah Jam
+                    </Button>
+                  )}
                 </div>
 
                 {log.check_in_photo_url ? (
@@ -241,13 +256,17 @@ export function PhotoPreviewModal({
                     <p className="font-semibold text-zinc-800">
                       Diabsenkan oleh Admin tanpa foto
                     </p>
-                    {log.admin_note && (
-                      <p className="mt-1 text-zinc-500">{log.admin_note}</p>
-                    )}
                   </div>
                 ) : (
                   <div className="rounded-xl border border-dashed border-zinc-200 bg-zinc-50 p-6 text-center text-xs text-zinc-500">
                     Tidak ada foto masuk.
+                  </div>
+                )}
+
+                {log.admin_note && (
+                  <div className="rounded-xl border border-zinc-200/80 bg-zinc-50 px-3 py-2 text-xs text-zinc-700">
+                    <span className="font-semibold text-zinc-900">Catatan Admin: </span>
+                    <span>{log.admin_note}</span>
                   </div>
                 )}
 
@@ -294,7 +313,7 @@ export function PhotoPreviewModal({
                       {log.check_in_latitude !== null &&
                         log.check_in_longitude !== null && (
                           <p className="mt-1 flex flex-wrap items-center gap-2 pl-5">
-                            <span className="font-mono text-xs text-zinc-600">
+                            <span className="text-xs tabular-nums text-zinc-600">
                               {log.check_in_dms ??
                                 `${log.check_in_latitude.toFixed(6)}, ${log.check_in_longitude.toFixed(6)}`}
                               {log.check_in_gps_accuracy !== null
@@ -393,7 +412,7 @@ export function PhotoPreviewModal({
                     {log.check_out_latitude !== null &&
                       log.check_out_longitude !== null && (
                         <p className="mt-1 flex flex-wrap items-center gap-2 pl-5">
-                          <span className="font-mono text-xs text-zinc-600">
+                          <span className="text-xs tabular-nums text-zinc-600">
                             {log.check_out_dms ??
                               `${log.check_out_latitude.toFixed(6)}, ${log.check_out_longitude.toFixed(6)}`}
                             {log.check_out_gps_accuracy !== null

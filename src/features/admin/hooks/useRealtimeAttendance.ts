@@ -23,7 +23,8 @@ interface PulseResponse {
   serverNow: string;
 }
 
-const PULSE_INTERVAL_MS = 12_000;
+const POLLING_PULSE_INTERVAL_MS = 15_000;
+const LIVE_SAFETY_PULSE_INTERVAL_MS = 60_000;
 const DEBOUNCE_REFRESH_MS = 350;
 
 export function useRealtimeAttendance({
@@ -38,6 +39,7 @@ export function useRealtimeAttendance({
 
   const onChangeRef = useRef(onChangeDetected);
   const activeDateRef = useRef(activeDate);
+  const connectionStateRef = useRef<RealtimeConnectionState>('connecting');
 
   useEffect(() => {
     onChangeRef.current = onChangeDetected;
@@ -46,6 +48,8 @@ export function useRealtimeAttendance({
 
   const lastFingerprintRef = useRef<string | null>(null);
   const debounceTimerRef = useRef<number | null>(null);
+  const inFlightRef = useRef(false);
+  const lastPulseAtRef = useRef(0);
 
   const scheduleRefresh = useCallback((source: 'realtime' | 'pulse') => {
     if (debounceTimerRef.current !== null) {
@@ -65,7 +69,13 @@ export function useRealtimeAttendance({
     if (!enabled) return;
 
     let cancelled = false;
+    let stopped = false;
     let cleanupChannel: (() => void) | undefined;
+
+    const updateState = (next: RealtimeConnectionState) => {
+      connectionStateRef.current = next;
+      setConnectionState(next);
+    };
 
     try {
       const supabase = createBrowserSupabaseClient();
@@ -87,15 +97,15 @@ export function useRealtimeAttendance({
         .subscribe((status) => {
           if (cancelled) return;
           if (status === 'SUBSCRIBED') {
-            setConnectionState('live');
+            updateState('live');
           } else if (
             status === 'CHANNEL_ERROR' ||
             status === 'TIMED_OUT' ||
             status === 'CLOSED'
           ) {
-            setConnectionState('polling');
+            updateState('polling');
           } else {
-            setConnectionState('connecting');
+            updateState('connecting');
           }
         });
 
@@ -105,21 +115,43 @@ export function useRealtimeAttendance({
     } catch {
       window.setTimeout(() => {
         if (!cancelled) {
-          setConnectionState('polling');
+          updateState('polling');
         }
       }, 0);
     }
 
-    const checkPulse = async () => {
-      if (cancelled || document.visibilityState !== 'visible') {
+    const checkPulse = async (force = false) => {
+      if (
+        cancelled ||
+        stopped ||
+        inFlightRef.current ||
+        document.visibilityState !== 'visible'
+      ) {
         return;
       }
+
+      const now = Date.now();
+      const minGap =
+        connectionStateRef.current === 'live'
+          ? LIVE_SAFETY_PULSE_INTERVAL_MS
+          : POLLING_PULSE_INTERVAL_MS;
+      if (!force && now - lastPulseAtRef.current < minGap) {
+        return;
+      }
+
+      inFlightRef.current = true;
+      lastPulseAtRef.current = now;
+
       try {
         const current = activeDateRef.current;
         const query = current ? `?date=${encodeURIComponent(current)}` : '';
         const res = await fetch(`/api/admin/logs/pulse${query}`, {
           cache: 'no-store',
         });
+        if (res.status === 401) {
+          stopped = true;
+          return;
+        }
         if (!res.ok) return;
         const json = (await res.json()) as ApiResponse<PulseResponse>;
         if (!json.success || !json.data) return;
@@ -134,17 +166,21 @@ export function useRealtimeAttendance({
         lastFingerprintRef.current = nextFingerprint;
       } catch {
         // Abaikan error jaringan sesaat saat memeriksa pulse
+      } finally {
+        inFlightRef.current = false;
       }
     };
 
-    void checkPulse();
     const interval = window.setInterval(() => {
-      void checkPulse();
-    }, PULSE_INTERVAL_MS);
+      void checkPulse(false);
+    }, POLLING_PULSE_INTERVAL_MS);
 
     const handleVisibility = () => {
       if (document.visibilityState === 'visible') {
-        void checkPulse();
+        const elapsed = Date.now() - lastPulseAtRef.current;
+        if (elapsed >= POLLING_PULSE_INTERVAL_MS) {
+          void checkPulse(true);
+        }
       }
     };
     document.addEventListener('visibilitychange', handleVisibility);

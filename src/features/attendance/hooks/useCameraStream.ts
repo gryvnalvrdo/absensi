@@ -20,21 +20,25 @@ export interface CameraStreamResult {
   stopCamera: () => void;
 }
 
+function stopStreamTracks(stream: MediaStream | null) {
+  if (!stream) return;
+  for (const track of stream.getTracks()) {
+    track.stop();
+  }
+}
+
 export function useCameraStream(enabled: boolean): CameraStreamResult {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const attemptSeqRef = useRef(0);
   const [state, setState] = useState<CameraState>('idle');
   const [cameraLabel, setCameraLabel] = useState<string>('');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const stopCamera = useCallback(() => {
-    const stream = streamRef.current;
-    if (stream) {
-      for (const track of stream.getTracks()) {
-        track.stop();
-      }
-      streamRef.current = null;
-    }
+    attemptSeqRef.current += 1;
+    stopStreamTracks(streamRef.current);
+    streamRef.current = null;
 
     if (videoRef.current) {
       videoRef.current.srcObject = null;
@@ -56,13 +60,9 @@ export function useCameraStream(enabled: boolean): CameraStreamResult {
       return;
     }
 
-    const prevStream = streamRef.current;
-    if (prevStream) {
-      for (const track of prevStream.getTracks()) {
-        track.stop();
-      }
-      streamRef.current = null;
-    }
+    const seq = ++attemptSeqRef.current;
+    stopStreamTracks(streamRef.current);
+    streamRef.current = null;
 
     setState('starting');
     setErrorMessage(null);
@@ -76,6 +76,11 @@ export function useCameraStream(enabled: boolean): CameraStreamResult {
         },
         audio: false,
       });
+
+      if (seq !== attemptSeqRef.current) {
+        stopStreamTracks(stream);
+        return;
+      }
 
       streamRef.current = stream;
       const videoTrack = stream.getVideoTracks()[0];
@@ -96,19 +101,29 @@ export function useCameraStream(enabled: boolean): CameraStreamResult {
             window.setTimeout(onReady, 500);
           });
         }
+        if (seq !== attemptSeqRef.current) {
+          stopStreamTracks(stream);
+          streamRef.current = null;
+          return;
+        }
         await videoEl.play().catch(() => undefined);
+      }
+
+      if (seq !== attemptSeqRef.current) {
+        stopStreamTracks(stream);
+        streamRef.current = null;
+        return;
       }
 
       setState('live');
       setErrorMessage(null);
     } catch (err) {
-      const errStream = streamRef.current;
-      if (errStream) {
-        for (const track of errStream.getTracks()) {
-          track.stop();
-        }
-        streamRef.current = null;
+      if (seq !== attemptSeqRef.current) {
+        return;
       }
+
+      stopStreamTracks(streamRef.current);
+      streamRef.current = null;
 
       const errorName = err instanceof Error ? err.name : '';
 
@@ -151,13 +166,9 @@ export function useCameraStream(enabled: boolean): CameraStreamResult {
 
     return () => {
       window.clearTimeout(timer);
-      const stream = streamRef.current;
-      if (stream) {
-        for (const track of stream.getTracks()) {
-          track.stop();
-        }
-        streamRef.current = null;
-      }
+      attemptSeqRef.current += 1;
+      stopStreamTracks(streamRef.current);
+      streamRef.current = null;
     };
   }, [enabled, startCamera, stopCamera]);
 

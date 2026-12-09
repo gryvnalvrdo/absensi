@@ -212,7 +212,7 @@ export function AttendanceSuccessCard({
               </p>
             )}
             {displayDms && (
-              <p className="font-mono text-xs text-zinc-500">
+              <p className="text-xs tabular-nums text-zinc-500">
                 {displayDms}
               </p>
             )}

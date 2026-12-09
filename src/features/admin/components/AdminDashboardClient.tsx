@@ -2,9 +2,11 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Calendar,
   CalendarOff,
   ChevronLeft,
   ChevronRight,
+  Clock,
   Download,
   Loader2,
   MapPin,
@@ -14,6 +16,7 @@ import {
   UserPlus,
 } from 'lucide-react';
 import { LoadingSpinner } from '@/components/shared/LoadingSpinner';
+import { LatenessBadge } from '@/components/shared/StatusBadge';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -32,13 +35,18 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import { SegmentedTabs, type SegmentedTabItem } from '@/components/ui/segmented-tabs';
 import { AttendanceTable } from '@/features/admin/components/AttendanceTable';
 import { PhotoPreviewModal } from '@/features/admin/components/PhotoPreviewModal';
 import { QuickAddAccountModal } from '@/features/admin/components/QuickAddAccountModal';
 import { QuickAddLocationModal } from '@/features/admin/components/QuickAddLocationModal';
-import { StatsCards } from '@/features/admin/components/StatsCards';
 import { useRealtimeAttendance } from '@/features/admin/hooks/useRealtimeAttendance';
-import { formatDateId } from '@/lib/date/timeHelper';
+import { parseClockToSeconds } from '@/lib/attendance/policyConfig';
+import {
+  formatDateId,
+  formatShortDateId,
+  formatTimeId,
+} from '@/lib/date/timeHelper';
 import type {
   AdminDailyStats,
   AdminOfficeFilterOption,
@@ -49,7 +57,9 @@ import type {
 
 interface LogsPayload {
   date: string;
+  todayDate?: string;
   defaultTimezone: string;
+  lateAfterTime?: string;
   holiday?: { date: string; name: string } | null;
   selectedOffice?: string;
   offices?: AdminOfficeFilterOption[];
@@ -99,6 +109,14 @@ export function AdminDashboardClient() {
   const [manualTime, setManualTime] = useState('09:00');
   const [manualNote, setManualNote] = useState('');
   const [manualSubmitting, setManualSubmitting] = useState(false);
+
+  const [overrideTarget, setOverrideTarget] =
+    useState<DailyAttendanceRow | null>(null);
+  const [overrideCheckInTime, setOverrideCheckInTime] = useState('09:00');
+  const [overrideCheckOutTime, setOverrideCheckOutTime] = useState('');
+  const [overrideNote, setOverrideNote] = useState('');
+  const [overrideSubmitting, setOverrideSubmitting] = useState(false);
+  const [overrideError, setOverrideError] = useState<string | null>(null);
 
   const previousVersionsRef = useRef<Map<string, string>>(new Map());
   const highlightTimeoutRef = useRef<number | null>(null);
@@ -263,22 +281,63 @@ export function AdminDashboardClient() {
     ? formatDateId(`${activeDateStr}T12:00:00Z`, 'UTC')
     : '';
 
-  const filterTabs = [
+  const attendedCount = data
+    ? data.stats.completeCount +
+      data.stats.checkInOnlyCount +
+      data.stats.checkOutOnlyCount
+    : 0;
+  const totalRowsInScope = data ? attendedCount + data.stats.absentCount : 0;
+  const attendancePct =
+    data && data.stats.totalActiveEmployees > 0
+      ? Math.round((attendedCount / data.stats.totalActiveEmployees) * 100)
+      : 0;
+
+  const lateAfterTime = data?.lateAfterTime ?? '09:00';
+  const hasCheckOutOnly = Boolean(data && data.stats.checkOutOnlyCount > 0);
+  const filterTabs: SegmentedTabItem<string>[] = [
     {
       value: 'all',
-      label: `Semua (${data?.stats.totalActiveEmployees ?? 0})`,
+      label: 'Semua',
+      count: totalRowsInScope,
+      mobileSpanFull: !hasCheckOutOnly,
     },
-    { value: 'late', label: `Terlambat (${data?.stats.lateCount ?? 0})` },
-    { value: 'complete', label: 'Lengkap' },
-    { value: 'check_in_only', label: 'Sudah Masuk' },
-    ...(data && data.stats.checkOutOnlyCount > 0
-      ? [{ value: 'check_out_only', label: 'Pulang Saja' }]
+    { value: 'complete', label: 'Lengkap', count: data?.stats.completeCount ?? 0 },
+    {
+      value: 'check_in_only',
+      label: 'Belum Pulang',
+      count: data?.stats.checkInOnlyCount ?? 0,
+    },
+    { value: 'late', label: 'Terlambat', count: data?.stats.lateCount ?? 0 },
+    ...(hasCheckOutOnly
+      ? [
+          {
+            value: 'check_out_only',
+            label: 'Pulang Saja',
+            count: data!.stats.checkOutOnlyCount,
+          },
+        ]
       : []),
-    { value: 'absent', label: 'Belum Absen' },
+    { value: 'absent', label: 'Belum Absen', count: data?.stats.absentCount ?? 0 },
   ];
 
-  const selectedStatusLabel =
-    filterTabs.find((opt) => opt.value === statusFilter)?.label ?? 'Semua';
+  const totalOfficePresent =
+    data?.offices?.reduce((sum, opt) => sum + opt.presentCount, 0) ?? 0;
+  const totalOfficeTotal =
+    data?.offices?.reduce((sum, opt) => sum + opt.totalCount, 0) ?? 0;
+  const selectedOfficeObj = data?.offices?.find((o) => o.id === officeFilter);
+  const selectedOfficeLabel = selectedOfficeObj
+    ? `${selectedOfficeObj.name} (${selectedOfficeObj.presentCount}/${selectedOfficeObj.totalCount})`
+    : `Semua Kantor (${totalOfficePresent}/${totalOfficeTotal})`;
+  const selectedOfficeMobileLabel = selectedOfficeObj
+    ? selectedOfficeObj.name
+    : 'Semua Kantor';
+
+  const selectedStatusTab =
+    filterTabs.find((tab) => tab.value === statusFilter) ?? filterTabs[0]!;
+  const selectedStatusLabel = `${selectedStatusTab.label} (${selectedStatusTab.count ?? 0})`;
+  const isViewingToday = Boolean(
+    !activeDateStr || (data?.todayDate && activeDateStr === data.todayDate)
+  );
 
   const visibleRows = useMemo(() => {
     const rows = data?.rows ?? [];
@@ -326,6 +385,77 @@ export function AdminDashboardClient() {
     setManualNote('');
   };
 
+  const handleOpenOverrideTime = (row: DailyAttendanceRow) => {
+    if (!row.log || row.completion_status === 'check_out_only') return;
+    const inTz = row.check_in_timezone ?? fallbackTz;
+    const outTz = row.check_out_timezone ?? inTz;
+    const currentIn = formatTimeId(row.log.check_in_at, inTz, false);
+    const currentOut = row.log.check_out_at
+      ? formatTimeId(row.log.check_out_at, outTz, false)
+      : '';
+    setOverrideTarget(row);
+    setOverrideCheckInTime(currentIn !== '-' ? currentIn : lateAfterTime);
+    setOverrideCheckOutTime(currentOut !== '-' ? currentOut : '');
+    setOverrideNote('');
+    setOverrideError(null);
+  };
+
+  const handleSubmitOverrideTime = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!overrideTarget?.log) return;
+    setOverrideSubmitting(true);
+    setOverrideError(null);
+    setActionNotice(null);
+    try {
+      const res = await fetch('/api/admin/logs/override-time', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          logId: overrideTarget.log.id,
+          checkInTime: overrideCheckInTime,
+          checkOutTime: overrideTarget.log.check_out_at
+            ? overrideCheckOutTime || undefined
+            : undefined,
+          adminNote: overrideNote.trim() || undefined,
+        }),
+      });
+      const json = (await res.json().catch(() => null)) as {
+        error?: string;
+        data?: { isLate?: boolean; lateMinutes?: number };
+      } | null;
+      if (!res.ok) {
+        setOverrideError(json?.error ?? 'Gagal mengubah jam absensi.');
+        return;
+      }
+      const empName = overrideTarget.employee.full_name;
+      const newStatusLabel = json?.data?.isLate
+        ? `Terlambat +${json.data.lateMinutes ?? 0}m`
+        : 'Tepat Waktu';
+      setOverrideTarget(null);
+      setActionNotice(
+        `Jam masuk ${empName} diubah menjadi ${overrideCheckInTime} (${newStatusLabel}).`
+      );
+      await fetchLogs(selectedDate, statusFilter, officeFilter, {
+        silent: true,
+      });
+    } catch {
+      setOverrideError('Gagal terhubung ke server.');
+    } finally {
+      setOverrideSubmitting(false);
+    }
+  };
+
+  const overridePreview = useMemo(() => {
+    const newSec = parseClockToSeconds(overrideCheckInTime);
+    const cutoffSec = parseClockToSeconds(lateAfterTime);
+    if (newSec === null || cutoffSec === null) return null;
+    const lateMinutes = Math.floor((newSec - cutoffSec) / 60);
+    if (lateMinutes >= 1) {
+      return { isLate: true, lateMinutes };
+    }
+    return { isLate: false, lateMinutes: 0 };
+  }, [lateAfterTime, overrideCheckInTime]);
+
   const handleSubmitManualCheckIn = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!manualTarget) return;
@@ -366,39 +496,67 @@ export function AdminDashboardClient() {
       {/* Clean Page Header */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <div className="flex flex-wrap items-center gap-2.5">
-            <h1 className="font-heading text-2xl font-bold tracking-[-0.02em] text-zinc-950">
-              Rekap Harian
-            </h1>
-            <span
-              className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-medium ${
-                connectionState === 'live'
-                  ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
-                  : 'border-zinc-200 bg-white text-zinc-500'
-              }`}
-            >
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="text-xl font-bold tracking-tight text-zinc-950 sm:text-2xl">
+                Rekap Harian
+              </h1>
               <span
-                className={`h-1.5 w-1.5 rounded-full ${
+                className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-medium ${
                   connectionState === 'live'
-                    ? 'animate-pulse bg-emerald-500'
-                    : 'bg-zinc-400'
+                    ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                    : 'border-zinc-200 bg-white text-zinc-500'
                 }`}
-              />
-              Live
-            </span>
-            {data?.holiday && (
-              <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-[11px] font-semibold text-amber-800">
-                <CalendarOff className="h-3 w-3" />
-                Libur: {data.holiday.name}
+              >
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    connectionState === 'live'
+                      ? 'animate-pulse bg-emerald-500'
+                      : 'bg-zinc-400'
+                  }`}
+                />
+                Live
               </span>
-            )}
+              {data?.holiday && (
+                <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-[11px] font-semibold text-amber-800">
+                  <CalendarOff className="h-3 w-3" />
+                  Libur: {data.holiday.name}
+                </span>
+              )}
+            </div>
+
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              onClick={() =>
+                void fetchLogs(selectedDate, statusFilter, officeFilter, {
+                  silent: Boolean(data),
+                })
+              }
+              title="Muat ulang"
+              aria-label="Muat ulang"
+              className="h-8 w-8 shrink-0 text-zinc-500 hover:bg-zinc-100 hover:text-zinc-950 sm:hidden"
+            >
+              <RefreshCw
+                className={`h-4 w-4 ${loading || refreshing ? 'animate-spin' : ''}`}
+              />
+            </Button>
           </div>
-          {activeDateLabel && (
-            <p className="mt-0.5 text-xs text-zinc-500">{activeDateLabel}</p>
+          {(activeDateLabel || data) && (
+            <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-zinc-500">
+              {activeDateLabel && <span>{activeDateLabel}</span>}
+              {data && (
+                <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold tabular-nums text-emerald-700 ring-1 ring-emerald-200/80">
+                  Hadir {attendedCount}/{data.stats.totalActiveEmployees} (
+                  {attendancePct}%)
+                </span>
+              )}
+            </div>
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+        <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:items-center">
           <Button
             type="button"
             variant="outline"
@@ -408,8 +566,8 @@ export function AdminDashboardClient() {
             }}
             className="h-9 rounded-lg border-zinc-200 bg-white px-3 text-xs font-medium text-zinc-700 hover:bg-zinc-50 hover:text-zinc-950"
           >
-            <MapPin className="mr-1.5 h-3.5 w-3.5 text-zinc-500" />
-            + Lokasi
+            <MapPin className="mr-1.5 h-3.5 w-3.5 shrink-0 text-zinc-500" />
+            <span className="truncate">+ Lokasi</span>
           </Button>
           <Button
             type="button"
@@ -420,8 +578,8 @@ export function AdminDashboardClient() {
             }}
             className="h-9 rounded-lg border-zinc-200 bg-white px-3 text-xs font-medium text-zinc-700 hover:bg-zinc-50 hover:text-zinc-950"
           >
-            <UserPlus className="mr-1.5 h-3.5 w-3.5 text-zinc-500" />
-            + Akun
+            <UserPlus className="mr-1.5 h-3.5 w-3.5 shrink-0 text-zinc-500" />
+            <span className="truncate">+ Akun</span>
           </Button>
           <Button
             type="button"
@@ -431,22 +589,13 @@ export function AdminDashboardClient() {
               setExportTo(fallback);
               setExportOpen(true);
             }}
-            className="h-9 rounded-lg bg-[#18181B] px-3.5 text-xs font-semibold text-white hover:bg-zinc-800"
+            className="hidden h-9 rounded-lg bg-[#18181B] px-3.5 text-xs font-semibold text-white hover:bg-zinc-800 sm:inline-flex"
           >
-            <Download className="mr-1.5 h-3.5 w-3.5" />
+            <Download className="mr-1.5 h-3.5 w-3.5 shrink-0" />
             Unduh CSV
           </Button>
         </div>
       </div>
-
-      {/* KPI Card Grid */}
-      {data && (
-        <StatsCards
-          stats={data.stats}
-          activeFilter={statusFilter}
-          onSelectFilter={setStatusFilter}
-        />
-      )}
 
       {actionNotice && (
         <div className="flex items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs text-emerald-900">
@@ -467,120 +616,41 @@ export function AdminDashboardClient() {
         </div>
       )}
 
-      {/* Unified 2-Zone Filter & Search Toolbar + Table Card */}
+      {/* Status Filter Tabs (Desktop & Tablet) */}
+      <SegmentedTabs
+        ariaLabel="Filter status absensi harian"
+        fullWidth
+        value={statusFilter}
+        onChange={setStatusFilter}
+        items={filterTabs}
+        className="hidden sm:grid"
+      />
+
+      {/* Unified Single-Row Utility Bar + Table Card */}
       <div className="overflow-hidden rounded-2xl border border-zinc-200/90 bg-white shadow-[0_1px_2px_rgba(16,24,40,0.04)]">
-        <div className="space-y-3 border-b border-zinc-200/80 p-4">
-          {/* Row 1: Office Pills + Date Stepper */}
-          <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-            {data?.offices && data.offices.length > 0 ? (
-              <div className="flex flex-wrap items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => setOfficeFilter('all')}
-                  className={`h-8 rounded-lg px-3 text-xs font-semibold transition-colors ${
-                    officeFilter === 'all'
-                      ? 'bg-[#18181B] text-white'
-                      : 'bg-zinc-100 text-zinc-700 hover:bg-zinc-200/80'
-                  }`}
-                >
-                  Semua Kantor (
-                  {data.offices.reduce((sum, opt) => sum + opt.totalCount, 0)})
-                </button>
-                {data.offices.map((officeOpt) => {
-                  const active = officeFilter === officeOpt.id;
-                  return (
-                    <button
-                      key={officeOpt.id}
-                      type="button"
-                      onClick={() => setOfficeFilter(officeOpt.id)}
-                      className={`h-8 rounded-lg px-3 text-xs font-semibold transition-colors ${
-                        active
-                          ? 'bg-[#18181B] text-white'
-                          : 'bg-zinc-100 text-zinc-700 hover:bg-zinc-200/80'
-                      }`}
-                    >
-                      {officeOpt.name} ({officeOpt.presentCount}/
-                      {officeOpt.totalCount})
-                    </button>
-                  );
-                })}
-              </div>
-            ) : (
-              <div />
-            )}
-
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="inline-flex h-9 items-center overflow-hidden rounded-lg border border-zinc-200 bg-white">
-                <button
-                  type="button"
-                  disabled={!activeDateStr}
-                  onClick={() =>
-                    setSelectedDate(shiftIsoDate(activeDateStr, -1))
-                  }
-                  title="Hari sebelumnya"
-                  aria-label="Hari sebelumnya"
-                  className="flex h-9 w-8 items-center justify-center text-zinc-500 hover:bg-zinc-50 hover:text-zinc-950 disabled:opacity-40"
-                >
-                  <ChevronLeft className="h-3.5 w-3.5" />
-                </button>
-                <input
-                  id="filter-date"
-                  type="date"
-                  value={selectedDate}
-                  onChange={(e) => setSelectedDate(e.target.value)}
-                  aria-label="Pilih tanggal"
-                  className="h-9 border-x border-zinc-200 bg-white px-2.5 text-xs font-medium text-zinc-900 outline-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset"
-                />
-                <button
-                  type="button"
-                  disabled={!activeDateStr}
-                  onClick={() =>
-                    setSelectedDate(shiftIsoDate(activeDateStr, 1))
-                  }
-                  title="Hari berikutnya"
-                  aria-label="Hari berikutnya"
-                  className="flex h-9 w-8 items-center justify-center text-zinc-500 hover:bg-zinc-50 hover:text-zinc-950 disabled:opacity-40"
-                >
-                  <ChevronRight className="h-3.5 w-3.5" />
-                </button>
-              </div>
-
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => setSelectedDate('')}
-                className="h-9 border-zinc-200 bg-white px-3 text-xs font-medium text-zinc-700 hover:bg-zinc-50"
-              >
-                Hari Ini
-              </Button>
+        <div className="flex flex-col gap-2 border-b border-zinc-200/80 p-3 sm:gap-2.5 sm:p-4 lg:flex-row lg:items-center lg:justify-between">
+          {/* Left: Search + Mobile Status Select + Office Select */}
+          <div className="flex flex-1 flex-col gap-2 sm:flex-row sm:items-center">
+            <div className="relative w-full sm:max-w-[240px]">
+              <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-zinc-400" />
+              <Input
+                type="search"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Cari nama atau jabatan..."
+                aria-label="Cari nama atau jabatan"
+                className="h-9 border-zinc-200 bg-white pl-8 text-base sm:text-xs"
+              />
             </div>
-          </div>
 
-          {/* Row 2: Status Filter Tabs/Select + Search + Refresh */}
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex items-center gap-2">
-              <div className="hidden items-center gap-1 rounded-lg bg-zinc-100/80 p-1 sm:inline-flex">
-                {filterTabs.map((tab) => {
-                  const active = statusFilter === tab.value;
-                  return (
-                    <button
-                      key={tab.value}
-                      type="button"
-                      onClick={() => setStatusFilter(tab.value)}
-                      className={`h-7 rounded-md px-2.5 text-xs font-medium transition-colors ${
-                        active
-                          ? 'bg-white font-semibold text-zinc-950 shadow-xs'
-                          : 'text-zinc-600 hover:text-zinc-950'
-                      }`}
-                    >
-                      {tab.label}
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div className="w-full sm:hidden">
+            <div className="grid grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)] gap-2 sm:contents">
+              <div
+                className={
+                  data?.offices && data.offices.length > 0
+                    ? 'sm:hidden'
+                    : 'col-span-2 sm:hidden'
+                }
+              >
                 <Select
                   value={statusFilter}
                   onValueChange={(val) => {
@@ -588,53 +658,140 @@ export function AdminDashboardClient() {
                   }}
                 >
                   <SelectTrigger
-                    aria-label="Filter status"
-                    className="h-9 w-full border-zinc-200 bg-white"
+                    aria-label="Filter status absensi"
+                    className="h-9 w-full border-zinc-200 bg-white text-xs"
                   >
                     <SelectValue>{selectedStatusLabel}</SelectValue>
                   </SelectTrigger>
                   <SelectContent>
-                    {filterTabs.map((opt) => (
-                      <SelectItem key={opt.value} value={opt.value}>
-                        {opt.label}
+                    {filterTabs.map((tab) => (
+                      <SelectItem key={tab.value} value={tab.value}>
+                        {tab.label} ({tab.count ?? 0})
                       </SelectItem>
                     ))}
                   </SelectContent>
                 </Select>
               </div>
-            </div>
 
-            <div className="flex items-center gap-2">
-              <div className="relative min-w-[170px] flex-1 sm:w-56 sm:flex-none">
-                <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-zinc-400" />
-                <Input
-                  type="search"
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Cari nama atau jabatan..."
-                  aria-label="Cari nama atau jabatan"
-                  className="h-9 border-zinc-200 bg-white pl-8 text-xs"
+              {data?.offices && data.offices.length > 0 && (
+                <Select
+                  value={officeFilter}
+                  onValueChange={(val) => {
+                    if (val) setOfficeFilter(val);
+                  }}
+                >
+                  <SelectTrigger
+                    aria-label="Filter kantor"
+                    className="h-9 w-full min-w-0 border-zinc-200 bg-white text-xs sm:w-auto sm:min-w-[210px] sm:max-w-[270px]"
+                  >
+                    <MapPin className="hidden size-3.5 shrink-0 text-zinc-400 sm:block" />
+                    <SelectValue>
+                      <span className="truncate sm:hidden">
+                        {selectedOfficeMobileLabel}
+                      </span>
+                      <span className="hidden truncate sm:inline">
+                        {selectedOfficeLabel}
+                      </span>
+                    </SelectValue>
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">
+                      Semua Kantor ({totalOfficePresent}/{totalOfficeTotal})
+                    </SelectItem>
+                    {data.offices.map((opt) => (
+                      <SelectItem key={opt.id} value={opt.id}>
+                        {opt.name} ({opt.presentCount}/{opt.totalCount})
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              )}
+            </div>
+          </div>
+
+          {/* Right: Date Stepper + Hari Ini + Desktop Refresh */}
+          <div className="flex w-full items-center gap-2 sm:w-auto sm:shrink-0">
+            <div className="flex h-9 min-w-0 flex-1 items-center overflow-hidden rounded-lg border border-zinc-200 bg-white sm:flex-none">
+              <button
+                type="button"
+                disabled={!activeDateStr}
+                onClick={() =>
+                  setSelectedDate(shiftIsoDate(activeDateStr, -1))
+                }
+                title="Hari sebelumnya"
+                aria-label="Hari sebelumnya"
+                className="flex h-9 w-8 shrink-0 items-center justify-center text-zinc-500 hover:bg-zinc-50 hover:text-zinc-950 disabled:opacity-40"
+              >
+                <ChevronLeft className="h-3.5 w-3.5" />
+              </button>
+              <div className="relative flex h-9 min-w-0 flex-1 items-center justify-center border-x border-zinc-200 bg-white px-2.5 sm:min-w-[136px] sm:flex-none">
+                <span className="pointer-events-none inline-flex items-center gap-1.5 font-sans text-xs font-medium tabular-nums text-zinc-900">
+                  <Calendar className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+                  <span>
+                    {activeDateStr
+                      ? formatShortDateId(activeDateStr)
+                      : 'Pilih tanggal'}
+                  </span>
+                </span>
+                <input
+                  id="filter-date"
+                  type="date"
+                  value={activeDateStr}
+                  onChange={(e) => setSelectedDate(e.target.value)}
+                  onClick={(e) => {
+                    try {
+                      e.currentTarget.showPicker?.();
+                    } catch {
+                      // Abaikan bila browser memblokir showPicker
+                    }
+                  }}
+                  aria-label="Pilih tanggal"
+                  className="absolute inset-0 h-full w-full cursor-pointer text-base opacity-0 outline-none"
                 />
               </div>
-
-              <Button
+              <button
                 type="button"
-                variant="outline"
-                size="icon"
+                disabled={!activeDateStr}
                 onClick={() =>
-                  void fetchLogs(selectedDate, statusFilter, officeFilter, {
-                    silent: Boolean(data),
-                  })
+                  setSelectedDate(shiftIsoDate(activeDateStr, 1))
                 }
-                title="Muat ulang"
-                aria-label="Muat ulang"
-                className="h-9 w-9 shrink-0 border-zinc-200 bg-white text-zinc-500 hover:bg-zinc-50 hover:text-zinc-950"
+                title="Hari berikutnya"
+                aria-label="Hari berikutnya"
+                className="flex h-9 w-8 shrink-0 items-center justify-center text-zinc-500 hover:bg-zinc-50 hover:text-zinc-950 disabled:opacity-40"
               >
-                <RefreshCw
-                  className={`h-3.5 w-3.5 ${loading || refreshing ? 'animate-spin' : ''}`}
-                />
-              </Button>
+                <ChevronRight className="h-3.5 w-3.5" />
+              </button>
             </div>
+
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setSelectedDate(data?.todayDate ?? '')}
+              className={`h-9 shrink-0 border-zinc-200 bg-white px-3 text-xs font-medium whitespace-nowrap text-zinc-700 hover:bg-zinc-50 ${
+                isViewingToday ? 'hidden sm:inline-flex' : 'inline-flex'
+              }`}
+            >
+              Hari Ini
+            </Button>
+
+            <Button
+              type="button"
+              variant="outline"
+              size="icon"
+              onClick={() =>
+                void fetchLogs(selectedDate, statusFilter, officeFilter, {
+                  silent: Boolean(data),
+                })
+              }
+              title="Muat ulang"
+              aria-label="Muat ulang"
+              className="hidden h-9 w-9 shrink-0 border-zinc-200 bg-white text-zinc-500 hover:bg-zinc-50 hover:text-zinc-950 sm:inline-flex"
+            >
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${loading || refreshing ? 'animate-spin' : ''}`}
+              />
+            </Button>
           </div>
         </div>
 
@@ -649,6 +806,7 @@ export function AdminDashboardClient() {
             recentlyUpdatedIds={recentlyUpdatedIds}
             onPreviewPhoto={handlePreviewPhoto}
             onManualCheckIn={handleOpenManualCheckIn}
+            onOverrideTime={handleOpenOverrideTime}
           />
         ) : null}
       </div>
@@ -664,6 +822,15 @@ export function AdminDashboardClient() {
         }
         open={Boolean(previewState?.row.log)}
         onResetCheckOut={handleResetCheckOut}
+        onOverrideTime={
+          previewState && previewState.row.completion_status !== 'check_out_only'
+            ? () => {
+                const targetRow = previewState.row;
+                setPreviewState(null);
+                handleOpenOverrideTime(targetRow);
+              }
+            : undefined
+        }
         onOpenChange={(open) => {
           if (!open) setPreviewState(null);
         }}
@@ -786,6 +953,155 @@ export function AdminDashboardClient() {
                   <>
                     <UserCheck className="mr-1.5 h-4 w-4" />
                     Simpan Absen
+                  </>
+                )}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={Boolean(overrideTarget)}
+        onOpenChange={(open) => {
+          if (!open && !overrideSubmitting) {
+            setOverrideTarget(null);
+            setOverrideError(null);
+          }
+        }}
+      >
+        <DialogContent className="border-zinc-200 bg-white sm:max-w-sm">
+          <form onSubmit={(e) => void handleSubmitOverrideTime(e)}>
+            <DialogHeader>
+              <DialogTitle className="text-zinc-950">
+                Ubah Jam Absen
+              </DialogTitle>
+              <DialogDescription className="text-zinc-500">
+                Sesuaikan jam tercatat untuk{' '}
+                <strong className="text-zinc-900">
+                  {overrideTarget?.employee.full_name}
+                </strong>
+                . Status keterlambatan dihitung ulang otomatis.
+              </DialogDescription>
+            </DialogHeader>
+
+            {overrideTarget?.log && (
+              <div className="my-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-zinc-200/80 bg-zinc-50 px-3 py-2 text-xs">
+                  <span className="text-zinc-600">
+                    Tercatat:{' '}
+                    <strong className="tabular-nums text-zinc-950">
+                      {formatTimeId(
+                        overrideTarget.log.check_in_at,
+                        overrideTarget.check_in_timezone ?? fallbackTz
+                      )}
+                    </strong>
+                  </span>
+                  {overrideTarget.log.is_late && (
+                    <LatenessBadge
+                      lateMinutes={overrideTarget.log.late_minutes}
+                    />
+                  )}
+                </div>
+
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <Label htmlFor="override-checkin-time" className="text-xs">
+                      Jam Masuk Baru
+                    </Label>
+                    <button
+                      type="button"
+                      onClick={() => setOverrideCheckInTime(lateAfterTime)}
+                      className="text-[11px] font-semibold text-emerald-700 hover:text-emerald-900 hover:underline"
+                    >
+                      Set Tepat Waktu ({lateAfterTime})
+                    </button>
+                  </div>
+                  <Input
+                    id="override-checkin-time"
+                    type="time"
+                    value={overrideCheckInTime}
+                    onChange={(e) => setOverrideCheckInTime(e.target.value)}
+                    required
+                  />
+                </div>
+
+                {overridePreview && (
+                  <div
+                    className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium ${
+                      overridePreview.isLate
+                        ? 'border-amber-200 bg-amber-50 text-amber-800'
+                        : 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                    }`}
+                  >
+                    {overridePreview.isLate
+                      ? `Status baru: Terlambat +${overridePreview.lateMinutes}m (> ${lateAfterTime})`
+                      : `Status baru: Tepat Waktu (≤ ${lateAfterTime})`}
+                  </div>
+                )}
+
+                {overrideTarget.log.check_out_at && (
+                  <div className="space-y-1.5">
+                    <Label htmlFor="override-checkout-time" className="text-xs">
+                      Jam Pulang (Opsional)
+                    </Label>
+                    <Input
+                      id="override-checkout-time"
+                      type="time"
+                      value={overrideCheckOutTime}
+                      onChange={(e) => setOverrideCheckOutTime(e.target.value)}
+                    />
+                  </div>
+                )}
+
+                <div className="space-y-1.5">
+                  <Label htmlFor="override-note" className="text-xs">
+                    Alasan / Catatan (Opsional)
+                  </Label>
+                  <Input
+                    id="override-note"
+                    type="text"
+                    maxLength={200}
+                    value={overrideNote}
+                    onChange={(e) => setOverrideNote(e.target.value)}
+                    placeholder="Contoh: Kendala jaringan / izin terlambat"
+                  />
+                </div>
+
+                {overrideError && (
+                  <p className="rounded-lg border border-red-200 bg-red-50 p-2.5 text-xs text-red-900">
+                    {overrideError}
+                  </p>
+                )}
+              </div>
+            )}
+
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={overrideSubmitting}
+                onClick={() => {
+                  setOverrideTarget(null);
+                  setOverrideError(null);
+                }}
+              >
+                Batal
+              </Button>
+              <Button
+                type="submit"
+                disabled={overrideSubmitting}
+                className="bg-[#18181B] text-white hover:bg-zinc-800"
+              >
+                {overrideSubmitting ? (
+                  <>
+                    <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
+                    Menyimpan...
+                  </>
+                ) : (
+                  <>
+                    <Clock className="mr-1.5 h-4 w-4" />
+                    Simpan Jam Baru
                   </>
                 )}
               </Button>

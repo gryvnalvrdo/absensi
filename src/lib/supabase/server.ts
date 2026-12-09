@@ -6,6 +6,7 @@ import {
   isSupabaseAuthCookieName,
 } from '@/lib/supabase/cookieOptions';
 import { getSupabaseAnonKey, getSupabaseUrl } from '@/lib/supabase/env';
+import { resilientSupabaseFetch } from '@/lib/supabase/resilientFetch';
 
 export async function createServerSupabaseClient(): Promise<SupabaseClient> {
   const url = getSupabaseUrl();
@@ -21,6 +22,9 @@ export async function createServerSupabaseClient(): Promise<SupabaseClient> {
 
   return createServerClient(url, anonKey, {
     cookieOptions: AUTH_COOKIE_OPTIONS,
+    global: {
+      fetch: resilientSupabaseFetch,
+    },
     cookies: {
       getAll() {
         return cookieStore.getAll();

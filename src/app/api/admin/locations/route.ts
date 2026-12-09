@@ -39,7 +39,15 @@ const createLocationSchema = z.object({
   mapsUrl: z.string().trim().max(500).optional(),
 });
 
-export async function GET() {
+export async function GET(request: Request) {
+  if (!isSameOriginRequest(request)) {
+    return apiError(
+      'Permintaan tidak berasal dari domain aplikasi yang sah.',
+      403,
+      NO_STORE
+    );
+  }
+
   const auth = await requireAdmin();
   if (!auth.authorized) {
     return auth.response;
@@ -109,7 +117,7 @@ export async function POST(request: Request) {
   }
 
   try {
-    const current = await loadAttendancePolicy();
+    const current = await loadAttendancePolicy({ bypassCache: true });
     if (current.officeLocations.length >= 20) {
       return apiError(
         'Maksimal 20 titik lokasi kantor yang dapat disimpan.',
@@ -183,7 +191,7 @@ export async function DELETE(request: Request) {
   }
 
   try {
-    const current = await loadAttendancePolicy();
+    const current = await loadAttendancePolicy({ bypassCache: true });
     const exists = current.officeLocations.some((o) => o.id === id);
     if (!exists) {
       return apiError('Lokasi kantor tidak ditemukan.', 404, NO_STORE);
