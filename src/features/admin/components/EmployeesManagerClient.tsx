@@ -204,13 +204,17 @@ export function EmployeesManagerClient() {
           Nonaktif
         </Badge>
       )}
-      {emp.is_active && (
+      {emp.has_bound_device ? (
         <Badge
           variant="outline"
           className="border-sky-200 bg-sky-50 text-[11px] font-medium text-sky-800"
         >
           <Smartphone className="mr-1 h-3 w-3" />
           HP Terhubung
+        </Badge>
+      ) : (
+        <Badge variant="outline" className="border-zinc-300 text-[11px] text-zinc-600">
+          HP Belum Terhubung
         </Badge>
       )}
     </div>
@@ -259,13 +263,13 @@ export function EmployeesManagerClient() {
             </>
           )}
         </Button>
-        {emp.has_bound_device && (
+        {emp.is_active && (
           <Button
             type="button"
             variant="outline"
             size="sm"
             onClick={() => requestResetDevice(emp)}
-            title={`Putuskan HP terhubung untuk ${emp.full_name}`}
+            title={`${emp.has_bound_device ? 'Reset HP' : 'Terbitkan kode aktivasi'} untuk ${emp.full_name}`}
             className={cn(
               'text-amber-700 hover:bg-amber-50 hover:text-amber-900',
               isCard && 'min-h-11 w-full'
@@ -284,7 +288,7 @@ export function EmployeesManagerClient() {
           title={`Hapus ${emp.full_name}`}
           className={cn(
             'text-red-600 hover:bg-red-50 hover:text-red-700',
-            isCard && (emp.has_bound_device ? 'min-h-11 w-full' : 'col-span-2 min-h-11 w-full')
+            isCard && (emp.is_active ? 'min-h-11 w-full' : 'col-span-2 min-h-11 w-full')
           )}
         >
           <Trash2 className={cn('h-3.5 w-3.5', isCard && 'mr-1.5')} />
@@ -478,7 +482,9 @@ export function EmployeesManagerClient() {
             <DialogDescription className="text-zinc-500">
               {issuedCode
                 ? `Berikan kode ini langsung kepada ${resetTarget?.full_name}. Kode berlaku 15 menit dan hanya untuk satu HP.`
-                : `Terbitkan kode untuk ${resetTarget?.full_name}? HP terhubung dan kode sebelumnya akan langsung dicabut.`}
+                : resetTarget?.has_bound_device
+                  ? `Terbitkan kode pengganti untuk ${resetTarget.full_name}? Akses HP lama akan langsung dicabut.`
+                  : `Terbitkan kode untuk mengaktifkan HP ${resetTarget?.full_name}? Kode sebelumnya, jika ada, tidak berlaku lagi.`}
             </DialogDescription>
           </DialogHeader>
           {issuedCode && <output className="select-all rounded-lg border p-3 text-center font-mono">{issuedCode}</output>}

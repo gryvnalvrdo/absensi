@@ -64,7 +64,8 @@ VALUES ('PASTE-USER-UID-ADMIN-DI-SINI', 'Admin Utama');
 1. Di **Vercel Dashboard → Deployments**, klik menu titik tiga pada deployment terbaru lalu pilih **Redeploy** (agar env vars terbaru aktif).
 2. Buka `https://nama-proyek-anda.vercel.app/hrgaho-panel-84k2`, login dengan akun Admin tadi (bisa memakai **username** seperti `hrgaho` atau email penuh):
    - Buka **Pengaturan** untuk mengatur nama instansi, zona waktu, dan standar jam laporan.
-   - Buka **Data Anggota** → tambahkan daftar nama & jabatan anggota.
+   - Buka **Data Anggota** → tambahkan anggota aktif, lalu pilih **Kode aktivasi** untuk HP yang belum terhubung. Gunakan **Reset HP** hanya untuk mengganti perangkat yang sudah terhubung.
+   - Di **Rekap Bulanan**, pilih periode dan kantor, lalu **Unduh CSV Bulanan**. Tombol tersedia di HP dan desktop.
 3. Bagikan tautan utama `https://nama-proyek-anda.vercel.app` ke anggota — langsung jalan di Chrome Android dan Safari iOS dengan HTTPS otomatis dari Vercel!
 
 ---

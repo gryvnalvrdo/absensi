@@ -17,7 +17,7 @@ export type PermissionGuideKind =
   | 'camera_denied'
   | 'camera_unavailable';
 
-type MobilePlatform = 'android' | 'ios';
+type GuidePlatform = 'android' | 'ios' | 'desktop';
 
 interface PermissionGuideCardProps {
   kind: PermissionGuideKind;
@@ -48,20 +48,17 @@ export function PermissionGuideCard({
   message,
   onRetry,
 }: PermissionGuideCardProps) {
-  const [platform, setPlatform] = useState<MobilePlatform>('android');
+  const [platform, setPlatform] = useState<GuidePlatform>('desktop');
 
   useEffect(() => {
     if (typeof navigator === 'undefined') return;
     const ua = navigator.userAgent;
     const isIos =
       /iPad|iPhone|iPod/.test(ua) ||
-      (ua.includes('Mac') && 'ontouchend' in document);
-    if (isIos) {
-      const timer = window.setTimeout(() => {
-        setPlatform('ios');
-      }, 0);
-      return () => window.clearTimeout(timer);
-    }
+      (ua.includes('Mac') && navigator.maxTouchPoints > 1);
+    const detected = isIos ? 'ios' : /Android/i.test(ua) ? 'android' : 'desktop';
+    const timer = window.setTimeout(() => setPlatform(detected), 0);
+    return () => window.clearTimeout(timer);
   }, []);
 
   if (kind === 'gps_denied' || kind === 'camera_denied') {
@@ -75,7 +72,7 @@ export function PermissionGuideCard({
       : 'Absensi hanya menerima foto kamera langsung (tidak bisa dari galeri).';
     const ctaLabel = isGps ? 'Cek Ulang Lokasi' : 'Aktifkan Ulang Kamera';
 
-    const steps: ReactNode[] = isGps
+    const mobileSteps: ReactNode[] = isGps
       ? platform === 'android'
         ? [
             <>
@@ -141,6 +138,14 @@ export function PermissionGuideCard({
             </>,
           ];
 
+    const steps = platform === 'desktop'
+      ? [
+          'Buka izin situs melalui ikon di sebelah kiri alamat web atau pengaturan situs di browser.',
+          `Izinkan akses ${isGps ? 'lokasi' : 'kamera'} untuk situs ini. Jika masih diblokir, periksa izin browser di pengaturan privasi komputer.`,
+          `Kembali ke halaman ini, lalu klik “${ctaLabel}”.`,
+        ]
+      : mobileSteps;
+
     return (
       <div
         role="alert"
@@ -161,15 +166,17 @@ export function PermissionGuideCard({
           </div>
         </div>
 
-        <SegmentedTabs<MobilePlatform>
+        <SegmentedTabs<GuidePlatform>
           ariaLabel="Pilih panduan browser perangkat"
+          className="grid-cols-3"
           size="sm"
           fullWidth
           value={platform}
           onChange={setPlatform}
           items={[
-            { value: 'android', label: 'Android (Chrome)' },
-            { value: 'ios', label: 'iPhone (Safari)' },
+            { value: 'android', label: 'Android (Chrome)', shortLabel: 'Android' },
+            { value: 'ios', label: 'iPhone (Safari)', shortLabel: 'iPhone' },
+            { value: 'desktop', label: 'Komputer' },
           ]}
         />
 
@@ -193,10 +200,15 @@ export function PermissionGuideCard({
     ? 'Lokasi Tidak Dapat Ditemukan'
     : 'Kamera Tidak Dapat Dibuka';
   const defaultBody = isGpsUnavailable
-    ? 'Sinyal GPS belum terbaca. Pastikan GPS HP aktif lalu coba lagi di area yang lebih terbuka.'
+    ? 'Lokasi perangkat belum terbaca. Pastikan layanan lokasi aktif lalu coba lagi.'
     : 'Kamera sedang digunakan aplikasi lain atau tidak merespons. Tutup aplikasi lain lalu coba lagi.';
   const tips: ReactNode[] = isGpsUnavailable
-    ? [
+    ? platform === 'desktop'
+      ? [
+          'Aktifkan layanan lokasi di pengaturan privasi komputer dan izinkan browser menggunakannya.',
+          'Periksa izin lokasi untuk situs ini, lalu klik Coba Lagi.',
+        ]
+      : [
         <>
           Pastikan tombol <strong className="text-zinc-950">Lokasi / GPS</strong>{' '}
           di pengaturan cepat HP menyala.

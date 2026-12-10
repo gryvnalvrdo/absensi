@@ -70,6 +70,7 @@ export function AttendanceFlow() {
   const [browserTimezone, setBrowserTimezone] = useState<string | null>(null);
   const [initialLoading, setInitialLoading] = useState(true);
   const [initialError, setInitialError] = useState<string | null>(null);
+  const [initialAttempt, setInitialAttempt] = useState(0);
 
   const [selectedEmployee, setSelectedEmployee] =
     useState<EmployeePublic | null>(null);
@@ -440,7 +441,7 @@ export function AttendanceFlow() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [initialAttempt]);
 
   useEffect(() => {
     if (initialLoading || initialError) return;
@@ -870,7 +871,7 @@ export function AttendanceFlow() {
           </div>
         ) : initialError ? (
           <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950 shadow-xs">
-            <div className="flex items-start gap-2.5">
+            <div role="alert" className="flex items-start gap-2.5">
               <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-amber-600" />
               <div>
                 <p className="font-semibold">Sistem Belum Siap</p>
@@ -879,6 +880,14 @@ export function AttendanceFlow() {
                 </p>
               </div>
             </div>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setInitialAttempt((attempt) => attempt + 1)}
+              className="mt-3 min-h-11 w-full border-amber-300 bg-white text-amber-950 hover:bg-amber-100"
+            >
+              Coba lagi
+            </Button>
           </div>
         ) : justSubmitted ? (
           <AttendanceSuccessCard

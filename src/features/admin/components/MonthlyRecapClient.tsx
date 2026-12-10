@@ -212,7 +212,7 @@ export function MonthlyRecapClient() {
           type="button"
           onClick={handleDownloadCsv}
           disabled={!data}
-          className="hidden h-9 rounded-lg bg-[#18181B] px-3.5 text-xs font-semibold text-white hover:bg-zinc-800 sm:inline-flex"
+          className="min-h-11 w-full rounded-lg bg-[#18181B] px-3.5 text-xs font-semibold text-white hover:bg-zinc-800 sm:min-h-9 sm:w-auto"
         >
           <Download className="mr-1.5 h-3.5 w-3.5" />
           Unduh CSV Bulanan
