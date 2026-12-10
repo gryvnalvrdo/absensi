@@ -49,7 +49,6 @@ import { broadcastAttendanceChange } from '@/lib/realtime/broadcast';
 import {
   buildStoredDeviceToken,
   extractBoundDeviceToken,
-  formatBoundDeviceToken,
   getDeviceCookieFromRequest,
   hasOtherEmployeeDeviceConflict,
   hasOtherEmployeePermanentDeviceConflict,
@@ -94,7 +93,7 @@ function toPublicLogSummary(
     is_check_out_only: isCheckOutOnlyLog(log),
     status: log.status,
     is_late: lateness?.isLate ?? log.status === 'late',
-    late_minutes: lateness?.lateMinutes ?? 0,
+    late_minutes: lateness?.lateMinutes ?? log.check_in_late_minutes ?? null,
     check_in_timezone: null,
     check_out_timezone: null,
   };
@@ -385,12 +384,9 @@ export async function POST(request: Request) {
 
     const dbPinHash =
       (employeeResult.data as { pin_hash?: string | null }).pin_hash ?? null;
-    if (
-      extractBoundDeviceToken(dbPinHash) &&
-      !matchesBoundDevice(dbPinHash, normalizedDeviceHash, cookieId)
-    ) {
+    if (!matchesBoundDevice(dbPinHash, normalizedDeviceHash, cookieId)) {
       return apiError(
-        'Nama ini sudah terhubung dengan perangkat lain. Jika Anda ganti HP/browser, hubungi Admin untuk reset perangkat.',
+        'Perangkat belum aktif atau telah dicabut. Hubungi HR untuk kode aktivasi.',
         403,
         NO_STORE
       );
@@ -570,16 +566,7 @@ export async function POST(request: Request) {
       const updates: {
         full_name?: string;
         position?: string;
-        pin_hash?: string;
       } = { ...profileUpdates };
-
-      const shouldBindInitial = !extractBoundDeviceToken(dbPinHash);
-      const shouldRefreshBinding =
-        !shouldBindInitial &&
-        matchesBoundDevice(dbPinHash, normalizedDeviceHash, cookieId);
-      if (shouldBindInitial || shouldRefreshBinding) {
-        updates.pin_hash = formatBoundDeviceToken(storedDeviceToken);
-      }
 
       if (Object.keys(updates).length === 0) {
         return employeePublic;
@@ -593,12 +580,7 @@ export async function POST(request: Request) {
         if (profileUpdates.position !== undefined) {
           query = query.eq('position', dbPosition);
         }
-        if (shouldBindInitial) {
-          query =
-            dbPinHash === null
-              ? query.is('pin_hash', null)
-              : query.eq('pin_hash', dbPinHash);
-        }
+        query = query.eq('pin_hash', dbPinHash);
 
         const { data: updatedEmp, error: updateEmpErr } = await query
           .select('id, full_name, position, pin_hash')
@@ -714,6 +696,8 @@ export async function POST(request: Request) {
           .from('attendance_logs')
           .update({
             check_in_at: nowIso,
+            check_in_late_after: policy.lateAfterTime,
+            check_in_late_minutes: checkInLateness.lateMinutes,
             check_in_photo_path: photoPath,
             status: computedCheckInStatus,
             check_in_latitude: latitude,
@@ -779,6 +763,8 @@ export async function POST(request: Request) {
           employee_id: employeeId,
           attendance_date: dateStr,
           check_in_at: nowIso,
+          check_in_late_after: policy.lateAfterTime,
+          check_in_late_minutes: checkInLateness.lateMinutes,
           check_in_photo_path: photoPath,
           status: computedCheckInStatus,
           check_in_latitude: latitude,

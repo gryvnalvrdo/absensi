@@ -1,5 +1,6 @@
 import { isCheckOutOnlyLog } from '@/lib/attendance/dailyState';
 import { parseClockToSeconds } from '@/lib/attendance/policyConfig';
+import { recordedCutoff } from '@/lib/attendance/recordedLateness';
 import {
   buildIsoTimestampInTimezone,
   evaluateCheckInLateness,
@@ -24,7 +25,8 @@ export interface OverrideTimeInput {
   >;
   checkInTime: string;
   checkOutTime?: string | null;
-  lateAfterTime: string;
+  /** Cutoff recorded on the original check-in, not the current policy. */
+  lateAfterTime: string | null;
   defaultTimezone: string;
   adminName: string;
   customNote?: string | null;
@@ -38,7 +40,7 @@ export type OverrideTimeResult =
       status: AttendanceStatus;
       adminNote: string;
       isLate: boolean;
-      lateMinutes: number;
+      lateMinutes: number | null;
       checkInTimezone: string;
       checkOutTimezone: string;
     }
@@ -128,14 +130,15 @@ export function computeAttendanceTimeOverride(
     }
   }
 
-  const lateness = evaluateCheckInLateness(
-    nextCheckInAt,
-    checkInTz,
-    lateAfterTime
-  );
+  const cutoff = recordedCutoff(lateAfterTime);
+  const lateness = cutoff
+    ? evaluateCheckInLateness(nextCheckInAt, checkInTz, cutoff)
+    : { isLate: existingLog.status === 'late', lateMinutes: null };
 
   let nextStatus: AttendanceStatus;
-  if (
+  if (!cutoff) {
+    nextStatus = existingLog.status;
+  } else if (
     existingLog.status === 'manual_admin' &&
     !existingLog.check_in_photo_path &&
     !lateness.isLate

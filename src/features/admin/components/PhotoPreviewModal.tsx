@@ -43,7 +43,7 @@ interface PhotoPreviewModalProps {
   checkOutTimezone: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onResetCheckOut?: (logId: string) => Promise<void>;
+  onResetCheckOut?: (logId: string, reason: string) => Promise<void>;
   onOverrideTime?: () => void;
 }
 
@@ -54,15 +54,16 @@ function ResetCheckOutButton({
 }: {
   logId: string;
   employeeName: string;
-  onReset: (logId: string) => Promise<void>;
+  onReset: (logId: string, reason: string) => Promise<void>;
 }) {
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [resetting, setResetting] = useState(false);
+  const [reason, setReason] = useState('');
 
   const handleConfirm = async () => {
     setResetting(true);
     try {
-      await onReset(logId);
+      await onReset(logId, reason.trim());
     } finally {
       setResetting(false);
       setConfirmOpen(false);
@@ -77,7 +78,7 @@ function ResetCheckOutButton({
         size="sm"
         disabled={resetting}
         className="h-7 border-red-200 text-xs text-red-600 hover:bg-red-50 hover:text-red-700"
-        onClick={() => setConfirmOpen(true)}
+        onClick={() => { setReason(''); setConfirmOpen(true); }}
       >
         {resetting ? <Loader2 className="h-3 w-3 animate-spin" /> : <RotateCcw className="h-3 w-3" />}
         Reset Pulang
@@ -102,6 +103,11 @@ function ResetCheckOutButton({
               anggota bisa absen pulang ulang.
             </DialogDescription>
           </DialogHeader>
+          <label className="block space-y-1 text-sm font-medium">
+            Alasan koreksi (wajib)
+            <input className="block w-full rounded-md border p-2" value={reason}
+              onChange={(e) => setReason(e.target.value)} maxLength={300} disabled={resetting} />
+          </label>
           <DialogFooter>
             <Button
               type="button"
@@ -113,7 +119,7 @@ function ResetCheckOutButton({
             </Button>
             <Button
               type="button"
-              disabled={resetting}
+              disabled={resetting || reason.trim().length < 3}
               onClick={() => void handleConfirm()}
               className="bg-red-600 text-white hover:bg-red-700"
             >

@@ -3,17 +3,13 @@ import {
   getDailyCompletionStatus,
   isCheckOutOnlyLog,
 } from '@/lib/attendance/dailyState';
-import {
-  countWorkingDaysInMonth,
-  type OfficeHoliday,
-  type OfficeLocation,
-} from '@/lib/attendance/policyConfig';
-import { evaluateCheckInLateness } from '@/lib/attendance/scheduleWindow';
+import { hrWorkingDates } from '@/lib/attendance/hrCalendar';
+import type { OfficeHoliday, OfficeLocation } from '@/lib/attendance/policyConfig';
+import { formatLateMinutes, sumLateMinutes } from '@/lib/attendance/recordedLateness';
 import {
   calculateWorkDurationMinutes,
   formatWorkDurationId,
 } from '@/lib/date/timeHelper';
-import { inferIndonesianTimezoneFromCoords } from '@/lib/date/timezoneHelper';
 import {
   resolveOfficeForLog,
   type ResolvedLogOffice,
@@ -21,7 +17,7 @@ import {
 import type {
   AdminOfficeFilterOption,
   AttendanceLog,
-  EmployeePublic,
+  EmployeeAdmin,
 } from '@/types/attendance';
 
 export type MonthlyAttendanceLogRow = Pick<
@@ -33,10 +29,15 @@ export type MonthlyAttendanceLogRow = Pick<
   | 'check_in_latitude'
   | 'check_in_longitude'
   | 'status'
+  | 'check_in_late_minutes'
   | 'check_out_at'
   | 'check_out_latitude'
   | 'check_out_longitude'
   | 'anomaly_note'
+>;
+
+export type MonthlyEmployee = Pick<
+  EmployeeAdmin, 'id' | 'full_name' | 'position' | 'is_active' | 'required_start_date'
 >;
 
 export interface MonthlyEmployeeRow {
@@ -46,35 +47,35 @@ export interface MonthlyEmployeeRow {
   isActive: boolean;
   officeId: string | null;
   officeName: string | null;
-  firstAttendanceDate: string | null;
-  workingDaysElapsed: number;
+  requiredStartDate: string | null;
+  workingDaysElapsed: number | null;
+  requiredPresentDays: number | null;
   presentDays: number;
   completeDays: number;
   onTimeDays: number;
   lateDays: number;
-  totalLateMinutes: number;
+  totalLateMinutes: number | null;
   missingCheckOutDays: number;
-  absentDays: number;
+  absentDays: number | null;
   totalWorkMinutes: number;
-  attendanceRatePercent: number;
+  attendanceRatePercent: number | null;
 }
 
 export interface MonthlyRecapSummary {
   totalEmployees: number;
   trackedEmployees: number;
-  avgAttendanceRatePercent: number;
+  unknownStartEmployees: number;
+  avgAttendanceRatePercent: number | null;
   totalPresentDays: number;
   totalLateDays: number;
-  totalLateMinutes: number;
+  totalLateMinutes: number | null;
   totalMissingCheckOutDays: number;
-  totalAbsentDays: number;
+  totalAbsentDays: number | null;
 }
 
 export interface MonthlyRecapResult {
   month: string;
   currentMonth: string;
-  firstRecordedDate: string | null;
-  firstRecordedMonth: string | null;
   workingDaysInMonth: number;
   workingDaysElapsed: number;
   holidaysInMonth: OfficeHoliday[];
@@ -104,14 +105,10 @@ export function formatMonthLabelId(monthStr: string): string {
 export function computeMonthlyRecap(params: {
   month: string;
   todayStr: string;
-  activeDays: 'all' | 'mon_fri' | 'mon_sat';
   officeLocations: OfficeLocation[];
   holidays: OfficeHoliday[];
-  lateAfterTime: string;
-  employees: Array<EmployeePublic & { is_active: boolean }>;
+  employees: MonthlyEmployee[];
   monthLogs: MonthlyAttendanceLogRow[];
-  firstAttendanceByEmployee?: Record<string, string>;
-  earliestDbAttendanceDate?: string | null;
   historyLogs?: Array<{
     employee_id: string;
     check_in_latitude: number | null;
@@ -120,102 +117,26 @@ export function computeMonthlyRecap(params: {
     check_out_longitude: number | null;
   }>;
   officeFilter?: string;
-  defaultTimezone: string;
 }): MonthlyRecapResult {
   const {
     month,
     todayStr,
-    activeDays,
     officeLocations,
     holidays,
-    lateAfterTime,
     employees,
     monthLogs,
-    firstAttendanceByEmployee,
-    earliestDbAttendanceDate,
     historyLogs = [],
     officeFilter = 'all',
-    defaultTimezone,
   } = params;
 
-  const [yearStr, monthNumStr] = month.split('-');
-  const year = Number.parseInt(yearStr ?? '', 10);
-  const monthNum = Number.parseInt(monthNumStr ?? '', 10);
   const todayMonth = todayStr.slice(0, 7);
-  const lastDay =
-    Number.isFinite(year) && Number.isFinite(monthNum)
-      ? new Date(Date.UTC(year, monthNum, 0)).getUTCDate()
-      : 31;
-  const monthStart = `${month}-01`;
-  const monthEnd = `${month}-${String(lastDay).padStart(2, '0')}`;
-
-  const upToDateStr =
-    month === todayMonth
-      ? todayStr
-      : month > todayMonth
-        ? '0000-00-00'
-        : undefined;
 
   const holidaysInMonth = holidays
     .filter((h) => h.date.startsWith(`${month}-`))
     .sort((a, b) => a.date.localeCompare(b.date));
 
-  const firstAttendanceMap = new Map<string, string>();
-  if (firstAttendanceByEmployee) {
-    for (const [empId, firstDate] of Object.entries(firstAttendanceByEmployee)) {
-      if (firstDate) {
-        firstAttendanceMap.set(empId, firstDate);
-      }
-    }
-  }
-  for (const log of monthLogs) {
-    const prev = firstAttendanceMap.get(log.employee_id);
-    if (!prev || log.attendance_date < prev) {
-      firstAttendanceMap.set(log.employee_id, log.attendance_date);
-    }
-  }
-
-  let firstRecordedDate: string | null =
-    earliestDbAttendanceDate && earliestDbAttendanceDate.trim().length > 0
-      ? earliestDbAttendanceDate.trim()
-      : null;
-  for (const d of firstAttendanceMap.values()) {
-    if (!firstRecordedDate || d < firstRecordedDate) {
-      firstRecordedDate = d;
-    }
-  }
-  const firstRecordedMonth = firstRecordedDate
-    ? firstRecordedDate.slice(0, 7)
-    : null;
-
-  const hasStartedInMonth = Boolean(
-    firstRecordedDate && firstRecordedDate <= monthEnd
-  );
-  const effectiveMonthStart =
-    firstRecordedDate && firstRecordedDate > monthStart
-      ? firstRecordedDate
-      : monthStart;
-
-  const workingDaysInMonth = hasStartedInMonth
-    ? countWorkingDaysInMonth(
-        year,
-        monthNum,
-        activeDays,
-        holidays,
-        undefined,
-        effectiveMonthStart
-      )
-    : 0;
-  const workingDaysElapsed = hasStartedInMonth
-    ? countWorkingDaysInMonth(
-        year,
-        monthNum,
-        activeDays,
-        holidays,
-        upToDateStr,
-        effectiveMonthStart
-      )
-    : 0;
+  const calendar = hrWorkingDates(month, holidaysInMonth);
+  const elapsedDates = calendar.filter((date) => date <= todayStr);
 
   // Kelompokkan log per employee_id
   const logsByEmployee = new Map<string, typeof monthLogs>();
@@ -246,10 +167,6 @@ export function computeMonthlyRecap(params: {
   }
 
   // Sertakan seluruh anggota aktif + anggota nonaktif yang punya log bulan tersebut
-  const empById = new Map<string, EmployeePublic & { is_active: boolean }>();
-  for (const emp of employees) {
-    empById.set(emp.id, emp);
-  }
   const targetEmployees = employees.filter(
     (emp) => emp.is_active || logsByEmployee.has(emp.id)
   );
@@ -265,7 +182,7 @@ export function computeMonthlyRecap(params: {
     let completeDays = 0;
     let onTimeDays = 0;
     let lateDays = 0;
-    let totalLateMinutes = 0;
+    let totalLateMinutes: number | null = 0;
     let missingCheckOutDays = 0;
     let totalWorkMinutes = 0;
 
@@ -287,58 +204,24 @@ export function computeMonthlyRecap(params: {
         missingCheckOutDays += 1;
       }
 
-      const checkOutOnly = isCheckOutOnlyLog(log);
-      const isManualAdmin = log.status === 'manual_admin' && !checkOutOnly;
-      if (!checkOutOnly) {
-        if (isManualAdmin) {
+      if (!isCheckOutOnlyLog(log)) {
+        if (log.status === 'late') {
+          lateDays += 1;
+          totalLateMinutes = sumLateMinutes(totalLateMinutes, log.check_in_late_minutes);
+        } else if (log.status === 'present' || log.status === 'manual_admin') {
           onTimeDays += 1;
-        } else {
-          const tz =
-            inferIndonesianTimezoneFromCoords(
-              log.check_in_latitude,
-              log.check_in_longitude
-            ) ?? defaultTimezone;
-          const lateness = evaluateCheckInLateness(
-            log.check_in_at,
-            tz,
-            lateAfterTime
-          );
-          if (log.status === 'late' || lateness.isLate) {
-            lateDays += 1;
-            totalLateMinutes += lateness.lateMinutes;
-          } else {
-            onTimeDays += 1;
-          }
         }
       }
     }
 
-    const empFirstDate = firstAttendanceMap.get(emp.id) ?? null;
-    const empHasStarted = Boolean(
-      empFirstDate &&
-        empFirstDate <= monthEnd &&
-        (!upToDateStr || empFirstDate <= upToDateStr)
-    );
-    const empEffectiveStart =
-      empFirstDate && empFirstDate > monthStart ? empFirstDate : monthStart;
-    const empWorkingDaysElapsed = empHasStarted
-      ? countWorkingDaysInMonth(
-          year,
-          monthNum,
-          activeDays,
-          holidays,
-          upToDateStr,
-          empEffectiveStart
-        )
-      : 0;
-
-    const absentDays = Math.max(0, empWorkingDaysElapsed - presentDays);
+    const start = emp.required_start_date;
+    const requiredDates = start ? elapsedDates.filter((date) => date >= start) : null;
+    const absentDays = requiredDates?.filter((date) => !uniqueByDate.has(date)).length ?? null;
+    const requiredPresentDays = requiredDates && absentDays !== null
+      ? requiredDates.length - absentDays : null;
     const attendanceRatePercent =
-      empWorkingDaysElapsed > 0
-        ? Math.min(100, Math.round((presentDays / empWorkingDaysElapsed) * 100))
-        : presentDays > 0
-          ? 100
-          : 0;
+      requiredDates?.length && requiredPresentDays !== null
+        ? Math.round((requiredPresentDays / requiredDates.length) * 100) : null;
     const matchedOffice = officeByEmpId.get(emp.id) ?? null;
 
     return {
@@ -348,8 +231,9 @@ export function computeMonthlyRecap(params: {
       isActive: emp.is_active,
       officeId: matchedOffice?.officeId ?? null,
       officeName: matchedOffice?.officeName ?? null,
-      firstAttendanceDate: empFirstDate,
-      workingDaysElapsed: empWorkingDaysElapsed,
+      requiredStartDate: start,
+      workingDaysElapsed: requiredDates?.length ?? null,
+      requiredPresentDays,
       presentDays,
       completeDays,
       onTimeDays,
@@ -372,11 +256,12 @@ export function computeMonthlyRecap(params: {
 
   for (const r of allRows) {
     const hasAttendance = r.presentDays > 0;
+    const hasAbsence = r.absentDays !== null && r.absentDays > 0;
     if (!r.officeId) {
       unassigned = {
         totalCount: unassigned.totalCount + 1,
         presentCount: unassigned.presentCount + (hasAttendance ? 1 : 0),
-        absentCount: unassigned.absentCount + (hasAttendance ? 0 : 1),
+        absentCount: unassigned.absentCount + (hasAbsence ? 1 : 0),
       };
       continue;
     }
@@ -388,7 +273,7 @@ export function computeMonthlyRecap(params: {
     officeCounts.set(r.officeId, {
       totalCount: prev.totalCount + 1,
       presentCount: prev.presentCount + (hasAttendance ? 1 : 0),
-      absentCount: prev.absentCount + (hasAttendance ? 0 : 1),
+      absentCount: prev.absentCount + (hasAbsence ? 1 : 0),
     });
   }
 
@@ -429,42 +314,38 @@ export function computeMonthlyRecap(params: {
         : allRows.filter((r) => r.officeId === selectedOffice);
 
   const totalEmployees = scopedRows.length;
-  const trackedRows = scopedRows.filter(
-    (r) => r.workingDaysElapsed > 0 || r.presentDays > 0
-  );
-  const trackedEmployees = trackedRows.length;
+  const rates = scopedRows.flatMap((r) =>
+    r.attendanceRatePercent === null ? [] : [r.attendanceRatePercent]);
+  const trackedEmployees = rates.length;
+  const knownAbsences = scopedRows.flatMap((r) => r.absentDays === null ? [] : [r.absentDays]);
   const totalPresentDays = scopedRows.reduce((s, r) => s + r.presentDays, 0);
   const totalLateDays = scopedRows.reduce((s, r) => s + r.lateDays, 0);
-  const totalLateMinutes = scopedRows.reduce(
-    (s, r) => s + r.totalLateMinutes,
+  const totalLateMinutes = scopedRows.reduce<number | null>(
+    (s, r) => sumLateMinutes(s, r.totalLateMinutes),
     0
   );
   const totalMissingCheckOutDays = scopedRows.reduce(
     (s, r) => s + r.missingCheckOutDays,
     0
   );
-  const totalAbsentDays = scopedRows.reduce((s, r) => s + r.absentDays, 0);
+  const totalAbsentDays = knownAbsences.length ? knownAbsences.reduce((s, d) => s + d, 0) : null;
   const avgAttendanceRatePercent =
     trackedEmployees > 0
-      ? Math.round(
-          trackedRows.reduce((s, r) => s + r.attendanceRatePercent, 0) /
-            trackedEmployees
-        )
-      : 0;
+      ? Math.round(rates.reduce((s, rate) => s + rate, 0) / trackedEmployees)
+      : null;
 
   return {
     month,
     currentMonth: todayMonth,
-    firstRecordedDate,
-    firstRecordedMonth,
-    workingDaysInMonth,
-    workingDaysElapsed,
+    workingDaysInMonth: calendar.length,
+    workingDaysElapsed: elapsedDates.length,
     holidaysInMonth,
     selectedOffice,
     offices,
     summary: {
       totalEmployees,
       trackedEmployees,
+      unknownStartEmployees: totalEmployees - knownAbsences.length,
       avgAttendanceRatePercent,
       totalPresentDays,
       totalLateDays,
@@ -485,9 +366,10 @@ export function generateMonthlyRecapCsv(
     'Nama Anggota',
     'Jabatan',
     'Kantor',
-    'Mulai Absen',
-    'Hari Kerja',
-    'Hadir',
+    'Mulai Wajib Absen',
+    'Hari Wajib',
+    'Hadir pada Hari Wajib',
+    'Hadir (Semua Tanggal)',
     'Lengkap',
     'Tepat Waktu',
     'Terlambat (Hari)',
@@ -507,16 +389,18 @@ export function generateMonthlyRecapCsv(
         row.fullName,
         row.position || '-',
         row.officeName ?? 'Belum Ada Riwayat Lokasi',
-        row.firstAttendanceDate ?? '-',
-        String(row.workingDaysElapsed),
+        row.requiredStartDate ?? 'Belum ditetapkan',
+        String(row.workingDaysElapsed ?? 'Belum ditetapkan'),
+        String(row.requiredPresentDays ?? 'Belum ditetapkan'),
         String(row.presentDays),
         String(row.completeDays),
         String(row.onTimeDays),
         String(row.lateDays),
-        String(row.totalLateMinutes),
+        row.totalLateMinutes === null ? formatLateMinutes(null) : String(row.totalLateMinutes),
         String(row.missingCheckOutDays),
-        String(row.absentDays),
-        `${row.attendanceRatePercent}%`,
+        String(row.absentDays ?? 'Belum ditetapkan'),
+        row.attendanceRatePercent !== null ? `${row.attendanceRatePercent}%` :
+          row.requiredStartDate ? 'Tidak ada hari wajib' : 'Belum ditetapkan',
         row.totalWorkMinutes > 0
           ? formatWorkDurationId(row.totalWorkMinutes)
           : '0 menit',

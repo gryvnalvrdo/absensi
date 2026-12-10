@@ -1,12 +1,16 @@
 import { after } from 'next/server';
 import { z } from 'zod';
 import { apiError, apiOk } from '@/lib/apiResponse';
+import { keepsElapsedHolidays } from '@/lib/attendance/hrCalendar';
 import { parseClockToSeconds } from '@/lib/attendance/policyConfig';
 import {
   loadAttendancePolicy,
   saveAttendancePolicy,
 } from '@/lib/attendance/policyStore';
 import { loadPushSubscribers } from '@/lib/push/pushStore';
+import { getLocalDateTimeParts } from '@/lib/date/timeHelper';
+import { normalizeIndonesianTimezone } from '@/lib/date/timezoneHelper';
+import { fetchAppSettings } from '@/lib/supabase/settingsHelper';
 import { broadcastAttendanceChange } from '@/lib/realtime/broadcast';
 import { requireAdmin } from '@/lib/security/authGuard';
 import { isSameOriginRequest } from '@/lib/security/originCheck';
@@ -55,13 +59,7 @@ const updateSettingsSchema = z
     holidays: z
       .array(
         z.object({
-          date: z
-            .string()
-            .trim()
-            .regex(
-              /^\d{4}-\d{2}-\d{2}$/,
-              'Format tanggal libur harus YYYY-MM-DD.'
-            ),
+          date: z.iso.date('Tanggal libur tidak valid.'),
           name: z
             .string()
             .trim()
@@ -69,7 +67,8 @@ const updateSettingsSchema = z
             .max(80, 'Nama hari libur maksimal 80 karakter.'),
         })
       )
-      .max(60)
+      .refine((list) => new Set(list.map((h) => h.date)).size === list.length,
+        'Tanggal libur tidak boleh berulang.')
       .optional(),
     webPushEnabled: z.boolean(),
     morningReminderTime: clockFieldSchema,
@@ -105,6 +104,13 @@ const updateSettingsSchema = z
     }
   });
 
+async function hrToday() {
+  const settings = await fetchAppSettings();
+  return getLocalDateTimeParts(
+    new Date(), normalizeIndonesianTimezone(settings.timezone) ?? 'Asia/Makassar'
+  ).dateStr;
+}
+
 export async function GET(request: Request) {
   if (!isSameOriginRequest(request)) {
     return apiError(
@@ -120,11 +126,12 @@ export async function GET(request: Request) {
   }
 
   try {
-    const [policy, subscribers] = await Promise.all([
-      loadAttendancePolicy(),
+    const [policy, subscribers, calendarToday] = await Promise.all([
+      loadAttendancePolicy({ strictRead: true }),
       loadPushSubscribers(),
+      hrToday(),
     ]);
-    return apiOk({ policy, subscriberCount: subscribers.length }, 200, {
+    return apiOk({ policy, subscriberCount: subscribers.length, calendarToday }, 200, {
       'Cache-Control': 'private, no-store',
     });
   } catch (err) {
@@ -162,7 +169,17 @@ export async function PUT(request: Request) {
   }
 
   try {
-    const current = await loadAttendancePolicy({ bypassCache: true });
+    const [current, calendarToday] = await Promise.all([
+      loadAttendancePolicy({ strictRead: true }), hrToday(),
+    ]);
+    if (parsed.data.holidays) {
+      if (!keepsElapsedHolidays(current.holidays, parsed.data.holidays, calendarToday)) {
+        return apiError('Hari libur sebelum hari ini tidak dapat ditambah, diubah, atau dihapus.', 409);
+      }
+      if (parsed.data.holidays.filter((h) => h.date >= calendarToday).length > 60) {
+        return apiError('Maksimal 60 hari libur yang belum berlalu.', 400);
+      }
+    }
     const saved = await saveAttendancePolicy({
       ...parsed.data,
       holidays: parsed.data.holidays ?? current.holidays,

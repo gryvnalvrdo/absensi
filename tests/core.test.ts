@@ -134,6 +134,8 @@ test('checkRateLimit enforces max requests per window', () => {
 
 test('generateAttendanceCsv adds BOM, neutralizes formula injection, and infers timezone per row GPS', () => {
   const makassarLog: AttendanceLog = {
+    check_in_late_after: null,
+    check_in_late_minutes: null,
     id: 'log-1',
     employee_id: 'emp-1',
     attendance_date: '2026-12-03',
@@ -308,6 +310,8 @@ test('timezoneHelper infers and resolves WIB, WITA, and WIT accurately', () => {
 
 test('generateAttendanceCsv handles check_out_only rows cleanly', () => {
   const outOnlyLog: AttendanceLog = {
+    check_in_late_after: null,
+    check_in_late_minutes: null,
     id: 'log-2',
     employee_id: 'emp-2',
     attendance_date: '2026-12-03',
@@ -1127,7 +1131,7 @@ test('permanent device binding helpers extract, format, and match bound tokens',
     matchesBoundDevice(bound, 'abcdef1234567890', 'cookie-xyz-123456'),
     true
   );
-  assert.equal(matchesBoundDevice(bound, 'abcdef1234567890', null), true);
+  assert.equal(matchesBoundDevice(bound, 'abcdef1234567890', null), false);
   assert.equal(matchesBoundDevice(bound, null, 'cookie-xyz-123456'), true);
   assert.equal(matchesBoundDevice(bound, 'different-hash-9999', 'other-cookie'), false);
 });
@@ -1388,16 +1392,17 @@ test('filterPushTargets delivers smartly and excludes unbound subscribers on eve
 test('computeMonthlyRecap aggregates counts, lateness, durations, office scoping, and safe CSV', () => {
   const holidays = [{ date: '2026-12-04', name: 'Libur Kantor' }];
   const employees = [
-    { id: 'e1', full_name: '=Budi', position: 'Staff', is_active: true },
-    { id: 'e2', full_name: 'Sari', position: 'Kasir', is_active: true },
+    { id: 'e1', full_name: '=Budi', position: 'Staff', is_active: true, required_start_date: '2026-12-01' },
+    { id: 'e2', full_name: 'Sari', position: 'Kasir', is_active: true, required_start_date: '2026-11-02' },
   ];
-  // 2026-12-01..2026-12-05: activeDays='mon_fri' -> 1(Sel), 2(Rab), 3(Kam), 4(Libur), 5(Sab-skip) = 3 hari kerja
+  // HR requires Tue/Wed/Thu; Friday is a holiday and Saturday is never required.
   const monthLogs = [
     {
       employee_id: 'e1',
       attendance_date: '2026-12-01',
       check_in_at: '2026-12-01T00:45:00Z', // 08:45 WITA (tepat waktu <= 09:00)
       check_in_photo_path: 'a.webp',
+      check_in_late_minutes: 0,
       check_in_latitude: 1.1844,
       check_in_longitude: 124.5738,
       status: 'present' as const,
@@ -1411,6 +1416,7 @@ test('computeMonthlyRecap aggregates counts, lateness, durations, office scoping
       attendance_date: '2026-12-02',
       check_in_at: '2026-12-02T01:15:00Z', // 09:15 WITA (+15m terlambat)
       check_in_photo_path: 'b.webp',
+      check_in_late_minutes: 23, // Recorded under a different cutoff, not 09:00.
       check_in_latitude: 1.1844,
       check_in_longitude: 124.5738,
       status: 'late' as const,
@@ -1424,6 +1430,7 @@ test('computeMonthlyRecap aggregates counts, lateness, durations, office scoping
       attendance_date: '2026-12-01',
       check_in_at: '2026-12-01T00:50:00Z',
       check_in_photo_path: 'c.webp',
+      check_in_late_minutes: 0,
       check_in_latitude: 0.7405,
       check_in_longitude: 124.3141,
       status: 'present' as const,
@@ -1437,13 +1444,10 @@ test('computeMonthlyRecap aggregates counts, lateness, durations, office scoping
   const fullRecap = computeMonthlyRecap({
     month: '2026-12',
     todayStr: '2026-12-05',
-    activeDays: 'mon_fri',
     officeLocations: DEFAULT_OFFICE_LOCATIONS,
     holidays,
-    lateAfterTime: '09:00',
     employees,
     monthLogs,
-    defaultTimezone: 'Asia/Makassar',
   });
 
   assert.equal(fullRecap.workingDaysElapsed, 3);
@@ -1455,7 +1459,7 @@ test('computeMonthlyRecap aggregates counts, lateness, durations, office scoping
   assert.equal(budi.completeDays, 1);
   assert.equal(budi.onTimeDays, 1);
   assert.equal(budi.lateDays, 1);
-  assert.equal(budi.totalLateMinutes, 15);
+  assert.equal(budi.totalLateMinutes, 23);
   assert.equal(budi.missingCheckOutDays, 1);
   assert.equal(budi.absentDays, 1);
   assert.equal(budi.totalWorkMinutes, 510);
@@ -1464,14 +1468,11 @@ test('computeMonthlyRecap aggregates counts, lateness, durations, office scoping
   const ktgRecap = computeMonthlyRecap({
     month: '2026-12',
     todayStr: '2026-12-05',
-    activeDays: 'mon_fri',
     officeLocations: DEFAULT_OFFICE_LOCATIONS,
     holidays,
-    lateAfterTime: '09:00',
     employees,
     monthLogs,
     officeFilter: 'kantor-kotamobagu',
-    defaultTimezone: 'Asia/Makassar',
   });
   assert.equal(ktgRecap.rows.length, 1);
   assert.equal(ktgRecap.rows[0]?.employeeId, 'e2');
@@ -1481,7 +1482,7 @@ test('computeMonthlyRecap aggregates counts, lateness, durations, office scoping
   assert.ok(csv.includes('"\'=Budi"'));
   assert.ok(csv.includes('"Kantor Amurang"'));
   assert.ok(csv.includes('"8 jam 30 menit"'));
-  assert.ok(csv.includes('"Mulai Absen"'));
+  assert.ok(csv.includes('"Mulai Wajib Absen"'));
 });
 
 test('countWorkingDaysInMonth supports fromDateStr boundaries cleanly', () => {
@@ -1508,64 +1509,47 @@ test('countWorkingDaysInMonth supports fromDateStr boundaries cleanly', () => {
   );
 });
 
-test('computeMonthlyRecap calculates working days per employee from first database attendance', () => {
+test('HR start and required dates, not the first log, determine absences and denominator', () => {
   const holidays = [{ date: '2026-12-04', name: 'Libur Khusus' }];
   const employees = [
-    { id: 'e_prior', full_name: 'Andi Lama', position: 'Staff', is_active: true },
-    { id: 'e_mid', full_name: 'Budi Baru', position: 'Sales', is_active: true },
-    { id: 'e_never', full_name: 'Citra Belum', position: 'Kasir', is_active: true },
-    { id: 'e_holiday', full_name: 'Dodi Lembur', position: 'Teknisi', is_active: true },
+    { id: 'e_prior', full_name: 'Andi Lama', position: 'Staff', is_active: true, required_start_date: '2026-11-10' },
+    { id: 'e_mid', full_name: 'Budi Baru', position: 'Sales', is_active: true, required_start_date: '2026-12-02' },
+    { id: 'e_unknown', full_name: 'Citra Belum', position: 'Kasir', is_active: true, required_start_date: null },
+    { id: 'e_future', full_name: 'Dodi Baru', position: 'Teknisi', is_active: true, required_start_date: '2026-12-21' },
   ];
 
-  // 2026-12-01..05 (mon_fri): 1(Sel), 2(Rab), 3(Kam), 4(Libur), 5(Sab)
-  const recap = computeMonthlyRecap({
+  const log = (employee_id: string, attendance_date: string) => ({
+    employee_id,
+    attendance_date,
+    check_in_at: `${attendance_date}T06:00:00Z`, // Afternoon, but recorded as present.
+    check_in_photo_path: 'in.webp',
+    check_in_latitude: null,
+    check_in_longitude: null,
+    status: 'present' as const,
+    check_in_late_minutes: null,
+    check_out_at: null,
+    check_out_latitude: null,
+    check_out_longitude: null,
+    anomaly_note: null,
+  });
+  const inputs = {
     month: '2026-12',
     todayStr: '2026-12-05',
-    activeDays: 'mon_fri',
     officeLocations: DEFAULT_OFFICE_LOCATIONS,
     holidays,
-    lateAfterTime: '09:00',
     employees,
     monthLogs: [
-      {
-        employee_id: 'e_mid',
-        attendance_date: '2026-12-03',
-        check_in_at: '2026-12-03T00:50:00Z',
-        check_in_photo_path: 'mid.webp',
-        check_in_latitude: 1.1844,
-        check_in_longitude: 124.5738,
-        status: 'present' as const,
-        check_out_at: '2026-12-03T09:00:00Z',
-        check_out_latitude: 1.1844,
-        check_out_longitude: 124.5738,
-        anomaly_note: null,
-      },
-      {
-        employee_id: 'e_holiday',
-        attendance_date: '2026-12-04',
-        check_in_at: '2026-12-04T00:50:00Z',
-        check_in_photo_path: 'hol.webp',
-        check_in_latitude: 1.1844,
-        check_in_longitude: 124.5738,
-        status: 'present' as const,
-        check_out_at: null,
-        check_out_latitude: null,
-        check_out_longitude: null,
-        anomaly_note: null,
-      },
+      log('e_mid', '2026-12-01'), // Before this employee's HR start.
+      log('e_mid', '2026-12-03'),
+      log('e_mid', '2026-12-04'), // Holiday.
+      log('e_mid', '2026-12-05'), // Saturday.
+      { ...log('e_unknown', '2026-12-02'), status: 'late' as const },
+      { ...log('e_unknown', '2026-12-03'), status: 'late' as const, check_in_late_minutes: 11 },
     ],
-    firstAttendanceByEmployee: {
-      e_prior: '2026-11-10',
-      e_mid: '2026-12-03',
-      e_holiday: '2026-12-04',
-    },
-    earliestDbAttendanceDate: '2026-11-10',
-    defaultTimezone: 'Asia/Makassar',
-  });
+  };
+  const recap = computeMonthlyRecap(inputs);
 
   assert.equal(recap.workingDaysElapsed, 3);
-  assert.equal(recap.firstRecordedDate, '2026-11-10');
-  assert.equal(recap.firstRecordedMonth, '2026-11');
 
   const prior = recap.rows.find((r) => r.employeeId === 'e_prior')!;
   assert.equal(prior.workingDaysElapsed, 3);
@@ -1574,44 +1558,40 @@ test('computeMonthlyRecap calculates working days per employee from first databa
   assert.equal(prior.attendanceRatePercent, 0);
 
   const mid = recap.rows.find((r) => r.employeeId === 'e_mid')!;
-  assert.equal(mid.workingDaysElapsed, 1);
-  assert.equal(mid.presentDays, 1);
-  assert.equal(mid.absentDays, 0);
-  assert.equal(mid.attendanceRatePercent, 100);
+  assert.equal(mid.workingDaysElapsed, 2);
+  assert.equal(mid.presentDays, 4);
+  assert.equal(mid.requiredPresentDays, 1);
+  assert.equal(mid.absentDays, 1);
+  assert.equal(mid.onTimeDays, 4);
+  assert.equal(mid.attendanceRatePercent, 50);
 
-  const never = recap.rows.find((r) => r.employeeId === 'e_never')!;
-  assert.equal(never.workingDaysElapsed, 0);
-  assert.equal(never.presentDays, 0);
-  assert.equal(never.absentDays, 0);
-
-  const holidayOnly = recap.rows.find((r) => r.employeeId === 'e_holiday')!;
-  assert.equal(holidayOnly.workingDaysElapsed, 0);
-  assert.equal(holidayOnly.presentDays, 1);
-  assert.equal(holidayOnly.absentDays, 0);
-  assert.equal(holidayOnly.attendanceRatePercent, 100);
-
-  // Rata-rata hanya menghitung 3 anggota yang sudah mulai/hadir (0%, 100%, 100% -> 67%)
-  assert.equal(recap.summary.totalEmployees, 4);
-  assert.equal(recap.summary.trackedEmployees, 3);
-  assert.equal(recap.summary.avgAttendanceRatePercent, 67);
-
-  // Bulan sebelum absen pertama di DB -> 0 hari kerja
-  const preHistory = computeMonthlyRecap({
-    month: '2026-10',
-    todayStr: '2026-12-05',
-    activeDays: 'mon_fri',
-    officeLocations: DEFAULT_OFFICE_LOCATIONS,
-    holidays,
-    lateAfterTime: '09:00',
-    employees,
-    monthLogs: [],
-    firstAttendanceByEmployee: { e_prior: '2026-11-10' },
-    earliestDbAttendanceDate: '2026-11-10',
-    defaultTimezone: 'Asia/Makassar',
+  const unknown = recap.rows.find((r) => r.employeeId === 'e_unknown')!;
+  assert.equal(unknown.requiredStartDate, null);
+  assert.equal(unknown.workingDaysElapsed, null);
+  assert.equal(unknown.absentDays, null);
+  assert.equal(unknown.attendanceRatePercent, null);
+  assert.equal(unknown.presentDays, 2);
+  assert.equal(unknown.lateDays, 2);
+  assert.equal(unknown.totalLateMinutes, null);
+  assert.equal(recap.rows.find((r) => r.employeeId === 'e_future')!.absentDays, 0);
+  assert.equal(recap.summary.unknownStartEmployees, 1);
+  assert.equal(recap.summary.trackedEmployees, 2);
+  assert.equal(recap.summary.avgAttendanceRatePercent, 25);
+  assert.equal(recap.summary.totalAbsentDays, 4);
+  assert.equal(recap.summary.totalLateMinutes, null);
+  const onlyUnknown = computeMonthlyRecap({
+    ...inputs, employees: employees.filter((e) => e.id === 'e_unknown'),
   });
-  assert.equal(preHistory.workingDaysInMonth, 0);
-  assert.equal(preHistory.workingDaysElapsed, 0);
-  assert.equal(preHistory.summary.trackedEmployees, 0);
+  assert.equal(onlyUnknown.summary.totalAbsentDays, null);
+  assert.equal(onlyUnknown.summary.avgAttendanceRatePercent, null);
+  const csv = generateMonthlyRecapCsv([unknown], 'Desember');
+  assert.ok(csv.includes('"Belum ditetapkan"'));
+  assert.ok(csv.includes('"Menit tidak diketahui"'));
+
+  const beforeFirstLog = computeMonthlyRecap({ ...inputs, month: '2026-11', monthLogs: [] });
+  assert.equal(beforeFirstLog.workingDaysElapsed, 21);
+  assert.equal(beforeFirstLog.rows.find((r) => r.employeeId === 'e_prior')!.absentDays, 15);
+  assert.equal(computeMonthlyRecap({ ...inputs, month: '2027-01', monthLogs: [] }).workingDaysElapsed, 0);
 });
 
 test('signedProofs reject empty cookieHash tokens when request has cookieHash', () => {
@@ -1666,6 +1646,17 @@ test('signedProofs reject empty cookieHash tokens when request has cookieHash', 
 });
 
 import { computeAttendanceTimeOverride } from '../src/lib/attendance/overrideTime';
+import { keepsElapsedHolidays } from '../src/lib/attendance/hrCalendar';
+
+test('calendar edits may change current/future dates but never rewrite elapsed holidays', () => {
+  const past = { date: '2026-12-01', name: 'Libur HR' };
+  const today = '2026-12-02';
+  const upcoming = { date: today, name: 'Libur' };
+  assert.ok(keepsElapsedHolidays([past], [upcoming, past], today));
+  assert.ok(!keepsElapsedHolidays([], [past], today));
+  assert.ok(!keepsElapsedHolidays([past], [], today));
+  assert.ok(!keepsElapsedHolidays([past], [{ ...past, name: 'Diubah' }], today));
+});
 
 test('computeAttendanceTimeOverride recalculates status and builds audit note safely', () => {
   // 1. Telat 09:18 diubah ke 08:55 -> jadi present (tepat waktu)
@@ -1683,7 +1674,7 @@ test('computeAttendanceTimeOverride recalculates status and builds audit note sa
       anomaly_note: null,
     },
     checkInTime: '08:55',
-    lateAfterTime: '09:00',
+    lateAfterTime: '09:00:00', // PostgreSQL time snapshot
     defaultTimezone: 'Asia/Makassar',
     adminName: 'Admin HR',
     customNote: 'Kendala jaringan',
@@ -1817,4 +1808,21 @@ test('computeAttendanceTimeOverride recalculates status and builds audit note sa
     assert.equal(bothTimes.checkOutAt, '2026-12-09T09:15:00.000Z');
     assert.ok(bothTimes.adminNote.includes('pulang 17:00 → 17:15'));
   }
+});
+
+test('time correction without a historical cutoff preserves recorded status and unknown minutes', () => {
+  const result = computeAttendanceTimeOverride({
+    existingLog: {
+      attendance_date: '2026-12-01', check_in_at: '2026-12-01T04:30:00Z',
+      status: 'late', check_in_photo_path: 'p.jpg',
+      check_in_latitude: null, check_in_longitude: null,
+      check_out_at: null, check_out_latitude: null, check_out_longitude: null, anomaly_note: null,
+    },
+    checkInTime: '08:00', lateAfterTime: null,
+    defaultTimezone: 'Asia/Makassar', adminName: 'HR',
+  });
+  assert.ok(result.ok);
+  assert.equal(result.status, 'late');
+  assert.equal(result.isLate, true);
+  assert.equal(result.lateMinutes, null);
 });

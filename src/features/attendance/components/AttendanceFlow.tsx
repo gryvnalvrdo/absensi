@@ -113,6 +113,9 @@ export function AttendanceFlow() {
   const [historyOpen, setHistoryOpen] = useState(false);
 
   const deviceHash = useDeviceHash();
+  const [activationCode, setActivationCode] = useState('');
+  const [activationError, setActivationError] = useState('');
+  const [activating, setActivating] = useState(false);
 
   const isCompleted =
     !justSubmitted &&
@@ -333,15 +336,12 @@ export function AttendanceFlow() {
           employeeId: emp.id,
           tz: tzValue,
         });
-        if (deviceHashValue && deviceHashValue.trim().length >= 12) {
-          params.set('deviceHash', deviceHashValue.trim());
-        }
-        if (locationTokenValue) {
-          params.set('locationToken', locationTokenValue);
-        }
-
         const res = await fetch(`/api/attendance/status?${params.toString()}`, {
           cache: 'no-store',
+          headers: {
+            ...(deviceHashValue ? { 'X-Device-Hash': deviceHashValue } : {}),
+            ...(locationTokenValue ? { 'X-Location-Proof': locationTokenValue } : {}),
+          },
         });
         const json = (await res.json()) as ApiResponse<AttendanceStatusResponse>;
         if (requestId !== statusSeqRef.current) {
@@ -688,9 +688,32 @@ export function AttendanceFlow() {
     : scheduleClosedReason ??
       (statusData && !statusData.canSubmit ? statusData.blockReason : null);
 
-  const handleConfirmPendingEmployee = (emp: EmployeePublic) => {
+  const handleConfirmPendingEmployee = async (emp: EmployeePublic) => {
+    if (activating) return;
+    if (!emp.bound_device) {
+      setActivating(true);
+      setActivationError('');
+      try {
+        const res = await fetch('/api/attendance/activate', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ employeeId: emp.id, deviceHash, code: activationCode.trim() }),
+        });
+        const json = await res.json() as ApiResponse<{ activated: boolean }>;
+        if (!res.ok || !json.data?.activated) {
+          setActivationError(json.error ?? 'Aktivasi HP gagal.');
+          return;
+        }
+      } catch {
+        setActivationError('Tidak dapat menghubungi server aktivasi.');
+        return;
+      } finally {
+        setActivating(false);
+      }
+    }
+    setActivationCode('');
+    setActivationError('');
     statusSeqRef.current += 1;
-    setSelectedEmployee(emp);
+    setSelectedEmployee({ ...emp, bound_device: true });
     setPendingConfirm(null);
     setPickerSearch('');
     setPickerExpanded(false);
@@ -971,8 +994,7 @@ export function AttendanceFlow() {
                           Pastikan ini benar Anda
                         </p>
                         <p className="mt-0.5 text-[11px] text-zinc-500">
-                          Setelah absen pertama, HP ini akan terhubung ke akun
-                          Anda agar tidak salah pilih lagi.
+                          HP baru perlu kode aktivasi dari HR. Anda tidak perlu kode lagi untuk absensi rutin.
                         </p>
                       </div>
 
@@ -1021,24 +1043,34 @@ export function AttendanceFlow() {
                           </Button>
                         </div>
                       ) : (
-                        <div className="flex gap-2">
+                        <div className="space-y-2">
+                          {!pendingConfirm.bound_device && <label className="block text-xs font-medium">
+                            Kode aktivasi dari HR
+                            <input className="mt-1 block w-full rounded-lg border p-2" autoComplete="one-time-code"
+                              value={activationCode} maxLength={40} onChange={(e) => setActivationCode(e.target.value)} />
+                          </label>}
+                          {activationError && <p role="alert" className="text-sm text-red-700">{activationError}</p>}
+                          <div className="flex gap-2">
                           <Button
                             type="button"
                             variant="outline"
-                            onClick={() => setPendingConfirm(null)}
+                            disabled={activating}
+                            onClick={() => { setActivationCode(''); setActivationError(''); setPendingConfirm(null); }}
                             className="min-h-11 flex-1 text-xs font-semibold"
                           >
                             Bukan Saya
                           </Button>
                           <Button
                             type="button"
+                            disabled={activating || (!pendingConfirm.bound_device && !activationCode.trim())}
                             onClick={() =>
-                              handleConfirmPendingEmployee(pendingConfirm)
+                              void handleConfirmPendingEmployee(pendingConfirm)
                             }
                             className="min-h-11 flex-1 bg-zinc-950 text-xs font-semibold text-white hover:bg-zinc-800"
                           >
-                            Ya, Ini Saya
+                            {activating ? 'Mengaktifkan…' : 'Konfirmasi perangkat'}
                           </Button>
+                          </div>
                         </div>
                       )}
                     </div>
@@ -1412,7 +1444,6 @@ export function AttendanceFlow() {
         <MyHistoryModal
           open={historyOpen}
           onOpenChange={setHistoryOpen}
-          deviceHash={deviceHash}
           employeeName={activeEmployee.full_name}
         />
       )}

@@ -4,6 +4,7 @@ import {
   computeMonthlyRecap,
   formatMonthLabelId,
   type MonthlyAttendanceLogRow,
+  type MonthlyEmployee,
   type MonthlyRecapResult,
 } from '@/lib/attendance/monthlyRecap';
 import { loadAttendancePolicy } from '@/lib/attendance/policyStore';
@@ -12,88 +13,10 @@ import { normalizeIndonesianTimezone } from '@/lib/date/timezoneHelper';
 import { createAdminSupabaseClient } from '@/lib/supabase/admin';
 import { fetchAllRows } from '@/lib/supabase/pagination';
 import { fetchAppSettings } from '@/lib/supabase/settingsHelper';
-import { loadTelegramConfig } from '@/lib/telegram/configStore';
-import { shiftIsoDateString } from '@/lib/telegram/security';
-import type { EmployeePublic } from '@/types/attendance';
 
-interface FirstAttendanceSummary {
-  firstAttendanceByEmployee: Record<string, string>;
-  earliestDbAttendanceDate: string | null;
-}
-
-const FIRST_ATTENDANCE_CACHE_TTL_MS = 60_000;
-let cachedFirstAttendance: {
-  value: FirstAttendanceSummary;
-  expiresAt: number;
-} | null = null;
-let inFlightFirstAttendance: Promise<FirstAttendanceSummary> | null = null;
-
+/** @deprecated Retained for older write routes; HR periods are never inferred from logs. */
 export function invalidateFirstAttendanceCache(): void {
-  cachedFirstAttendance = null;
-}
-
-async function loadFirstAttendanceSummary(
-  adminClient: ReturnType<typeof createAdminSupabaseClient>
-): Promise<FirstAttendanceSummary> {
-  if (
-    cachedFirstAttendance &&
-    cachedFirstAttendance.expiresAt > Date.now()
-  ) {
-    return structuredClone(cachedFirstAttendance.value);
-  }
-
-  if (inFlightFirstAttendance) {
-    return structuredClone(await inFlightFirstAttendance);
-  }
-
-  inFlightFirstAttendance = (async (): Promise<FirstAttendanceSummary> => {
-    const firstLogsResult = await fetchAllRows<{
-      employee_id: string;
-      attendance_date: string;
-    }>((from, to) =>
-      adminClient
-        .from('attendance_logs')
-        .select('employee_id, attendance_date')
-        .order('attendance_date', { ascending: true })
-        .order('id', { ascending: true })
-        .range(from, to)
-    );
-
-    if (firstLogsResult.error) {
-      throw new Error('Gagal memuat riwayat awal absensi dari database.');
-    }
-
-    const firstAttendanceByEmployee: Record<string, string> = {};
-    let earliestDbAttendanceDate: string | null = null;
-
-    for (const row of firstLogsResult.data) {
-      if (!row.attendance_date) continue;
-      if (
-        !earliestDbAttendanceDate ||
-        row.attendance_date < earliestDbAttendanceDate
-      ) {
-        earliestDbAttendanceDate = row.attendance_date;
-      }
-      const existing = firstAttendanceByEmployee[row.employee_id];
-      if (!existing || row.attendance_date < existing) {
-        firstAttendanceByEmployee[row.employee_id] = row.attendance_date;
-      }
-    }
-
-    const summary: FirstAttendanceSummary = {
-      firstAttendanceByEmployee,
-      earliestDbAttendanceDate,
-    };
-    cachedFirstAttendance = {
-      value: summary,
-      expiresAt: Date.now() + FIRST_ATTENDANCE_CACHE_TTL_MS,
-    };
-    return summary;
-  })().finally(() => {
-    inFlightFirstAttendance = null;
-  });
-
-  return structuredClone(await inFlightFirstAttendance);
+  // Nothing to invalidate.
 }
 
 export async function loadMonthlyRecapForAdmin(params?: {
@@ -103,10 +26,9 @@ export async function loadMonthlyRecapForAdmin(params?: {
   result: MonthlyRecapResult;
   monthLabel: string;
 }> {
-  const [settings, policy, telegramConfig] = await Promise.all([
+  const [settings, policy] = await Promise.all([
     fetchAppSettings(),
-    loadAttendancePolicy(),
-    loadTelegramConfig(),
+    loadAttendancePolicy({ strictRead: true }),
   ]);
 
   const defaultTimezone =
@@ -126,15 +48,15 @@ export async function loadMonthlyRecapForAdmin(params?: {
   const lastDay = new Date(Date.UTC(year, monthNum, 0)).getUTCDate();
   const monthStart = `${month}-01`;
   const monthEnd = `${month}-${String(lastDay).padStart(2, '0')}`;
-  const historyFrom = shiftIsoDateString(monthStart, -90);
+  const historyFrom = new Date(Date.UTC(year, monthNum - 1, 1 - 90)).toISOString().slice(0, 10);
 
   const adminClient = createAdminSupabaseClient();
-  const [employeesResult, monthLogsResult, historyResult, firstSummary] =
+  const [employeesResult, monthLogsResult, historyResult] =
     await Promise.all([
-      fetchAllRows<EmployeePublic & { is_active: boolean }>((from, to) =>
+      fetchAllRows<MonthlyEmployee>((from, to) =>
         adminClient
           .from('employees')
-          .select('id, full_name, position, is_active')
+          .select('id, full_name, position, is_active, required_start_date')
           .order('full_name', { ascending: true })
           .order('id', { ascending: true })
           .range(from, to)
@@ -143,7 +65,7 @@ export async function loadMonthlyRecapForAdmin(params?: {
         adminClient
           .from('attendance_logs')
           .select(
-            'employee_id, attendance_date, check_in_at, check_in_photo_path, check_in_latitude, check_in_longitude, status, check_out_at, check_out_latitude, check_out_longitude, anomaly_note'
+            'employee_id, attendance_date, check_in_at, check_in_photo_path, check_in_latitude, check_in_longitude, status, check_in_late_minutes, check_out_at, check_out_latitude, check_out_longitude, anomaly_note'
           )
           .gte('attendance_date', monthStart)
           .lte('attendance_date', monthEnd)
@@ -161,24 +83,19 @@ export async function loadMonthlyRecapForAdmin(params?: {
         .or('check_in_latitude.not.is.null,check_out_latitude.not.is.null')
         .order('attendance_date', { ascending: false })
         .limit(2000),
-      loadFirstAttendanceSummary(adminClient),
     ]);
 
-  if (employeesResult.error || monthLogsResult.error) {
+  if (employeesResult.error || monthLogsResult.error || historyResult.error) {
     throw new Error('Gagal memuat data absensi bulanan dari database.');
   }
 
   const result = computeMonthlyRecap({
     month,
     todayStr,
-    activeDays: telegramConfig.activeDays,
     officeLocations: policy.officeLocations,
     holidays: policy.holidays,
-    lateAfterTime: policy.lateAfterTime,
     employees: employeesResult.data,
     monthLogs: monthLogsResult.data,
-    firstAttendanceByEmployee: firstSummary.firstAttendanceByEmployee,
-    earliestDbAttendanceDate: firstSummary.earliestDbAttendanceDate,
     historyLogs: (historyResult.data ?? []) as Array<{
       employee_id: string;
       check_in_latitude: number | null;
@@ -187,7 +104,6 @@ export async function loadMonthlyRecapForAdmin(params?: {
       check_out_longitude: number | null;
     }>,
     officeFilter,
-    defaultTimezone,
   });
 
   return {

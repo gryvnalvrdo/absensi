@@ -5,7 +5,7 @@ import {
 } from '@/lib/attendance/dailyState';
 import { formatMonthLabelId } from '@/lib/attendance/monthlyRecap';
 import { loadAttendancePolicy } from '@/lib/attendance/policyStore';
-import { evaluateCheckInLateness } from '@/lib/attendance/scheduleWindow';
+import { recordedLateness, sumLateMinutes } from '@/lib/attendance/recordedLateness';
 import { RATE_LIMIT_WINDOW_MS } from '@/lib/constants';
 import {
   calculateWorkDurationMinutes,
@@ -21,7 +21,6 @@ import { resolveOfficeForLog } from '@/lib/geo/geofence';
 import {
   findEmployeeBoundToDevice,
   getDeviceCookieFromRequest,
-  normalizeClientDeviceHash,
 } from '@/lib/security/deviceBinding';
 import { isSameOriginRequest } from '@/lib/security/originCheck';
 import { checkRateLimit } from '@/lib/security/rateLimit';
@@ -66,12 +65,9 @@ export async function GET(request: Request) {
 
   try {
     const { searchParams } = new URL(request.url);
-    const clientHash = normalizeClientDeviceHash(
-      searchParams.get('deviceHash')?.trim()
-    );
     const cookieId = getDeviceCookieFromRequest(request);
 
-    if (!clientHash && !cookieId) {
+    if (!cookieId) {
       return apiError(
         'Perangkat belum terhubung dengan akun karyawan.',
         403,
@@ -82,7 +78,7 @@ export async function GET(request: Request) {
     const adminClient = createAdminSupabaseClient();
     const bound = await findEmployeeBoundToDevice(
       adminClient,
-      clientHash,
+      null,
       cookieId
     );
     if (!bound) {
@@ -123,7 +119,7 @@ export async function GET(request: Request) {
     const { data: logsRaw, error: logErr } = await adminClient
       .from('attendance_logs')
       .select(
-        'id, employee_id, attendance_date, check_in_at, check_in_photo_path, check_in_latitude, check_in_longitude, status, check_out_at, check_out_latitude, check_out_longitude, anomaly_note'
+        'id, employee_id, attendance_date, check_in_at, check_in_photo_path, check_in_latitude, check_in_longitude, status, check_in_late_minutes, check_out_at, check_out_latitude, check_out_longitude, anomaly_note'
       )
       .eq('employee_id', bound.id)
       .gte('attendance_date', monthStart)
@@ -138,7 +134,7 @@ export async function GET(request: Request) {
     let completeDays = 0;
     let onTimeDays = 0;
     let lateDays = 0;
-    let totalLateMinutes = 0;
+    let totalLateMinutes: number | null = 0;
     let totalWorkMinutes = 0;
 
     const logs = ((logsRaw ?? []) as AttendanceLog[]).map((log) => {
@@ -156,14 +152,7 @@ export async function GET(request: Request) {
           log.check_out_longitude
         ) ?? inTz;
 
-      const lateness =
-        !checkOutOnly && !isManualAdmin
-          ? evaluateCheckInLateness(log.check_in_at, inTz, policy.lateAfterTime)
-          : { isLate: false, lateMinutes: 0 };
-      const isLate =
-        !checkOutOnly &&
-        !isManualAdmin &&
-        (log.status === 'late' || lateness.isLate);
+      const { isLate, lateMinutes } = recordedLateness(log);
 
       const workDurationMinutes =
         completionStatus === 'complete'
@@ -181,8 +170,8 @@ export async function GET(request: Request) {
         if (!checkOutOnly) {
           if (isLate) {
             lateDays += 1;
-            totalLateMinutes += lateness.lateMinutes;
-          } else {
+            totalLateMinutes = sumLateMinutes(totalLateMinutes, lateMinutes);
+          } else if (log.status === 'present' || isManualAdmin) {
             onTimeDays += 1;
           }
         }
@@ -200,7 +189,7 @@ export async function GET(request: Request) {
           ? formatTimeId(log.check_out_at, outTz)
           : null,
         isLate,
-        lateMinutes: lateness.lateMinutes,
+        lateMinutes,
         isManualAdmin,
         workDurationMinutes,
         officeName: office?.officeName ?? null,

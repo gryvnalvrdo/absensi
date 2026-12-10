@@ -17,7 +17,15 @@ import {
 import { fetchAllRows } from '@/lib/supabase/pagination';
 import type { EmployeeAdmin } from '@/types/attendance';
 
+const requiredStartDateSchema = z.iso.date('Tanggal mulai wajib absen tidak valid.')
+  .refine((date) => date >= '0001-01-01', 'Tahun mulai wajib absen tidak valid.')
+  .nullable()
+  .optional();
+const employeeAdminColumns =
+  'id, full_name, position, is_active, required_start_date, pin_hash, created_at, updated_at';
+
 const createEmployeeSchema = z.object({
+  requiredStartDate: requiredStartDateSchema,
   fullName: z
     .string()
     .trim()
@@ -32,6 +40,7 @@ const createEmployeeSchema = z.object({
 });
 
 const updateEmployeeSchema = z.object({
+  requiredStartDate: requiredStartDateSchema,
   id: z.string().uuid('ID anggota tidak valid.'),
   fullName: z
     .string()
@@ -57,6 +66,7 @@ interface EmployeeRow {
   full_name: string;
   position: string;
   is_active: boolean;
+  required_start_date: string | null;
   pin_hash: string | null;
   created_at: string;
   updated_at: string;
@@ -68,6 +78,7 @@ function toEmployeeAdmin(row: EmployeeRow): EmployeeAdmin {
     full_name: row.full_name,
     position: row.position,
     is_active: row.is_active,
+    required_start_date: row.required_start_date,
     geofence_exempt: false,
     needs_position: isEmployeePositionUnset(row.position),
     needs_full_name: needsEmployeeFullNameInput(row.full_name, row.position),
@@ -96,9 +107,7 @@ export async function GET(request: Request) {
     const { data, error } = await fetchAllRows<EmployeeRow>((from, to) =>
       adminClient
         .from('employees')
-        .select(
-          'id, full_name, position, is_active, pin_hash, created_at, updated_at'
-        )
+        .select(employeeAdminColumns)
         .order('is_active', { ascending: false })
         .order('full_name', { ascending: true })
         .order('id', { ascending: true })
@@ -178,10 +187,9 @@ export async function POST(request: Request) {
       .insert({
         full_name: cleanName,
         position: cleanPosition,
+        required_start_date: parsed.data.requiredStartDate ?? null,
       })
-      .select(
-        'id, full_name, position, is_active, pin_hash, created_at, updated_at'
-      )
+      .select(employeeAdminColumns)
       .single();
 
     if (error || !data) {
@@ -225,6 +233,9 @@ export async function PATCH(request: Request) {
   }
 
   const updates: Record<string, string | boolean | null> = {};
+  if (parsed.data.requiredStartDate !== undefined) {
+    updates.required_start_date = parsed.data.requiredStartDate;
+  }
   if (parsed.data.fullName !== undefined) {
     const cleanName = normalizePersonText(parsed.data.fullName);
     if (cleanName.length < 2 || !isAllowedPersonName(cleanName)) {
@@ -276,9 +287,7 @@ export async function PATCH(request: Request) {
       .from('employees')
       .update(updates)
       .eq('id', parsed.data.id)
-      .select(
-        'id, full_name, position, is_active, pin_hash, created_at, updated_at'
-      )
+      .select(employeeAdminColumns)
       .maybeSingle();
 
     if (error) {

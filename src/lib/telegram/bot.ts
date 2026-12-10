@@ -3,8 +3,7 @@ import {
   isCheckOutOnlyLog,
 } from '@/lib/attendance/dailyState';
 import { loadAttendancePolicy } from '@/lib/attendance/policyStore';
-import { evaluateCheckInLateness } from '@/lib/attendance/scheduleWindow';
-import { STORAGE_BUCKET_NAME } from '@/lib/constants';
+import { formatLateMinutes, recordedLateness } from '@/lib/attendance/recordedLateness';
 import {
   calculateWorkDurationMinutes,
   formatDateId,
@@ -22,6 +21,7 @@ import {
   getApprovedRecipientChatIds,
   loadTelegramConfig,
 } from '@/lib/telegram/configStore';
+import { sendTelegramMessage } from '@/lib/telegram/sendMessage';
 import {
   buildTelegramSummaryKeyboard,
   type TelegramBotConfig,
@@ -44,6 +44,7 @@ import type {
 } from '@/types/attendance';
 
 export {
+  sendTelegramMessage,
   buildTelegramSummaryKeyboard,
   escapeTelegramHtml,
   isValidSecretToken,
@@ -80,72 +81,6 @@ export function isTelegramConfigured(config?: TelegramBotConfig): {
     configured: missing.length === 0,
     missing,
   };
-}
-
-export async function sendTelegramMessage(
-  chatId: string,
-  htmlText: string,
-  options?: { replyMarkup?: TelegramInlineKeyboardMarkup }
-): Promise<{ ok: boolean; error?: string }> {
-  const token = process.env.TELEGRAM_BOT_TOKEN?.trim();
-  if (!token) {
-    return { ok: false, error: 'TELEGRAM_BOT_TOKEN belum dikonfigurasi.' };
-  }
-
-  const chunks = splitTelegramHtmlChunks(htmlText, 3800);
-  if (chunks.length === 0) {
-    return { ok: false, error: 'Pesan Telegram kosong.' };
-  }
-
-  for (let i = 0; i < chunks.length; i += 1) {
-    const isLast = i === chunks.length - 1;
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 8000);
-
-    try {
-      const res = await fetch(
-        `https://api.telegram.org/bot${token}/sendMessage`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            chat_id: chatId,
-            text: chunks[i],
-            parse_mode: 'HTML',
-            disable_web_page_preview: true,
-            ...(isLast && options?.replyMarkup
-              ? { reply_markup: options.replyMarkup }
-              : {}),
-          }),
-          signal: controller.signal,
-          cache: 'no-store',
-        }
-      );
-
-      const json = (await res.json()) as {
-        ok?: boolean;
-        description?: string;
-      };
-      if (!res.ok || !json.ok) {
-        return {
-          ok: false,
-          error: json.description ?? `Telegram HTTP ${res.status}`,
-        };
-      }
-    } catch (err) {
-      return {
-        ok: false,
-        error:
-          err instanceof Error
-            ? err.message
-            : 'Gagal menghubungi Telegram API.',
-      };
-    } finally {
-      clearTimeout(timer);
-    }
-  }
-
-  return { ok: true };
 }
 
 export async function editTelegramMessage(
@@ -362,13 +297,7 @@ export async function buildDailyTelegramSummary(
 
     const checkOutOnly = log ? isCheckOutOnlyLog(log) : false;
     const isManualAdmin = log?.status === 'manual_admin' && !checkOutOnly;
-    const lateness =
-      log && !checkOutOnly && !isManualAdmin
-        ? evaluateCheckInLateness(log.check_in_at, inTz, policy.lateAfterTime)
-        : { isLate: false, lateMinutes: 0 };
-    const isLate =
-      Boolean(log && !checkOutOnly && !isManualAdmin) &&
-      (log?.status === 'late' || lateness.isLate);
+    const { isLate, lateMinutes } = recordedLateness(log);
     const matchedOffice =
       resolveOfficeForLog(log, policy.officeLocations) ??
       lastKnownOfficeByEmpId.get(employee.id) ??
@@ -385,7 +314,7 @@ export async function buildDailyTelegramSummary(
       outTz,
       isManualAdmin,
       isLate,
-      lateMinutes: lateness.lateMinutes,
+      lateMinutes,
       officeId: matchedOffice?.officeId ?? null,
       officeName: matchedOffice?.officeName ?? null,
     };
@@ -412,7 +341,7 @@ export async function buildDailyTelegramSummary(
 
   const lateItems = items
     .filter((i) => i.isLate && i.log)
-    .sort((a, b) => b.lateMinutes - a.lateMinutes);
+    .sort((a, b) => (b.lateMinutes ?? -1) - (a.lateMinutes ?? -1));
 
   const stats: AdminDailyStats = {
     totalActiveEmployees: scopedActiveCount,
@@ -510,7 +439,7 @@ export async function buildDailyTelegramSummary(
         lines.push(`<b>⚠️ Terlambat (${lateItems.length})</b>`);
         const lateEntries = lateItems.map((item, idx) => {
           const masuk = formatTimeId(item.log!.check_in_at, item.inTz, true);
-          const mLabel = item.lateMinutes > 0 ? ` (+${item.lateMinutes}m)` : '';
+          const mLabel = ` (${formatLateMinutes(item.lateMinutes)})`;
           return `${idx + 1}. <b>${item.nameDisplay}</b>${formatShortOfficeTag(item.officeName)} — <code>${masuk}</code>${mLabel}`;
         });
         lines.push(...wrapExpandableIfLong(lateEntries));
@@ -564,7 +493,7 @@ export async function buildDailyTelegramSummary(
         lines.push(`<b>⚠️ Terlambat (${lateItems.length})</b>`);
         const lateEntries = lateItems.map((item, idx) => {
           const masuk = formatTimeId(item.log!.check_in_at, item.inTz, true);
-          const mLabel = item.lateMinutes > 0 ? ` (+${item.lateMinutes}m)` : '';
+          const mLabel = ` (${formatLateMinutes(item.lateMinutes)})`;
           return `${idx + 1}. <b>${item.nameDisplay}</b>${formatShortOfficeTag(item.officeName)} — <code>${masuk}</code>${mLabel}`;
         });
         lines.push(...wrapExpandableIfLong(lateEntries));
@@ -607,14 +536,14 @@ export async function buildDailyTelegramSummary(
     lines.push(fullDateLabel);
     lines.push(TELEGRAM_DIVIDER);
     lines.push(
-      `⚠️ Terlambat (&gt; ${escapeTelegramHtml(policy.lateAfterTime)}): <b>${lateItems.length}</b> orang\n`
+      `⚠️ Terlambat (status tercatat): <b>${lateItems.length}</b> orang\n`
     );
     if (lateItems.length === 0) {
       lines.push('Tidak ada karyawan yang terlambat pada tanggal ini.');
     } else {
       const lateEntries = lateItems.map((item, idx) => {
         const masuk = formatTimeId(item.log!.check_in_at, item.inTz, true);
-        const mLabel = item.lateMinutes > 0 ? ` (+${item.lateMinutes} menit)` : '';
+        const mLabel = ` (${formatLateMinutes(item.lateMinutes)})`;
         return `${idx + 1}. <b>${item.nameDisplay}</b>${formatShortOfficeTag(item.officeName)} — Masuk <code>${masuk}</code>${mLabel}`;
       });
       lines.push(...wrapExpandableIfLong(lateEntries));
@@ -697,7 +626,7 @@ export async function buildDailyTelegramSummary(
           if (item.log && !isCheckOutOnlyLog(item.log)) {
             const inStr = formatTimeId(item.log.check_in_at, item.inTz, true);
             const tag = item.isLate
-              ? ` [Terlambat +${item.lateMinutes}m]`
+              ? ` [Terlambat: ${formatLateMinutes(item.lateMinutes)}]`
               : item.isManualAdmin
                 ? ' [Admin]'
                 : '';
@@ -714,7 +643,7 @@ export async function buildDailyTelegramSummary(
         const inEntries = checkedInItems.map((item, idx) => {
           const inStr = formatTimeId(item.log!.check_in_at, item.inTz, true);
           const tag = item.isLate
-            ? ` [Terlambat +${item.lateMinutes}m]`
+            ? ` [Terlambat: ${formatLateMinutes(item.lateMinutes)}]`
             : item.isManualAdmin
               ? ' [Admin]'
               : '';
@@ -791,7 +720,7 @@ export async function buildDailyTelegramSummary(
             const durText =
               mins !== null ? ` (${formatWorkDurationId(mins)})` : '';
             const tag = item.isLate
-              ? ` [Terlambat +${item.lateMinutes}m]`
+              ? ` [Terlambat: ${formatLateMinutes(item.lateMinutes)}]`
               : item.isManualAdmin
                 ? ' [Admin]'
                 : '';
@@ -800,7 +729,7 @@ export async function buildDailyTelegramSummary(
           if (item.status === 'check_in_only' && item.log) {
             const inStr = formatTimeId(item.log.check_in_at, item.inTz, true);
             const tag = item.isLate
-              ? ` [Terlambat +${item.lateMinutes}m]`
+              ? ` [Terlambat: ${formatLateMinutes(item.lateMinutes)}]`
               : item.isManualAdmin
                 ? ' [Admin]'
                 : '';
@@ -832,7 +761,7 @@ export async function buildDailyTelegramSummary(
           const durText =
             mins !== null ? ` (${formatWorkDurationId(mins)})` : '';
           const tag = item.isLate
-            ? ` [Terlambat +${item.lateMinutes}m]`
+            ? ` [Terlambat: ${formatLateMinutes(item.lateMinutes)}]`
             : item.isManualAdmin
               ? ' [Admin]'
               : '';
@@ -847,7 +776,7 @@ export async function buildDailyTelegramSummary(
         const inOnlyEntries = checkInOnlyItems.map((item, idx) => {
           const inStr = formatTimeId(item.log!.check_in_at, item.inTz, true);
           const tag = item.isLate
-            ? ` [Terlambat +${item.lateMinutes}m]`
+            ? ` [Terlambat: ${formatLateMinutes(item.lateMinutes)}]`
             : item.isManualAdmin
               ? ' [Admin]'
               : '';
@@ -904,60 +833,5 @@ export async function buildDailyTelegramSummary(
       options?.returnFilter,
       officeKeyboardOptions
     ),
-  };
-}
-
-/**
- * Menghapus file foto lama di bucket attendance-photos (> retentionDays) agar kuota Storage tetap aman,
- * sementara catatan jam & koordinat pada attendance_logs tetap tersimpan utuh.
- */
-export async function cleanupOldAttendancePhotos(
-  retentionDays = 90
-): Promise<{ scannedLogs: number; removedFiles: number }> {
-  if (!Number.isFinite(retentionDays) || retentionDays <= 0) {
-    return { scannedLogs: 0, removedFiles: 0 };
-  }
-
-  const cutoffDate = new Date(Date.now() - retentionDays * 86_400_000)
-    .toISOString()
-    .slice(0, 10);
-
-  const adminClient = createAdminSupabaseClient();
-  const { data: oldLogs, error } = await adminClient
-    .from('attendance_logs')
-    .select('id, check_in_photo_path, check_out_photo_path')
-    .lt('attendance_date', cutoffDate)
-    .or('check_in_photo_path.not.is.null,check_out_photo_path.not.is.null')
-    .limit(200);
-
-  if (error || !oldLogs || oldLogs.length === 0) {
-    return { scannedLogs: 0, removedFiles: 0 };
-  }
-
-  const pathsToDelete: string[] = [];
-  const logIds: string[] = [];
-
-  for (const row of oldLogs as Array<{
-    id: string;
-    check_in_photo_path: string | null;
-    check_out_photo_path: string | null;
-  }>) {
-    logIds.push(row.id);
-    if (row.check_in_photo_path) pathsToDelete.push(row.check_in_photo_path);
-    if (row.check_out_photo_path) pathsToDelete.push(row.check_out_photo_path);
-  }
-
-  if (pathsToDelete.length > 0) {
-    await adminClient.storage.from(STORAGE_BUCKET_NAME).remove(pathsToDelete);
-  }
-
-  await adminClient
-    .from('attendance_logs')
-    .update({ check_in_photo_path: null, check_out_photo_path: null })
-    .in('id', logIds);
-
-  return {
-    scannedLogs: logIds.length,
-    removedFiles: pathsToDelete.length,
   };
 }

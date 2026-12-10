@@ -1,9 +1,7 @@
 import { after } from 'next/server';
 import { z } from 'zod';
 import { apiError, apiOk } from '@/lib/apiResponse';
-import { isCheckOutOnlyLog } from '@/lib/attendance/dailyState';
 import { invalidateFirstAttendanceCache } from '@/lib/attendance/monthlyRecapServer';
-import { STORAGE_BUCKET_NAME } from '@/lib/constants';
 import { broadcastAttendanceChange } from '@/lib/realtime/broadcast';
 import { requireAdmin } from '@/lib/security/authGuard';
 import { isSameOriginRequest } from '@/lib/security/originCheck';
@@ -12,6 +10,7 @@ import type { AttendanceLog } from '@/types/attendance';
 
 const resetSchema = z.object({
   logId: z.string().uuid('ID log absensi tidak valid.'),
+  reason: z.string().trim().min(3, 'Alasan minimal 3 karakter.').max(300),
 });
 
 export async function POST(request: Request) {
@@ -22,7 +21,7 @@ export async function POST(request: Request) {
     );
   }
 
-  const auth = await requireAdmin();
+  const auth = await requireAdmin({ strict: true });
   if (!auth.authorized) {
     return auth.response;
   }
@@ -62,40 +61,13 @@ export async function POST(request: Request) {
       return apiError('Anggota ini belum memiliki catatan absen pulang.', 400);
     }
 
-    if (log.check_out_photo_path) {
-      await adminClient.storage
-        .from(STORAGE_BUCKET_NAME)
-        .remove([log.check_out_photo_path]);
-    }
-
-    if (isCheckOutOnlyLog(log)) {
-      const { error: delErr } = await adminClient
-        .from('attendance_logs')
-        .delete()
-        .eq('id', log.id);
-      if (delErr) {
-        return apiError('Gagal mereset catatan absen pulang.', 500);
-      }
-    } else {
-      const { error: updErr } = await adminClient
-        .from('attendance_logs')
-        .update({
-          check_out_at: null,
-          check_out_photo_path: null,
-          check_out_status: null,
-          check_out_latitude: null,
-          check_out_longitude: null,
-          check_out_gps_accuracy: null,
-          check_out_distance_meters: null,
-          check_out_device_hash: null,
-          check_out_camera_label: null,
-          check_out_user_agent: null,
-        })
-        .eq('id', log.id);
-
-      if (updErr) {
-        return apiError('Gagal mereset catatan absen pulang.', 500);
-      }
+    const { error: resetErr } = await adminClient.rpc('correct_attendance', {
+      p_action: 'reset_checkout', p_actor: auth.session.user.id,
+      p_reason: parsed.data.reason, p_log_id: log.id, p_version: log.updated_at, p_values: {},
+    });
+    if (resetErr) {
+      if (resetErr.code === '40001') return apiError('Catatan berubah. Muat ulang sebelum mereset.', 409);
+      return apiError('Gagal mereset absen pulang dan menyimpan riwayat koreksi.', 500);
     }
 
     invalidateFirstAttendanceCache();

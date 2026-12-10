@@ -23,7 +23,6 @@ import type { ApiResponse, DailyCompletionStatus } from '@/types/attendance';
 interface MyHistoryModalProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  deviceHash: string;
   employeeName: string;
 }
 
@@ -35,7 +34,7 @@ interface HistoryLogItem {
   checkInTime: string | null;
   checkOutTime: string | null;
   isLate: boolean;
-  lateMinutes: number;
+  lateMinutes: number | null;
   isManualAdmin: boolean;
   workDurationMinutes: number | null;
   officeName: string | null;
@@ -51,7 +50,7 @@ interface MyHistoryPayload {
     completeDays: number;
     onTimeDays: number;
     lateDays: number;
-    totalLateMinutes: number;
+    totalLateMinutes: number | null;
     totalWorkMinutes: number;
   };
   logs: HistoryLogItem[];
@@ -69,7 +68,6 @@ function shiftMonth(monthStr: string, delta: number): string {
 export function MyHistoryModal({
   open,
   onOpenChange,
-  deviceHash,
   employeeName,
 }: MyHistoryModalProps) {
   const [month, setMonth] = useState('');
@@ -84,9 +82,6 @@ export function MyHistoryModal({
       try {
         const params = new URLSearchParams();
         if (targetMonth) params.set('month', targetMonth);
-        if (deviceHash.trim().length >= 12) {
-          params.set('deviceHash', deviceHash.trim());
-        }
         const res = await fetch(
           `/api/attendance/my-history?${params.toString()}`,
           { cache: 'no-store' }
@@ -106,7 +101,7 @@ export function MyHistoryModal({
         setLoading(false);
       }
     },
-    [deviceHash]
+    []
   );
 
   useEffect(() => {
@@ -225,9 +220,8 @@ export function MyHistoryModal({
                         {item.isLate && (
                           <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-800 ring-1 ring-amber-200">
                             Terlambat
-                            {item.lateMinutes > 0
-                              ? ` +${item.lateMinutes}m`
-                              : ''}
+                            {item.lateMinutes === null
+                              ? ' (menit tidak diketahui)' : ` +${item.lateMinutes}m`}
                           </span>
                         )}
                         <span

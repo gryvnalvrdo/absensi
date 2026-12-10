@@ -212,12 +212,12 @@ export function formatBoundDeviceToken(storedDeviceToken: string): string {
 
 export function matchesBoundDevice(
   pinHash: string | null | undefined,
-  clientHash: string | null | undefined,
+  _clientHash: string | null | undefined,
   cookieId: string | null | undefined
 ): boolean {
   const boundToken = extractBoundDeviceToken(pinHash);
-  if (!boundToken) return false;
-  return doesStoredTokenMatchDevice(boundToken, clientHash, cookieId);
+  if (!boundToken || !cookieId) return false;
+  return parseStoredDeviceToken(boundToken).cookieToken === hashToken(cookieId);
 }
 
 export async function findEmployeeBoundToDevice(

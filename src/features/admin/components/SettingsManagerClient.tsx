@@ -104,6 +104,7 @@ export function SettingsManagerClient() {
   const [maxGpsAccuracyMeters, setMaxGpsAccuracyMeters] = useState(100);
   const [officeLocations, setOfficeLocations] = useState<OfficeLocation[]>([]);
   const [holidays, setHolidays] = useState<OfficeHoliday[]>([]);
+  const [calendarToday, setCalendarToday] = useState('');
   const [newHolidayDate, setNewHolidayDate] = useState('');
   const [newHolidayName, setNewHolidayName] = useState('');
   const [activeTab, setActiveTab] = useState<
@@ -271,6 +272,7 @@ export function SettingsManagerClient() {
       const json = (await res.json()) as ApiResponse<{
         policy: AttendancePolicyConfig;
         subscriberCount?: number;
+        calendarToday: string;
       }>;
       if (!res.ok || !json.success || !json.data) {
         setError(json.error ?? 'Gagal memuat pengaturan.');
@@ -278,6 +280,7 @@ export function SettingsManagerClient() {
       }
       applyPolicy(json.data.policy);
       setSubscriberCount(json.data.subscriberCount ?? 0);
+      setCalendarToday(json.data.calendarToday);
     } catch {
       setError('Gagal terhubung ke server.');
     } finally {
@@ -623,6 +626,10 @@ export function SettingsManagerClient() {
       setError('Pilih tanggal hari libur yang valid.');
       return;
     }
+    if (cleanDate < calendarToday) {
+      setError('Tanggal libur yang telah berlalu tidak dapat diubah.');
+      return;
+    }
     if (cleanName.length < 1) {
       setError('Masukkan keterangan hari libur.');
       return;
@@ -904,6 +911,7 @@ export function SettingsManagerClient() {
                   <p className="mt-1 text-[11px] text-zinc-500">
                     Pada tanggal libur, pengingat notifikasi, rekap otomatis
                     Telegram, dan hitungan tidak hadir bulanan otomatis libur.
+                    Kalender HR berlaku Senin–Jumat. Tanggal yang telah berlalu terkunci.
                   </p>
                 </div>
 
@@ -918,6 +926,7 @@ export function SettingsManagerClient() {
                     <Input
                       id="holiday-date"
                       type="date"
+                      min={calendarToday}
                       value={newHolidayDate}
                       onChange={(e) => setNewHolidayDate(e.target.value)}
                       className="h-9 border-zinc-200 bg-white text-base sm:text-xs"
@@ -973,8 +982,9 @@ export function SettingsManagerClient() {
                         <button
                           type="button"
                           onClick={() => handleRemoveHoliday(h.date)}
+                          disabled={h.date < calendarToday}
                           aria-label={`Hapus libur ${h.name}`}
-                          className="rounded-md p-1.5 text-zinc-400 hover:bg-red-50 hover:text-red-600"
+                          className="rounded-md p-1.5 text-zinc-400 hover:bg-red-50 hover:text-red-600 disabled:opacity-30"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                         </button>

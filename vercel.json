@@ -7,6 +7,12 @@
       "timezone": "Asia/Makassar",
       "path": "/api/telegram/dispatch",
       "requestMethod": "GET"
+    },
+    "attendance-photo-retention": {
+      "schedule": "20 2 * * *",
+      "timezone": "Asia/Makassar",
+      "path": "/api/maintenance/photo-retention",
+      "requestMethod": "GET"
     }
   }
 }

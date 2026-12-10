@@ -37,10 +37,10 @@ export function DailyCompletionBadge({
   }
 }
 
-export function LatenessBadge({ lateMinutes }: { lateMinutes?: number }) {
+export function LatenessBadge({ lateMinutes }: { lateMinutes?: number | null }) {
   return (
     <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
-      Terlambat{lateMinutes && lateMinutes > 0 ? ` +${lateMinutes}m` : ''}
+      Terlambat {lateMinutes == null ? '(menit tidak diketahui)' : `+${lateMinutes}m`}
     </span>
   );
 }

@@ -117,7 +117,7 @@ export async function POST(request: Request) {
   }
 
   try {
-    const current = await loadAttendancePolicy({ bypassCache: true });
+    const current = await loadAttendancePolicy({ strictRead: true });
     if (current.officeLocations.length >= 20) {
       return apiError(
         'Maksimal 20 titik lokasi kantor yang dapat disimpan.',
@@ -191,7 +191,7 @@ export async function DELETE(request: Request) {
   }
 
   try {
-    const current = await loadAttendancePolicy({ bypassCache: true });
+    const current = await loadAttendancePolicy({ strictRead: true });
     const exists = current.officeLocations.some((o) => o.id === id);
     if (!exists) {
       return apiError('Lokasi kantor tidak ditemukan.', 404, NO_STORE);

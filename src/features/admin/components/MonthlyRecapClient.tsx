@@ -31,13 +31,21 @@ import {
 } from '@/components/ui/table';
 import {
   formatMonthLabelId,
+  type MonthlyEmployeeRow,
   type MonthlyRecapResult,
 } from '@/lib/attendance/monthlyRecap';
+import { formatLateMinutes } from '@/lib/attendance/recordedLateness';
 import { formatShortDateId, formatWorkDurationId } from '@/lib/date/timeHelper';
 import type { ApiResponse } from '@/types/attendance';
 
 interface MonthlyPayload extends MonthlyRecapResult {
   monthLabel: string;
+}
+
+function requiredAttendanceLabel(row: MonthlyEmployeeRow) {
+  if (row.requiredStartDate === null) return 'Belum ditetapkan';
+  if (!row.workingDaysElapsed) return 'Tidak ada hari wajib';
+  return `${row.requiredPresentDays}/${row.workingDaysElapsed} hari wajib`;
 }
 
 function shiftMonth(monthStr: string, deltaMonths: number): string {
@@ -137,21 +145,9 @@ export function MonthlyRecapClient() {
   const isViewingCurrentMonth = Boolean(
     !activeMonth || (data?.currentMonth && activeMonth === data.currentMonth)
   );
-  const canGoPrevMonth = Boolean(
-    activeMonth &&
-      (!data?.firstRecordedMonth || activeMonth > data.firstRecordedMonth)
-  );
+  const canGoPrevMonth = Boolean(activeMonth);
   const canGoNextMonth = Boolean(
     activeMonth && (!data?.currentMonth || activeMonth < data.currentMonth)
-  );
-
-  const monthStart = data ? `${data.month}-01` : '';
-  const monthEnd = data ? `${data.month}-31` : '';
-  const startedMidMonth = Boolean(
-    data?.firstRecordedDate &&
-      monthStart &&
-      data.firstRecordedDate > monthStart &&
-      data.firstRecordedDate <= monthEnd
   );
 
   const selectedOfficeObj = data?.offices.find((o) => o.id === officeFilter);
@@ -200,14 +196,7 @@ export function MonthlyRecapClient() {
             <span>{data?.monthLabel ?? 'Memuat periode...'}</span>
             {data && (
               <span className="rounded-full bg-zinc-100 px-2.5 py-0.5 text-[11px] font-medium tabular-nums text-zinc-700">
-                {data.workingDaysInMonth === 0
-                  ? 'Belum ada data bulan ini'
-                  : `${data.workingDaysElapsed}/${data.workingDaysInMonth} hari kerja`}
-              </span>
-            )}
-            {startedMidMonth && data?.firstRecordedDate && (
-              <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-medium text-emerald-800 ring-1 ring-emerald-200/80">
-                Dihitung sejak {formatShortDateId(data.firstRecordedDate)}
+                {data.workingDaysElapsed}/{data.workingDaysInMonth} hari kerja HR (Senin–Jumat)
               </span>
             )}
             {data && data.holidaysInMonth.length > 0 && (
@@ -240,12 +229,12 @@ export function MonthlyRecapClient() {
             </span>
             <div className="mt-2.5 flex flex-wrap items-baseline gap-1.5 sm:mt-3">
               <p className="text-2xl font-bold tracking-tight tabular-nums text-zinc-950 sm:text-3xl">
-                {data.summary.avgAttendanceRatePercent}%
+                {data.summary.avgAttendanceRatePercent === null ? '—' : `${data.summary.avgAttendanceRatePercent}%`}
               </p>
               <span className="text-xs text-zinc-400">
                 {data.summary.trackedEmployees < data.summary.totalEmployees
-                  ? `${data.summary.trackedEmployees}/${data.summary.totalEmployees} tercatat`
-                  : `${data.summary.trackedEmployees} anggota tercatat`}
+                  ? `${data.summary.trackedEmployees}/${data.summary.totalEmployees} anggota memiliki hari wajib`
+                  : `${data.summary.trackedEmployees} anggota memiliki hari wajib`}
               </span>
             </div>
           </div>
@@ -285,7 +274,7 @@ export function MonthlyRecapClient() {
                 {data.summary.totalLateDays}x
               </p>
               <span className="text-xs text-zinc-400">
-                {data.summary.totalLateMinutes} menit
+                {formatLateMinutes(data.summary.totalLateMinutes)}
               </span>
             </div>
           </div>
@@ -321,6 +310,12 @@ export function MonthlyRecapClient() {
         <div className="rounded-xl border border-red-200 bg-red-50 p-3.5 text-sm text-red-900">
           {error}
         </div>
+      )}
+      {Boolean(data?.summary.unknownStartEmployees) && (
+        <p className="text-xs text-zinc-600">
+          Mulai wajib absen: Belum ditetapkan untuk {data?.summary.unknownStartEmployees} anggota.
+          Kehadirannya tetap tercatat, tetapi tidak masuk hitungan ketidakhadiran atau persentase.
+        </p>
       )}
 
       {/* Main Card with Unified Single-Row Utility Bar */}
@@ -390,7 +385,6 @@ export function MonthlyRecapClient() {
                 <input
                   type="month"
                   value={activeMonth}
-                  min={data?.firstRecordedMonth ?? undefined}
                   max={data?.currentMonth ?? undefined}
                   onChange={(e) => setMonth(e.target.value)}
                   onClick={(e) => {
@@ -459,15 +453,6 @@ export function MonthlyRecapClient() {
                 </div>
               ) : (
                 visibleRows.map((row) => {
-                  const notStartedYet =
-                    row.workingDaysElapsed === 0 && row.presentDays === 0;
-                  const rowMidMonthStart = Boolean(
-                    row.firstAttendanceDate &&
-                      monthStart &&
-                      row.firstAttendanceDate > monthStart &&
-                      row.firstAttendanceDate <= monthEnd
-                  );
-
                   return (
                     <div key={row.employeeId} className="space-y-2.5 p-4">
                       <div className="flex items-start justify-between gap-2">
@@ -485,16 +470,14 @@ export function MonthlyRecapClient() {
                                 {row.officeName}
                               </span>
                             )}
-                            {rowMidMonthStart && row.firstAttendanceDate && (
-                              <span className="text-[10px] text-zinc-400">
-                                Mulai {formatShortDateId(row.firstAttendanceDate)}
-                              </span>
-                            )}
+                            <span className="text-[10px] text-zinc-500">
+                              Mulai wajib: {row.requiredStartDate ? formatShortDateId(row.requiredStartDate) : 'Belum ditetapkan'}
+                            </span>
                           </div>
                         </div>
-                        {notStartedYet ? (
+                        {row.attendanceRatePercent === null ? (
                           <span className="shrink-0 rounded-full bg-zinc-100 px-2.5 py-0.5 text-[11px] font-medium text-zinc-500">
-                            Belum mulai
+                            {requiredAttendanceLabel(row)}
                           </span>
                         ) : (
                           <span className="shrink-0 rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold tabular-nums text-emerald-800 ring-1 ring-emerald-200">
@@ -503,52 +486,48 @@ export function MonthlyRecapClient() {
                         )}
                       </div>
 
-                      {!notStartedYet && (
-                        <>
-                          <div className="grid grid-cols-4 gap-2 rounded-xl bg-zinc-50 p-2.5 text-center text-[11px]">
-                            <div>
-                              <p className="text-zinc-500">Hadir</p>
-                              <p className="font-bold tabular-nums text-zinc-950">
-                                {row.presentDays}/{row.workingDaysElapsed}
-                              </p>
-                            </div>
-                            <div>
-                              <p className="text-zinc-500">Tepat</p>
-                              <p className="font-bold tabular-nums text-emerald-700">
-                                {row.onTimeDays}
-                              </p>
-                            </div>
-                            <div>
-                              <p className="text-zinc-500">Telat</p>
-                              <p className="font-bold tabular-nums text-amber-700">
-                                {row.lateDays}x
-                              </p>
-                            </div>
-                            <div>
-                              <p className="text-zinc-500">Lupa Plg</p>
-                              <p className="font-bold tabular-nums text-sky-700">
-                                {row.missingCheckOutDays}
-                              </p>
-                            </div>
-                          </div>
-
-                          <div className="flex items-center justify-between text-xs text-zinc-500">
-                            <span>
-                              Total Jam:{' '}
-                              <strong className="text-zinc-800">
-                                {row.totalWorkMinutes > 0
-                                  ? formatWorkDurationId(row.totalWorkMinutes)
-                                  : '-'}
-                              </strong>
-                            </span>
-                            {row.totalLateMinutes > 0 && (
-                              <span className="text-amber-700">
-                                +{row.totalLateMinutes} mnt telat
-                              </span>
-                            )}
-                          </div>
-                        </>
-                      )}
+                      <div className="grid grid-cols-4 gap-2 rounded-xl bg-zinc-50 p-2.5 text-center text-[11px]">
+                        <div>
+                          <p className="text-zinc-500">Hadir</p>
+                          <p className="font-bold tabular-nums text-zinc-950">
+                            {row.presentDays}
+                          </p>
+                        </div>
+                        <div>
+                          <p className="text-zinc-500">Tepat</p>
+                          <p className="font-bold tabular-nums text-emerald-700">
+                            {row.onTimeDays}
+                          </p>
+                        </div>
+                        <div>
+                          <p className="text-zinc-500">Telat</p>
+                          <p className="font-bold tabular-nums text-amber-700">
+                            {row.lateDays}x
+                          </p>
+                        </div>
+                        <div>
+                          <p className="text-zinc-500">Lupa Plg</p>
+                          <p className="font-bold tabular-nums text-sky-700">
+                            {row.missingCheckOutDays}
+                          </p>
+                        </div>
+                      </div>
+                      <p className="text-xs text-zinc-600">
+                        Hadir pada hari wajib: {requiredAttendanceLabel(row)} · Tidak hadir: {row.absentDays ?? 'Belum ditetapkan'}
+                      </p>
+                      <div className="flex items-center justify-between text-xs text-zinc-500">
+                        <span>
+                          Total Jam:{' '}
+                          <strong className="text-zinc-800">
+                            {row.totalWorkMinutes > 0 ? formatWorkDurationId(row.totalWorkMinutes) : '-'}
+                          </strong>
+                        </span>
+                        {row.lateDays > 0 && (
+                          <span className="text-amber-700">
+                            Terlambat: {formatLateMinutes(row.totalLateMinutes)}
+                          </span>
+                        )}
+                      </div>
                     </div>
                   );
                 })
@@ -595,15 +574,6 @@ export function MonthlyRecapClient() {
                     </TableRow>
                   ) : (
                     visibleRows.map((row) => {
-                      const notStartedYet =
-                        row.workingDaysElapsed === 0 && row.presentDays === 0;
-                      const rowMidMonthStart = Boolean(
-                        row.firstAttendanceDate &&
-                          monthStart &&
-                          row.firstAttendanceDate > monthStart &&
-                          row.firstAttendanceDate <= monthEnd
-                      );
-
                       return (
                         <TableRow
                           key={row.employeeId}
@@ -624,24 +594,23 @@ export function MonthlyRecapClient() {
                                     {row.officeName}
                                   </span>
                                 )}
-                                {rowMidMonthStart && row.firstAttendanceDate && (
-                                  <span className="text-[10px] text-zinc-400">
-                                    Mulai {formatShortDateId(row.firstAttendanceDate)}
-                                  </span>
-                                )}
+                                <span className="text-[10px] text-zinc-500">
+                                  Mulai wajib: {row.requiredStartDate ? formatShortDateId(row.requiredStartDate) : 'Belum ditetapkan'}
+                                </span>
                               </div>
                             </div>
                           </TableCell>
                           <TableCell>
-                            {notStartedYet ? (
+                            <p className="text-xs text-zinc-600">Hadir: {row.presentDays} hari</p>
+                            {row.attendanceRatePercent === null ? (
                               <span className="inline-flex rounded-full bg-zinc-100 px-2.5 py-0.5 text-[11px] font-medium text-zinc-500">
-                                Belum mulai
+                                {requiredAttendanceLabel(row)}
                               </span>
                             ) : (
                               <div className="w-36 space-y-1">
                                 <div className="flex items-center justify-between text-xs tabular-nums">
                                   <span className="font-semibold text-zinc-900">
-                                    {row.presentDays}/{row.workingDaysElapsed} hari
+                                    {requiredAttendanceLabel(row)}
                                   </span>
                                   <span className="text-zinc-500">
                                     {row.attendanceRatePercent}%
@@ -659,20 +628,14 @@ export function MonthlyRecapClient() {
                             )}
                           </TableCell>
                           <TableCell className="text-right font-semibold tabular-nums text-emerald-700">
-                            {notStartedYet ? (
-                              <span className="font-normal text-zinc-400">-</span>
-                            ) : (
-                              row.onTimeDays
-                            )}
+                            {row.onTimeDays}
                           </TableCell>
                           <TableCell className="text-right tabular-nums">
-                            {notStartedYet ? (
-                              <span className="text-zinc-400">-</span>
-                            ) : row.lateDays > 0 ? (
+                            {row.lateDays > 0 ? (
                               <span className="font-semibold text-amber-700">
                                 {row.lateDays}x{' '}
                                 <span className="text-xs font-normal text-amber-600">
-                                  ({row.totalLateMinutes}m)
+                                  ({formatLateMinutes(row.totalLateMinutes)})
                                 </span>
                               </span>
                             ) : (
@@ -680,9 +643,7 @@ export function MonthlyRecapClient() {
                             )}
                           </TableCell>
                           <TableCell className="text-right tabular-nums">
-                            {notStartedYet ? (
-                              <span className="text-zinc-400">-</span>
-                            ) : row.missingCheckOutDays > 0 ? (
+                            {row.missingCheckOutDays > 0 ? (
                               <span className="font-semibold text-sky-700">
                                 {row.missingCheckOutDays}
                               </span>
@@ -691,8 +652,8 @@ export function MonthlyRecapClient() {
                             )}
                           </TableCell>
                           <TableCell className="text-right tabular-nums">
-                            {notStartedYet ? (
-                              <span className="text-zinc-400">-</span>
+                            {row.absentDays === null ? (
+                              <span className="text-zinc-500">Belum ditetapkan</span>
                             ) : row.absentDays > 0 ? (
                               <span className="font-medium text-rose-600">
                                 {row.absentDays}

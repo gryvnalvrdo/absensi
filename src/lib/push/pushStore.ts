@@ -1,310 +1,136 @@
 import 'server-only';
-import {
-  generateVAPIDKeys,
-  sendNotification,
-  setVapidDetails,
-} from 'web-push';
+import { generateVAPIDKeys, sendNotification } from 'web-push';
 import { mapWithConcurrency } from '@/lib/concurrency';
-import {
-  filterPushTargets,
-  isAllowedPushEndpoint,
-  MAX_PUSH_SUBSCRIBERS,
-} from '@/lib/security/pushEndpoint';
+import { isMissingConfigObject } from '@/lib/notifications/storageObject';
+import { deliverPush } from '@/lib/push/deliverPush';
+import { loadOrCreateVapid, type VapidKeys } from '@/lib/push/vapidStore';
+import { filterPushTargets, isAllowedPushEndpoint } from '@/lib/security/pushEndpoint';
 import { createAdminSupabaseClient } from '@/lib/supabase/admin';
 
 export { filterPushTargets };
+export type { VapidKeys };
 
 const CONFIG_BUCKET = 'app-config';
 const VAPID_KEYS_PATH = 'vapid-keys.json';
-const SUBSCRIPTIONS_PATH = 'push-subscriptions.json';
 const PUSH_SUBJECT = 'mailto:admin@absensi.local';
-
-export interface VapidKeys {
-  publicKey: string;
-  privateKey: string;
-  subject: string;
-}
 
 export interface PushSubscriber {
   endpoint: string;
-  keys: {
-    p256dh: string;
-    auth: string;
-  };
+  keys: { p256dh: string; auth: string };
   employeeId: string | null;
   employeeName: string | null;
   createdAt: string;
   updatedAt: string;
-}
-
-interface PushSubscriptionsFile {
-  subscribers: PushSubscriber[];
-  updatedAt: string;
-}
-
-async function ensureConfigBucket(
-  adminClient: ReturnType<typeof createAdminSupabaseClient>
-): Promise<void> {
-  const { error } = await adminClient.storage.createBucket(CONFIG_BUCKET, {
-    public: false,
-    fileSizeLimit: 131_072,
-    allowedMimeTypes: ['application/json'],
-  });
-  if (
-    error &&
-    !error.message.toLowerCase().includes('already exists') &&
-    !error.message.toLowerCase().includes('duplicate')
-  ) {
-    console.warn('[push-store] createBucket warning:', error.message);
-  }
+  revision: string;
 }
 
 export async function getOrCreateVapidKeys(): Promise<VapidKeys> {
-  const envPublic = process.env.VAPID_PUBLIC_KEY?.trim();
-  const envPrivate = process.env.VAPID_PRIVATE_KEY?.trim();
-  if (envPublic && envPrivate) {
-    return {
-      publicKey: envPublic,
-      privateKey: envPrivate,
-      subject: PUSH_SUBJECT,
-    };
-  }
+  const publicKey = process.env.VAPID_PUBLIC_KEY?.trim();
+  const privateKey = process.env.VAPID_PRIVATE_KEY?.trim();
+  if (publicKey && privateKey) return { publicKey, privateKey, subject: PUSH_SUBJECT };
+  if (publicKey || privateKey) throw new Error('VAPID key pair incomplete');
 
-  const adminClient = createAdminSupabaseClient();
-
-  try {
-    const { data, error } = await adminClient.storage
-      .from(CONFIG_BUCKET)
-      .download(VAPID_KEYS_PATH);
-
-    if (!error && data) {
-      const parsed = JSON.parse(await data.text()) as Partial<VapidKeys>;
-      if (parsed.publicKey && parsed.privateKey) {
-        return {
-          publicKey: parsed.publicKey,
-          privateKey: parsed.privateKey,
-          subject: parsed.subject || PUSH_SUBJECT,
-        };
-      }
+  const storage = createAdminSupabaseClient().storage;
+  const bucket = storage.from(CONFIG_BUCKET);
+  return loadOrCreateVapid(async () => {
+    let result = await bucket.download(VAPID_KEYS_PATH);
+    if (isMissingConfigObject(result.error, true) && !isMissingConfigObject(result.error)) {
+      await storage.createBucket(CONFIG_BUCKET, {
+        public: false, fileSizeLimit: 131_072, allowedMimeTypes: ['application/json'],
+      });
+      result = await bucket.download(VAPID_KEYS_PATH);
     }
-  } catch {
-    // Akan generate key baru di bawah
-  }
-
-  await ensureConfigBucket(adminClient);
-  const generated = generateVAPIDKeys();
-  const next: VapidKeys = {
-    publicKey: generated.publicKey,
-    privateKey: generated.privateKey,
-    subject: PUSH_SUBJECT,
-  };
-
-  const buffer = Buffer.from(JSON.stringify(next, null, 2), 'utf8');
-  const { error: uploadErr } = await adminClient.storage
-    .from(CONFIG_BUCKET)
-    .upload(VAPID_KEYS_PATH, buffer, {
-      upsert: true,
-      contentType: 'application/json',
-      cacheControl: '0',
+    if (isMissingConfigObject(result.error)) {
+      if ((await loadPushSubscribers()).length) throw new Error('Restore VAPID keys for existing subscribers');
+      return null;
+    }
+    if (result.error || !result.data) throw new Error('VAPID key read failed');
+    const parsed = JSON.parse(await result.data.text());
+    if (typeof parsed?.publicKey !== 'string' || !parsed.publicKey ||
+        typeof parsed.privateKey !== 'string' || !parsed.privateKey) throw new Error('Invalid stored VAPID keys');
+    return { publicKey: parsed.publicKey, privateKey: parsed.privateKey, subject: parsed.subject || PUSH_SUBJECT };
+  }, () => ({ ...generateVAPIDKeys(), subject: PUSH_SUBJECT }), async candidate => {
+    const { error } = await bucket.upload(VAPID_KEYS_PATH, Buffer.from(JSON.stringify(candidate)), {
+      upsert: false, contentType: 'application/json', cacheControl: '0',
     });
-
-  if (uploadErr) {
-    throw new Error(`Gagal menyimpan VAPID keys: ${uploadErr.message}`);
-  }
-
-  return next;
+    return !error;
+  });
 }
 
 export async function getPublicVapidKey(): Promise<string | null> {
   try {
-    const keys = await getOrCreateVapidKeys();
-    return keys.publicKey;
-  } catch (err) {
-    console.warn('[push-store] getPublicVapidKey warning:', err);
+    return (await getOrCreateVapidKeys()).publicKey;
+  } catch {
+    console.warn('[push-store] VAPID key unavailable');
     return null;
   }
 }
 
 export async function loadPushSubscribers(): Promise<PushSubscriber[]> {
-  const adminClient = createAdminSupabaseClient();
-  try {
-    const { data, error } = await adminClient.storage
-      .from(CONFIG_BUCKET)
-      .download(SUBSCRIPTIONS_PATH);
-    if (error || !data) {
-      return [];
-    }
-    const parsed = JSON.parse(await data.text()) as Partial<PushSubscriptionsFile>;
-    if (!Array.isArray(parsed.subscribers)) {
-      return [];
-    }
-    return parsed.subscribers.filter(
-      (item): item is PushSubscriber =>
-        Boolean(
-          item &&
-            typeof item.endpoint === 'string' &&
-            isAllowedPushEndpoint(item.endpoint) &&
-            item.keys &&
-            typeof item.keys.p256dh === 'string' &&
-            typeof item.keys.auth === 'string'
-        )
-    );
-  } catch {
-    return [];
-  }
-}
-
-async function savePushSubscribers(
-  subscribers: PushSubscriber[]
-): Promise<void> {
-  const adminClient = createAdminSupabaseClient();
-  await ensureConfigBucket(adminClient);
-
-  const payload: PushSubscriptionsFile = {
-    subscribers,
-    updatedAt: new Date().toISOString(),
-  };
-
-  const buffer = Buffer.from(JSON.stringify(payload, null, 2), 'utf8');
-  const { error } = await adminClient.storage
-    .from(CONFIG_BUCKET)
-    .upload(SUBSCRIPTIONS_PATH, buffer, {
-      upsert: true,
-      contentType: 'application/json',
-      cacheControl: '0',
-    });
-
-  if (error) {
-    throw new Error(`Gagal menyimpan langganan notifikasi: ${error.message}`);
-  }
-}
-
-export async function upsertPushSubscriber(input: {
-  endpoint: string;
-  keys: { p256dh: string; auth: string };
-  employeeId?: string | null;
-  employeeName?: string | null;
-}): Promise<{ totalSubscribers: number }> {
-  const existing = await loadPushSubscribers();
-  const nowIso = new Date().toISOString();
-  const idx = existing.findIndex((s) => s.endpoint === input.endpoint);
-
-  if (idx >= 0) {
-    const prev = existing[idx]!;
-    existing[idx] = {
-      ...prev,
-      keys: input.keys,
-      employeeId:
-        input.employeeId !== undefined ? input.employeeId : prev.employeeId,
-      employeeName:
-        input.employeeName !== undefined
-          ? input.employeeName
-          : prev.employeeName,
-      updatedAt: nowIso,
+  const { data, error, count } = await createAdminSupabaseClient()
+    .rpc('notification_list_push_subscribers', {}, { count: 'exact' });
+  if (error || !Array.isArray(data) || count !== data.length) throw new Error('Push subscriber list unavailable');
+  return data.map(row => {
+    if (typeof row.endpoint !== 'string' || !isAllowedPushEndpoint(row.endpoint) ||
+        !row.revision || !row.p256dh || !row.auth) throw new Error('Invalid stored push subscription');
+    return {
+      endpoint: row.endpoint, keys: { p256dh: row.p256dh, auth: row.auth },
+      employeeId: row.employee_id, employeeName: row.employee_name,
+      createdAt: row.created_at, updatedAt: row.updated_at, revision: row.revision,
     };
-  } else {
-    existing.push({
-      endpoint: input.endpoint,
-      keys: input.keys,
-      employeeId: input.employeeId ?? null,
-      employeeName: input.employeeName ?? null,
-      createdAt: nowIso,
-      updatedAt: nowIso,
-    });
-  }
-
-  await savePushSubscribers(
-    existing
-      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-      .slice(0, MAX_PUSH_SUBSCRIBERS)
-  );
-  return { totalSubscribers: Math.min(existing.length, MAX_PUSH_SUBSCRIBERS) };
+  });
 }
 
-export async function removePushSubscriber(
-  endpoint: string
-): Promise<{ totalSubscribers: number }> {
-  const existing = await loadPushSubscribers();
-  const filtered = existing.filter((s) => s.endpoint !== endpoint);
-  if (filtered.length !== existing.length) {
-    await savePushSubscribers(filtered);
-  }
-  return { totalSubscribers: filtered.length };
+export async function upsertPushSubscriber(input: Pick<PushSubscriber, 'endpoint' | 'keys' | 'employeeId' | 'employeeName'>) {
+  if (!isAllowedPushEndpoint(input.endpoint)) throw new Error('Invalid push endpoint');
+  const { data, error } = await createAdminSupabaseClient().rpc('notification_upsert_push_subscriber', {
+    p_endpoint: input.endpoint, p_p256dh: input.keys.p256dh, p_auth: input.keys.auth,
+    p_employee_id: input.employeeId, p_employee_name: input.employeeName,
+  });
+  if (error || !Number.isInteger(data)) throw new Error('Push subscription not saved');
+  return { totalSubscribers: data as number };
 }
 
-export async function sendWebPushReminder(params: {
+export async function removePushSubscriber(endpoint: string, revision: string | null = null) {
+  const { data, error } = await createAdminSupabaseClient().rpc('notification_remove_push_subscriber', {
+    p_endpoint: endpoint, p_revision: revision,
+  });
+  if (error || !Number.isInteger(data?.removed) || !Number.isInteger(data?.totalSubscribers)) {
+    throw new Error('Push subscription removal not confirmed');
+  }
+  return data as { removed: number; totalSubscribers: number };
+}
+
+interface Reminder {
   title: string;
   body: string;
   url?: string;
   tag?: string;
+}
+
+/** Prepare local credentials/payload before acquiring any delivery claim. */
+export async function preparePushReminder(payload: Reminder) {
+  const vapidDetails = await getOrCreateVapidKeys();
+  const json = JSON.stringify({ ...payload, url: payload.url ?? '/', tag: payload.tag ?? 'absensi-reminder' });
+  return (sub: PushSubscriber) => deliverPush(sub,
+    ({ endpoint, keys }) => sendNotification({ endpoint, keys }, json, { TTL: 3600, timeout: 8000, vapidDetails }),
+    removePushSubscriber);
+}
+
+/** Explicit admin test sends are not scheduled deliveries. */
+export async function sendWebPushReminder(params: Reminder & {
   excludeEmployeeIds?: Set<string>;
   onlyEmployeeIds?: Set<string>;
-}): Promise<{
-  sent: number;
-  failed: number;
-  removed: number;
-  totalTargets: number;
-}> {
-  const allSubs = await loadPushSubscribers();
-  if (allSubs.length === 0) {
-    return { sent: 0, failed: 0, removed: 0, totalTargets: 0 };
-  }
-
-  const targets = filterPushTargets(allSubs, {
-    excludeEmployeeIds: params.excludeEmployeeIds,
-    onlyEmployeeIds: params.onlyEmployeeIds,
+}) {
+  const { excludeEmployeeIds, onlyEmployeeIds, ...payload } = params;
+  const targets = filterPushTargets(await loadPushSubscribers(), { excludeEmployeeIds, onlyEmployeeIds });
+  const result = { sent: 0, failed: 0, removed: 0, totalTargets: targets.length };
+  if (!targets.length) return result;
+  const send = await preparePushReminder(payload);
+  await mapWithConcurrency(targets, 5, async sub => {
+    const outcome = await send(sub);
+    result[outcome.state === 'sent' ? 'sent' : 'failed']++;
+    result.removed += outcome.removed ?? 0;
   });
-
-  if (targets.length === 0) {
-    return { sent: 0, failed: 0, removed: 0, totalTargets: 0 };
-  }
-
-  const keys = await getOrCreateVapidKeys();
-  setVapidDetails(keys.subject, keys.publicKey, keys.privateKey);
-
-  const payloadJson = JSON.stringify({
-    title: params.title,
-    body: params.body,
-    url: params.url ?? '/',
-    tag: params.tag ?? 'absensi-reminder',
-  });
-
-  let sent = 0;
-  let failed = 0;
-  const expiredEndpoints = new Set<string>();
-
-  await mapWithConcurrency(targets, 10, async (sub) => {
-    try {
-      await sendNotification(
-        {
-          endpoint: sub.endpoint,
-          keys: sub.keys,
-        },
-        payloadJson,
-        { TTL: 3600 }
-      );
-      sent += 1;
-    } catch (err) {
-      failed += 1;
-      const statusCode =
-        err && typeof err === 'object' && 'statusCode' in err
-          ? Number((err as { statusCode?: unknown }).statusCode)
-          : 0;
-      if (statusCode === 404 || statusCode === 410) {
-        expiredEndpoints.add(sub.endpoint);
-      }
-    }
-  });
-
-  if (expiredEndpoints.size > 0) {
-    const cleaned = allSubs.filter((s) => !expiredEndpoints.has(s.endpoint));
-    await savePushSubscribers(cleaned);
-  }
-
-  return {
-    sent,
-    failed,
-    removed: expiredEndpoints.size,
-    totalTargets: targets.length,
-  };
+  return result;
 }

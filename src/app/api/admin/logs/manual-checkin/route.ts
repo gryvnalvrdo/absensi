@@ -4,10 +4,10 @@ import { apiError, apiOk } from '@/lib/apiResponse';
 import {
   CHECK_OUT_ONLY_MARKER,
   hasActualCheckIn,
-  isCheckOutOnlyLog,
 } from '@/lib/attendance/dailyState';
 import { invalidateFirstAttendanceCache } from '@/lib/attendance/monthlyRecapServer';
 import { parseClockToSeconds } from '@/lib/attendance/policyConfig';
+import { loadAttendancePolicy } from '@/lib/attendance/policyStore';
 import { buildIsoTimestampInTimezone } from '@/lib/attendance/scheduleWindow';
 import { getLocalDateTimeParts } from '@/lib/date/timeHelper';
 import { normalizeIndonesianTimezone } from '@/lib/date/timezoneHelper';
@@ -32,7 +32,7 @@ const manualCheckInSchema = z.object({
       message: 'Format jam harus HH:MM (contoh 09:00).',
     })
     .default('09:00'),
-  adminNote: z.string().trim().max(300).optional(),
+  adminNote: z.string().trim().min(3, 'Alasan minimal 3 karakter.').max(300),
 });
 
 export async function POST(request: Request) {
@@ -43,7 +43,7 @@ export async function POST(request: Request) {
     );
   }
 
-  const auth = await requireAdmin();
+  const auth = await requireAdmin({ strict: true });
   if (!auth.authorized) {
     return auth.response;
   }
@@ -68,9 +68,8 @@ export async function POST(request: Request) {
     const settings = await fetchAppSettings();
     const defaultTimezone =
       normalizeIndonesianTimezone(settings.timezone) ?? 'Asia/Makassar';
-    const attendanceDate =
-      parsed.data.attendanceDate ??
-      getLocalDateTimeParts(new Date(), defaultTimezone).dateStr;
+    const today = getLocalDateTimeParts(new Date(), defaultTimezone).dateStr;
+    const attendanceDate = parsed.data.attendanceDate ?? today;
 
     const { data: employee, error: empErr } = await adminClient
       .from('employees')
@@ -107,49 +106,34 @@ export async function POST(request: Request) {
       parsed.data.checkInTime,
       defaultTimezone
     );
-    const noteText =
-      parsed.data.adminNote?.trim() ||
-      'Diabsenkan oleh Admin (sudah melapor)';
+    // Manual entries are excused from lateness; today's policy cannot date a backfilled entry.
+    const cutoff = attendanceDate === today
+      ? (await loadAttendancePolicy({ strictRead: true })).lateAfterTime : null;
+    const manualTiming = {
+      check_in_late_after: cutoff,
+      check_in_late_minutes: cutoff === null ? null : 0,
+    };
 
-    if (existingLog && isCheckOutOnlyLog(existingLog)) {
-      const cleanedAnomaly =
-        existingLog.anomaly_note
-          ?.split(' | ')
-          .filter((p) => p && !p.includes(CHECK_OUT_ONLY_MARKER))
-          .join(' | ') ?? null;
-
-      const { error: updateErr } = await adminClient
-        .from('attendance_logs')
-        .update({
-          check_in_at: checkInIso,
-          check_in_photo_path: null,
-          status: 'manual_admin',
-          admin_note: noteText,
-          anomaly_note: cleanedAnomaly,
-        })
-        .eq('id', existingLog.id);
-
-      if (updateErr) {
-        return apiError('Gagal menyimpan absen masuk manual.', 500);
+    const { error: correctionErr } = await adminClient.rpc('correct_attendance', {
+      p_action: 'manual_checkin',
+      p_actor: auth.session.user.id,
+      p_reason: parsed.data.adminNote,
+      p_log_id: existingLog?.id ?? null,
+      p_version: existingLog?.updated_at ?? null,
+      p_values: {
+        employee_id: employee.id,
+        attendance_date: attendanceDate,
+        check_in_at: checkInIso,
+        ...manualTiming,
+        anomaly_note: existingLog?.anomaly_note?.split(' | ')
+          .filter((part) => part && !part.includes(CHECK_OUT_ONLY_MARKER)).join(' | ') || null,
+      },
+    });
+    if (correctionErr) {
+      if (['40001', '23505'].includes(correctionErr.code)) {
+        return apiError('Catatan berubah. Muat ulang sebelum mengoreksi.', 409);
       }
-    } else {
-      const { error: insertErr } = await adminClient
-        .from('attendance_logs')
-        .insert({
-          employee_id: employee.id,
-          attendance_date: attendanceDate,
-          check_in_at: checkInIso,
-          check_in_photo_path: null,
-          status: 'manual_admin',
-          admin_note: noteText,
-        });
-
-      if (insertErr) {
-        if (insertErr.code === '23505') {
-          return apiError('Anggota sudah memiliki catatan absensi hari ini.', 409);
-        }
-        return apiError('Gagal menyimpan absen masuk manual.', 500);
-      }
+      return apiError('Gagal menyimpan absen masuk manual dan riwayat koreksi.', 500);
     }
 
     invalidateFirstAttendanceCache();

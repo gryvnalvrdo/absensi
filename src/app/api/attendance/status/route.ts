@@ -13,10 +13,10 @@ import {
   toPublicSchedulePolicy,
 } from '@/lib/attendance/policyStore';
 import {
-  evaluateCheckInLateness,
   getScheduleWindowSnapshot,
   resolveAutomaticActionType,
 } from '@/lib/attendance/scheduleWindow';
+import { recordedLateness } from '@/lib/attendance/recordedLateness';
 import { RATE_LIMIT_WINDOW_MS } from '@/lib/constants';
 import {
   calculateWorkDurationMinutes,
@@ -98,8 +98,8 @@ export async function GET(request: Request) {
   const rawTz = searchParams.get('tz')?.trim();
   const rawLat = searchParams.get('lat')?.trim();
   const rawLng = searchParams.get('lng')?.trim();
-  const rawDeviceHash = searchParams.get('deviceHash')?.trim();
-  const rawLocationToken = searchParams.get('locationToken')?.trim();
+  const rawDeviceHash = request.headers.get('x-device-hash')?.trim();
+  const rawLocationToken = request.headers.get('x-location-proof')?.trim();
 
   const parsed = querySchema.safeParse({
     employeeId: rawEmployeeId || undefined,
@@ -214,10 +214,14 @@ export async function GET(request: Request) {
     );
     const isBoundToOther = hasBoundToken && !isBoundOwner;
 
+    if (!isBoundOwner) {
+      return apiError('Aktifkan HP dengan kode dari HR untuk melihat status.', 403, NO_STORE);
+    }
+
     const { data: logData, error: logError } = await adminClient
       .from('attendance_logs')
       .select(
-        'id, attendance_date, check_in_at, check_in_photo_path, check_in_latitude, check_in_longitude, check_in_device_hash, status, check_out_at, check_out_latitude, check_out_longitude, check_out_device_hash, anomaly_note'
+        'id, attendance_date, check_in_at, check_in_photo_path, check_in_latitude, check_in_longitude, check_in_device_hash, status, check_in_late_minutes, check_out_at, check_out_latitude, check_out_longitude, check_out_device_hash, anomaly_note'
       )
       .eq('employee_id', employeeRow.id)
       .eq('attendance_date', dateStr)
@@ -384,14 +388,7 @@ export async function GET(request: Request) {
         )
       : null;
 
-    const lateness =
-      visibleLog && !checkOutOnly && visibleLog.status !== 'manual_admin'
-        ? evaluateCheckInLateness(
-            visibleLog.check_in_at,
-            checkInTz ?? effectiveTimezone,
-            policy.lateAfterTime
-          )
-        : { isLate: false, lateMinutes: 0 };
+    const lateness = recordedLateness(visibleLog);
 
     const todayLogSummary: PublicTodayLogSummary | null = visibleLog
       ? {
@@ -401,10 +398,7 @@ export async function GET(request: Request) {
           check_out_at: visibleLog.check_out_at,
           is_check_out_only: checkOutOnly,
           status: visibleLog.status,
-          is_late:
-            !checkOutOnly &&
-            visibleLog.status !== 'manual_admin' &&
-            (visibleLog.status === 'late' || lateness.isLate),
+          is_late: lateness.isLate,
           late_minutes: lateness.lateMinutes,
           check_in_timezone: checkInTz,
           check_out_timezone: checkOutTz,

@@ -132,7 +132,7 @@ function sanitizeHolidays(rawList: unknown): OfficeHoliday[] {
     return [];
   }
   const byDate = new Map<string, OfficeHoliday>();
-  for (let i = 0; i < rawList.length && byDate.size < 60; i += 1) {
+  for (let i = 0; i < rawList.length; i += 1) {
     const item = rawList[i] as Partial<OfficeHoliday> | null;
     if (!item || typeof item !== 'object') continue;
     const date = normalizeDateOrNull(item.date);
@@ -239,8 +239,10 @@ function normalizePolicy(
 
 export async function loadAttendancePolicy(options?: {
   bypassCache?: boolean;
+  strictRead?: boolean;
 }): Promise<AttendancePolicyConfig> {
-  const bypassCache = options?.bypassCache ?? false;
+  // Never publish absences (or overwrite holidays) using a fallback from a failed read.
+  const bypassCache = options?.bypassCache || options?.strictRead;
   if (!bypassCache && cachedPolicy && cachedPolicy.expiresAt > Date.now()) {
     return structuredClone(cachedPolicy.value);
   }
@@ -258,11 +260,24 @@ export async function loadAttendancePolicy(options?: {
         .from(CONFIG_BUCKET)
         .download(POLICY_PATH);
 
+      if (options?.strictRead && !data) {
+        const status = error && 'statusCode' in error ? String(error.statusCode) : '';
+        const missing = error?.name === 'StorageApiError' && (
+          status === 'NoSuchKey' || status === 'NoSuchBucket' ||
+          (status === '404' && /^(?:Object|Bucket) not found$/i.test(error.message))
+        );
+        if (!missing) throw error ?? new Error('Data kalender HR tidak tersedia.');
+      }
       if (!error && data) {
         const text = await data.text();
         parsed = JSON.parse(text) as Partial<AttendancePolicyConfig>;
+        if (options?.strictRead && (!parsed || typeof parsed !== 'object' ||
+            Array.isArray(parsed) || (parsed.holidays !== undefined && !Array.isArray(parsed.holidays)))) {
+          throw new Error('Format kalender HR tidak valid.');
+        }
       }
-    } catch {
+    } catch (error) {
+      if (options?.strictRead) throw error;
       parsed = null;
     }
 
@@ -283,6 +298,18 @@ export async function loadAttendancePolicy(options?: {
   });
 
   return structuredClone(await inFlightPolicy);
+}
+
+// Never apply a fallback retention period when Storage or the config is unreadable.
+export async function readPhotoRetentionDays(): Promise<number> {
+  const { data, error } = await createAdminSupabaseClient().storage
+    .from(CONFIG_BUCKET).download(POLICY_PATH);
+  if (error || !data) throw new Error('Kebijakan retensi foto belum tersedia.');
+  const days: unknown = JSON.parse(await data.text())?.photoRetentionDays;
+  if (typeof days !== 'number' || !ALLOWED_RETENTION_DAYS.has(days)) {
+    throw new Error('Masa simpan foto belum ditetapkan.');
+  }
+  return days;
 }
 
 export async function saveAttendancePolicy(

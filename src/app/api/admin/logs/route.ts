@@ -1,11 +1,8 @@
 import { apiError, apiOk } from '@/lib/apiResponse';
-import {
-  getDailyCompletionStatus,
-  isCheckOutOnlyLog,
-} from '@/lib/attendance/dailyState';
+import { getDailyCompletionStatus } from '@/lib/attendance/dailyState';
 import { findHolidayOnDate } from '@/lib/attendance/policyConfig';
 import { loadAttendancePolicy } from '@/lib/attendance/policyStore';
-import { evaluateCheckInLateness } from '@/lib/attendance/scheduleWindow';
+import { recordedLateness } from '@/lib/attendance/recordedLateness';
 import { SIGNED_URL_TTL_SECONDS, STORAGE_BUCKET_NAME } from '@/lib/constants';
 import {
   calculateWorkDurationMinutes,
@@ -230,20 +227,7 @@ export async function GET(request: Request) {
             : Promise.resolve(null),
       ]);
 
-      const checkInTz =
-        inferIndonesianTimezoneFromCoords(
-          log.check_in_latitude,
-          log.check_in_longitude
-        ) ?? defaultTimezone;
-      const checkOutOnly = isCheckOutOnlyLog(log);
-      const lateness =
-        !checkOutOnly && log.status !== 'manual_admin'
-          ? evaluateCheckInLateness(
-              log.check_in_at,
-              checkInTz,
-              policy.lateAfterTime
-            )
-          : { isLate: false, lateMinutes: 0 };
+      const lateness = recordedLateness(log);
 
       const completion = getDailyCompletionStatus(log);
       enrichedByEmployeeId.set(log.employee_id, {
@@ -273,10 +257,7 @@ export async function GET(request: Request) {
           completion === 'complete'
             ? calculateWorkDurationMinutes(log.check_in_at, log.check_out_at)
             : null,
-        is_late:
-          !checkOutOnly &&
-          log.status !== 'manual_admin' &&
-          (log.status === 'late' || lateness.isLate),
+        is_late: lateness.isLate,
         late_minutes: lateness.lateMinutes,
       });
     });
@@ -453,7 +434,6 @@ export async function GET(request: Request) {
         date: dateStr,
         todayDate,
         defaultTimezone,
-        lateAfterTime: policy.lateAfterTime,
         holiday: findHolidayOnDate(dateStr, policy.holidays),
         selectedOffice: effectiveOfficeFilter,
         offices,

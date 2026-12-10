@@ -33,6 +33,9 @@ function EmployeeFormBody({
 }) {
   const [fullName, setFullName] = useState(editingEmployee?.full_name ?? '');
   const [position, setPosition] = useState(editingEmployee?.position ?? '');
+  const [requiredStartDate, setRequiredStartDate] = useState(
+    editingEmployee?.required_start_date ?? ''
+  );
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -45,18 +48,12 @@ function EmployeeFormBody({
       const res = await fetch('/api/admin/employees', {
         method: isEdit ? 'PATCH' : 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(
-          isEdit
-            ? {
-                id: editingEmployee!.id,
-                fullName: fullName.trim(),
-                position: position.trim(),
-              }
-            : {
-                fullName: fullName.trim(),
-                position: position.trim(),
-              }
-        ),
+        body: JSON.stringify({
+          id: editingEmployee?.id,
+          fullName: fullName.trim(),
+          position: position.trim(),
+          requiredStartDate: requiredStartDate || null,
+        }),
       });
 
       const json = (await res.json()) as ApiResponse<EmployeeAdmin>;
@@ -98,6 +95,21 @@ function EmployeeFormBody({
         <p className="text-[11px] text-zinc-500">
           Boleh dikosongkan — karyawan akan diminta mengisi posisi sendiri saat
           absen pertama.
+        </p>
+      </div>
+
+      <div className="space-y-1.5">
+        <Label htmlFor="emp-required-start">Mulai wajib absen (opsional)</Label>
+        <Input
+          id="emp-required-start"
+          type="date"
+          value={requiredStartDate}
+          onChange={(e) => setRequiredStartDate(e.target.value)}
+          aria-describedby="emp-required-start-help"
+        />
+        <p id="emp-required-start-help" className="text-[11px] text-zinc-500">
+          {requiredStartDate ? 'Perubahan berlaku juga pada rekap sebelumnya.' :
+            'Belum ditetapkan. Ketidakhadiran tidak dihitung sampai HR mengisi tanggal.'}
         </p>
       </div>
 

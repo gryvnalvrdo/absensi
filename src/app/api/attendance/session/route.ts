@@ -209,9 +209,11 @@ export async function POST(request: Request) {
       return apiError('Anggota sedang dinonaktifkan oleh Admin.', 403, NO_STORE);
     }
 
-    if (
-      extractBoundDeviceToken(employeeRecord.pin_hash) &&
-      !matchesBoundDevice(
+    if (!extractBoundDeviceToken(employeeRecord.pin_hash)) {
+      return apiError('Aktifkan HP dengan kode dari HR terlebih dahulu.', 403, NO_STORE);
+    }
+
+    if (!matchesBoundDevice(
         employeeRecord.pin_hash,
         normalizedDeviceHash,
         existingCookieId

@@ -4,7 +4,6 @@ import { apiError, apiOk } from '@/lib/apiResponse';
 import { invalidateFirstAttendanceCache } from '@/lib/attendance/monthlyRecapServer';
 import { computeAttendanceTimeOverride } from '@/lib/attendance/overrideTime';
 import { parseClockToSeconds } from '@/lib/attendance/policyConfig';
-import { loadAttendancePolicy } from '@/lib/attendance/policyStore';
 import { normalizeIndonesianTimezone } from '@/lib/date/timezoneHelper';
 import { broadcastAttendanceChange } from '@/lib/realtime/broadcast';
 import { requireAdmin } from '@/lib/security/authGuard';
@@ -33,8 +32,8 @@ const overrideTimeSchema = z.object({
   adminNote: z
     .string()
     .trim()
-    .max(200, 'Catatan maksimal 200 karakter.')
-    .optional(),
+    .min(3, 'Alasan koreksi minimal 3 karakter.')
+    .max(200, 'Catatan maksimal 200 karakter.'),
 });
 
 export async function POST(request: Request) {
@@ -46,7 +45,7 @@ export async function POST(request: Request) {
     );
   }
 
-  const auth = await requireAdmin();
+  const auth = await requireAdmin({ strict: true });
   if (!auth.authorized) {
     return auth.response;
   }
@@ -69,9 +68,8 @@ export async function POST(request: Request) {
 
   try {
     const adminClient = createAdminSupabaseClient();
-    const [settings, policy, logRes] = await Promise.all([
+    const [settings, logRes] = await Promise.all([
       fetchAppSettings(),
-      loadAttendancePolicy(),
       adminClient
         .from('attendance_logs')
         .select('*')
@@ -94,7 +92,7 @@ export async function POST(request: Request) {
       existingLog,
       checkInTime: parsed.data.checkInTime,
       checkOutTime: parsed.data.checkOutTime ?? null,
-      lateAfterTime: policy.lateAfterTime,
+      lateAfterTime: existingLog.check_in_late_after,
       defaultTimezone,
       adminName: auth.session.adminName,
       customNote: parsed.data.adminNote,
@@ -104,30 +102,25 @@ export async function POST(request: Request) {
       return apiError(override.error, 400, NO_STORE);
     }
 
-    const updateFields: {
-      check_in_at: string;
-      status: AttendanceLog['status'];
-      admin_note: string;
-      check_out_at?: string | null;
-    } = {
-      check_in_at: override.checkInAt,
-      status: override.status,
-      admin_note: override.adminNote,
-    };
-
-    if (
-      parsed.data.checkOutTime &&
-      override.checkOutAt !== existingLog.check_out_at
-    ) {
-      updateFields.check_out_at = override.checkOutAt;
-    }
-
-    const { error: updateErr } = await adminClient
-      .from('attendance_logs')
-      .update(updateFields)
-      .eq('id', existingLog.id);
+    const { error: updateErr } = await adminClient.rpc('correct_attendance', {
+      p_action: 'override_time',
+      p_actor: auth.session.user.id,
+      p_reason: parsed.data.adminNote,
+      p_log_id: existingLog.id,
+      p_version: existingLog.updated_at,
+      p_values: {
+        check_in_at: override.checkInAt,
+        check_out_at: override.checkOutAt,
+        status: override.status,
+        admin_note: override.adminNote,
+        check_in_late_minutes: override.lateMinutes,
+      },
+    });
 
     if (updateErr) {
+      if (updateErr.code === '40001') {
+        return apiError('Catatan berubah. Muat ulang sebelum mengoreksi.', 409, NO_STORE);
+      }
       console.error('Update override-time error:', updateErr);
       return apiError('Gagal memperbarui jam absensi.', 500, NO_STORE);
     }

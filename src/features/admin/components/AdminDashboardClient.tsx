@@ -42,6 +42,7 @@ import { QuickAddAccountModal } from '@/features/admin/components/QuickAddAccoun
 import { QuickAddLocationModal } from '@/features/admin/components/QuickAddLocationModal';
 import { useRealtimeAttendance } from '@/features/admin/hooks/useRealtimeAttendance';
 import { parseClockToSeconds } from '@/lib/attendance/policyConfig';
+import { formatLateMinutes, recordedCutoff } from '@/lib/attendance/recordedLateness';
 import {
   formatDateId,
   formatShortDateId,
@@ -59,7 +60,6 @@ interface LogsPayload {
   date: string;
   todayDate?: string;
   defaultTimezone: string;
-  lateAfterTime?: string;
   holiday?: { date: string; name: string } | null;
   selectedOffice?: string;
   offices?: AdminOfficeFilterOption[];
@@ -292,7 +292,7 @@ export function AdminDashboardClient() {
       ? Math.round((attendedCount / data.stats.totalActiveEmployees) * 100)
       : 0;
 
-  const lateAfterTime = data?.lateAfterTime ?? '09:00';
+  const lateAfterTime = recordedCutoff(overrideTarget?.log?.check_in_late_after ?? null);
   const hasCheckOutOnly = Boolean(data && data.stats.checkOutOnlyCount > 0);
   const filterTabs: SegmentedTabItem<string>[] = [
     {
@@ -350,12 +350,12 @@ export function AdminDashboardClient() {
     );
   }, [data, search]);
 
-  const handleResetCheckOut = async (logId: string) => {
+  const handleResetCheckOut = async (logId: string, reason: string) => {
     try {
       const res = await fetch('/api/admin/logs/reset-checkout', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ logId }),
+        body: JSON.stringify({ logId, reason }),
       });
       if (!res.ok) {
         const json = (await res.json().catch(() => null)) as { error?: string } | null;
@@ -394,7 +394,7 @@ export function AdminDashboardClient() {
       ? formatTimeId(row.log.check_out_at, outTz, false)
       : '';
     setOverrideTarget(row);
-    setOverrideCheckInTime(currentIn !== '-' ? currentIn : lateAfterTime);
+    setOverrideCheckInTime(currentIn !== '-' ? currentIn : '');
     setOverrideCheckOutTime(currentOut !== '-' ? currentOut : '');
     setOverrideNote('');
     setOverrideError(null);
@@ -421,7 +421,7 @@ export function AdminDashboardClient() {
       });
       const json = (await res.json().catch(() => null)) as {
         error?: string;
-        data?: { isLate?: boolean; lateMinutes?: number };
+        data?: { isLate?: boolean; lateMinutes?: number | null };
       } | null;
       if (!res.ok) {
         setOverrideError(json?.error ?? 'Gagal mengubah jam absensi.');
@@ -429,7 +429,7 @@ export function AdminDashboardClient() {
       }
       const empName = overrideTarget.employee.full_name;
       const newStatusLabel = json?.data?.isLate
-        ? `Terlambat +${json.data.lateMinutes ?? 0}m`
+        ? `Terlambat (${formatLateMinutes(json.data.lateMinutes)})`
         : 'Tepat Waktu';
       setOverrideTarget(null);
       setActionNotice(
@@ -447,7 +447,7 @@ export function AdminDashboardClient() {
 
   const overridePreview = useMemo(() => {
     const newSec = parseClockToSeconds(overrideCheckInTime);
-    const cutoffSec = parseClockToSeconds(lateAfterTime);
+    const cutoffSec = lateAfterTime ? parseClockToSeconds(lateAfterTime) : null;
     if (newSec === null || cutoffSec === null) return null;
     const lateMinutes = Math.floor((newSec - cutoffSec) / 60);
     if (lateMinutes >= 1) {
@@ -919,11 +919,14 @@ export function AdminDashboardClient() {
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="manual-checkin-note" className="text-xs">
-                  Catatan (Opsional)
+                  Alasan koreksi (wajib)
                 </Label>
                 <Input
                   id="manual-checkin-note"
                   type="text"
+                  required
+                  minLength={3}
+                  maxLength={300}
                   value={manualNote}
                   onChange={(e) => setManualNote(e.target.value)}
                   placeholder="Contoh: Sudah lapor WA ke HRD"
@@ -981,7 +984,8 @@ export function AdminDashboardClient() {
                 <strong className="text-zinc-900">
                   {overrideTarget?.employee.full_name}
                 </strong>
-                . Status keterlambatan dihitung ulang otomatis.
+                . {lateAfterTime ? 'Status dihitung ulang memakai batas waktu pada log ini.' :
+                  'Batas waktu historis tidak diketahui. Status tercatat dipertahankan.'}
               </DialogDescription>
             </DialogHeader>
 
@@ -1009,13 +1013,13 @@ export function AdminDashboardClient() {
                     <Label htmlFor="override-checkin-time" className="text-xs">
                       Jam Masuk Baru
                     </Label>
-                    <button
+                    {lateAfterTime && <button
                       type="button"
                       onClick={() => setOverrideCheckInTime(lateAfterTime)}
                       className="text-[11px] font-semibold text-emerald-700 hover:text-emerald-900 hover:underline"
                     >
                       Set Tepat Waktu ({lateAfterTime})
-                    </button>
+                    </button>}
                   </div>
                   <Input
                     id="override-checkin-time"
@@ -1056,11 +1060,13 @@ export function AdminDashboardClient() {
 
                 <div className="space-y-1.5">
                   <Label htmlFor="override-note" className="text-xs">
-                    Alasan / Catatan (Opsional)
+                    Alasan koreksi (wajib)
                   </Label>
                   <Input
                     id="override-note"
                     type="text"
+                    required
+                    minLength={3}
                     maxLength={200}
                     value={overrideNote}
                     onChange={(e) => setOverrideNote(e.target.value)}

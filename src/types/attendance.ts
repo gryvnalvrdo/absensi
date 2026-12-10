@@ -32,6 +32,7 @@ export interface EmployeePublic {
 
 export interface EmployeeAdmin extends EmployeePublic {
   is_active: boolean;
+  required_start_date: string | null;
   has_bound_device?: boolean;
   created_at: string;
   updated_at: string;
@@ -85,7 +86,7 @@ export interface PublicTodayLogSummary {
   is_check_out_only: boolean;
   status?: AttendanceStatus;
   is_late?: boolean;
-  late_minutes?: number;
+  late_minutes?: number | null;
   check_in_timezone: string | null;
   check_out_timezone: string | null;
 }
@@ -97,6 +98,8 @@ export interface AttendanceLog {
   check_in_at: string;
   check_in_photo_path: string | null;
   status: AttendanceStatus;
+  check_in_late_after: string | null;
+  check_in_late_minutes: number | null;
   check_in_latitude: number | null;
   check_in_longitude: number | null;
   check_in_gps_accuracy: number | null;
@@ -132,7 +135,7 @@ export interface AttendanceLogWithEmployee extends AttendanceLog {
   check_out_dms: string | null;
   work_duration_minutes: number | null;
   is_late?: boolean;
-  late_minutes?: number;
+  late_minutes?: number | null;
 }
 
 export interface DailyAttendanceRow {

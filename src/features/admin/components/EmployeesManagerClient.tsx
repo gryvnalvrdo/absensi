@@ -58,6 +58,7 @@ export function EmployeesManagerClient() {
   const [resetTarget, setResetTarget] = useState<EmployeeAdmin | null>(null);
   const [resetOpen, setResetOpen] = useState(false);
   const [resetting, setResetting] = useState(false);
+  const [issuedCode, setIssuedCode] = useState<string | null>(null);
 
   const fetchEmployees = useCallback(async () => {
     setLoading(true);
@@ -160,6 +161,7 @@ export function EmployeesManagerClient() {
   };
 
   const requestResetDevice = (emp: EmployeeAdmin) => {
+    setIssuedCode(null);
     setResetTarget(emp);
     setResetOpen(true);
   };
@@ -172,25 +174,22 @@ export function EmployeesManagerClient() {
     setResetting(true);
 
     try {
-      const res = await fetch('/api/admin/employees', {
-        method: 'PATCH',
+      const res = await fetch('/api/admin/employees/activation', {
+        method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id: emp.id, resetDevice: true }),
+        body: JSON.stringify({ id: emp.id }),
       });
-      const json = (await res.json()) as ApiResponse<EmployeeAdmin>;
-      if (!res.ok || !json.success) {
-        setError(json.error ?? 'Gagal mereset perangkat anggota.');
+      const json = (await res.json()) as ApiResponse<{ code: string }>;
+      if (!res.ok || !json.success || !json.data) {
+        setError(json.error ?? 'Gagal menerbitkan kode aktivasi.');
         return;
       }
-      setActionMessage(
-        `Perangkat ${emp.full_name} berhasil direset. Mereka dapat menghubungkan HP baru saat absen berikutnya.`
-      );
+      setIssuedCode(json.data.code);
       await fetchEmployees();
     } catch {
       setError('Gagal terhubung ke server.');
     } finally {
       setResetting(false);
-      setResetOpen(false);
     }
   };
 
@@ -205,7 +204,7 @@ export function EmployeesManagerClient() {
           Nonaktif
         </Badge>
       )}
-      {emp.has_bound_device && (
+      {emp.is_active && (
         <Badge
           variant="outline"
           className="border-sky-200 bg-sky-50 text-[11px] font-medium text-sky-800"
@@ -273,7 +272,7 @@ export function EmployeesManagerClient() {
             )}
           >
             <Smartphone className="mr-1 h-3.5 w-3.5" />
-            Reset HP
+            {emp.has_bound_device ? 'Reset HP' : 'Kode aktivasi'}
           </Button>
         )}
         <Button
@@ -462,7 +461,10 @@ export function EmployeesManagerClient() {
       <Dialog
         open={resetOpen}
         onOpenChange={(open) => {
-          if (!resetting) setResetOpen(open);
+          if (!resetting) {
+            setResetOpen(open);
+            if (!open) setIssuedCode(null);
+          }
         }}
       >
         <DialogContent
@@ -471,25 +473,27 @@ export function EmployeesManagerClient() {
         >
           <DialogHeader>
             <DialogTitle className="text-zinc-950">
-              Reset HP terhubung?
+              Aktivasi HP karyawan
             </DialogTitle>
             <DialogDescription className="text-zinc-500">
-              Ikatan perangkat untuk {resetTarget?.full_name} akan dilepas
-              sehingga ia bisa memilih namanya lagi dari HP atau browser baru.
+              {issuedCode
+                ? `Berikan kode ini langsung kepada ${resetTarget?.full_name}. Kode berlaku 15 menit dan hanya untuk satu HP.`
+                : `Terbitkan kode untuk ${resetTarget?.full_name}? HP terhubung dan kode sebelumnya akan langsung dicabut.`}
             </DialogDescription>
           </DialogHeader>
+          {issuedCode && <output className="select-all rounded-lg border p-3 text-center font-mono">{issuedCode}</output>}
           <DialogFooter>
             <Button
               type="button"
               variant="outline"
               disabled={resetting}
-              onClick={() => setResetOpen(false)}
+              onClick={() => { setIssuedCode(null); setResetOpen(false); }}
             >
-              Batal
+              {issuedCode ? 'Tutup' : 'Batal'}
             </Button>
             <Button
               type="button"
-              disabled={resetting}
+              disabled={resetting || Boolean(issuedCode)}
               onClick={() => void handleResetDevice()}
               className="bg-zinc-950 text-white hover:bg-zinc-800"
             >
@@ -498,7 +502,7 @@ export function EmployeesManagerClient() {
               ) : (
                 <Smartphone className="mr-1.5 h-4 w-4" />
               )}
-              Ya, Reset HP
+              Terbitkan kode
             </Button>
           </DialogFooter>
         </DialogContent>

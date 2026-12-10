@@ -1,4 +1,5 @@
 import 'server-only';
+import { isMissingConfigObject } from '@/lib/notifications/storageObject';
 import { createAdminSupabaseClient } from '@/lib/supabase/admin';
 import {
   DEFAULT_TELEGRAM_CONFIG,
@@ -146,23 +147,18 @@ export async function loadTelegramConfig(options?: {
     const adminClient = createAdminSupabaseClient();
     let parsed: Partial<TelegramBotConfig> | null = null;
 
-    try {
-      const { data, error } = await adminClient.storage
-        .from(CONFIG_BUCKET)
-        .download(CONFIG_PATH);
-
-      if (!error && data) {
-        const text = await data.text();
-        parsed = JSON.parse(text) as Partial<TelegramBotConfig>;
+    const { data, error } = await adminClient.storage.from(CONFIG_BUCKET).download(CONFIG_PATH);
+    if (!isMissingConfigObject(error, true)) {
+      if (error || !data) throw new Error('Gagal membaca konfigurasi Telegram.');
+      parsed = JSON.parse(await data.text());
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        throw new Error('Konfigurasi Telegram tidak valid.');
       }
-    } catch {
-      parsed = null;
     }
 
     const config = normalizeConfig(parsed);
     const dismissedSet = new Set(config.dismissedEnvIds);
     const existingMap = new Map(config.recipients.map((r) => [r.chatId, r]));
-    let seeded = false;
     const nowIso = new Date().toISOString();
 
     for (const envId of parseEnvChatIds()) {
@@ -177,15 +173,6 @@ export async function loadTelegramConfig(options?: {
           lastSeenAt: nowIso,
           addedAt: nowIso,
         });
-        seeded = true;
-      }
-    }
-
-    if (seeded && parsed === null) {
-      try {
-        await saveTelegramConfig(config);
-      } catch {
-        // Abaikan kegagalan inisialisasi otomatis jika bucket belum siap
       }
     }
 
