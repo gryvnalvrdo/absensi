@@ -214,10 +214,6 @@ export async function GET(request: Request) {
     );
     const isBoundToOther = hasBoundToken && !isBoundOwner;
 
-    if (!isBoundOwner) {
-      return apiError('Aktifkan HP dengan kode dari HR untuk melihat status.', 403, NO_STORE);
-    }
-
     const { data: logData, error: logError } = await adminClient
       .from('attendance_logs')
       .select(

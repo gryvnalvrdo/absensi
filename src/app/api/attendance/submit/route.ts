@@ -49,6 +49,7 @@ import { broadcastAttendanceChange } from '@/lib/realtime/broadcast';
 import {
   buildStoredDeviceToken,
   extractBoundDeviceToken,
+  formatBoundDeviceToken,
   getDeviceCookieFromRequest,
   hasOtherEmployeeDeviceConflict,
   hasOtherEmployeePermanentDeviceConflict,
@@ -384,9 +385,12 @@ export async function POST(request: Request) {
 
     const dbPinHash =
       (employeeResult.data as { pin_hash?: string | null }).pin_hash ?? null;
-    if (!matchesBoundDevice(dbPinHash, normalizedDeviceHash, cookieId)) {
+    if (
+      extractBoundDeviceToken(dbPinHash) &&
+      !matchesBoundDevice(dbPinHash, normalizedDeviceHash, cookieId)
+    ) {
       return apiError(
-        'Perangkat belum aktif atau telah dicabut. Hubungi HR untuk kode aktivasi.',
+        'Nama ini sudah terhubung dengan perangkat lain. Jika Anda ganti HP/browser, hubungi Admin untuk reset perangkat.',
         403,
         NO_STORE
       );
@@ -566,7 +570,16 @@ export async function POST(request: Request) {
       const updates: {
         full_name?: string;
         position?: string;
+        pin_hash?: string;
       } = { ...profileUpdates };
+
+      const shouldBindInitial = !extractBoundDeviceToken(dbPinHash);
+      const shouldRefreshBinding =
+        !shouldBindInitial &&
+        matchesBoundDevice(dbPinHash, normalizedDeviceHash, cookieId);
+      if (shouldBindInitial || shouldRefreshBinding) {
+        updates.pin_hash = formatBoundDeviceToken(storedDeviceToken);
+      }
 
       if (Object.keys(updates).length === 0) {
         return employeePublic;
@@ -580,7 +593,12 @@ export async function POST(request: Request) {
         if (profileUpdates.position !== undefined) {
           query = query.eq('position', dbPosition);
         }
-        query = query.eq('pin_hash', dbPinHash);
+        if (shouldBindInitial) {
+          query =
+            dbPinHash === null
+              ? query.is('pin_hash', null)
+              : query.eq('pin_hash', dbPinHash);
+        }
 
         const { data: updatedEmp, error: updateEmpErr } = await query
           .select('id, full_name, position, pin_hash')

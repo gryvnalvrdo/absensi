@@ -23,6 +23,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { AttendanceSuccessCard } from '@/features/attendance/components/AttendanceSuccessCard';
 import { CameraAutoCapture } from '@/features/attendance/components/CameraAutoCapture';
+import { EmployeeConfirmCard } from '@/features/attendance/components/EmployeeConfirmCard';
 import { GpsStatusBanner } from '@/features/attendance/components/GpsStatusBanner';
 import { MyHistoryModal } from '@/features/attendance/components/MyHistoryModal';
 import { PwaInstallBanner } from '@/features/attendance/components/PwaInstallBanner';
@@ -114,9 +115,6 @@ export function AttendanceFlow() {
   const [historyOpen, setHistoryOpen] = useState(false);
 
   const deviceHash = useDeviceHash();
-  const [activationCode, setActivationCode] = useState('');
-  const [activationError, setActivationError] = useState('');
-  const [activating, setActivating] = useState(false);
 
   const isCompleted =
     !justSubmitted &&
@@ -689,32 +687,9 @@ export function AttendanceFlow() {
     : scheduleClosedReason ??
       (statusData && !statusData.canSubmit ? statusData.blockReason : null);
 
-  const handleConfirmPendingEmployee = async (emp: EmployeePublic) => {
-    if (activating) return;
-    if (!emp.bound_device) {
-      setActivating(true);
-      setActivationError('');
-      try {
-        const res = await fetch('/api/attendance/activate', {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ employeeId: emp.id, deviceHash, code: activationCode.trim() }),
-        });
-        const json = await res.json() as ApiResponse<{ activated: boolean }>;
-        if (!res.ok || !json.data?.activated) {
-          setActivationError(json.error ?? 'Aktivasi HP gagal.');
-          return;
-        }
-      } catch {
-        setActivationError('Tidak dapat menghubungi server aktivasi.');
-        return;
-      } finally {
-        setActivating(false);
-      }
-    }
-    setActivationCode('');
-    setActivationError('');
+  const handleConfirmPendingEmployee = (emp: EmployeePublic) => {
     statusSeqRef.current += 1;
-    setSelectedEmployee({ ...emp, bound_device: true });
+    setSelectedEmployee(emp);
     setPendingConfirm(null);
     setPickerSearch('');
     setPickerExpanded(false);
@@ -997,92 +972,13 @@ export function AttendanceFlow() {
                       </p>
                     </div>
                   ) : pendingConfirm ? (
-                    <div className="space-y-3 rounded-xl border border-zinc-200 bg-zinc-50/80 p-3.5">
-                      <div>
-                        <p className="text-xs font-semibold text-zinc-950">
-                          Pastikan ini benar Anda
-                        </p>
-                        <p className="mt-0.5 text-[11px] text-zinc-500">
-                          HP baru perlu kode aktivasi dari HR. Anda tidak perlu kode lagi untuk absensi rutin.
-                        </p>
-                      </div>
-
-                      <div className="rounded-lg border border-zinc-200 bg-white px-3 py-2.5">
-                        <p className="text-sm font-semibold text-zinc-950">
-                          {pendingConfirm.full_name}
-                        </p>
-                        <p
-                          className={`mt-0.5 text-xs ${
-                            pendingConfirm.needs_position ||
-                            isEmployeePositionUnset(pendingConfirm.position)
-                              ? 'font-medium text-amber-700'
-                              : 'text-zinc-500'
-                          }`}
-                        >
-                          {pendingConfirm.needs_position ||
-                          isEmployeePositionUnset(pendingConfirm.position)
-                            ? pendingConfirm.needs_full_name ||
-                              needsEmployeeFullNameInput(
-                                pendingConfirm.full_name,
-                                pendingConfirm.position
-                              )
-                              ? 'Lengkapi nama lengkap & jabatan saat absen'
-                              : 'Lengkapi jabatan saat absen'
-                            : pendingConfirm.position}
-                        </p>
-                      </div>
-
-                      {pendingConfirm.bound_to_other_device ? (
-                        <div className="space-y-2.5">
-                          <div className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-2.5 text-xs text-red-900">
-                            <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-red-600" />
-                            <span>
-                              Nama ini sudah terhubung dengan HP lain. Hubungi
-                              Admin untuk <strong>Reset HP</strong> jika Anda
-                              berganti perangkat.
-                            </span>
-                          </div>
-                          <Button
-                            type="button"
-                            variant="outline"
-                            onClick={() => setPendingConfirm(null)}
-                            className="min-h-11 w-full text-xs font-semibold"
-                          >
-                            Cari Ulang
-                          </Button>
-                        </div>
-                      ) : (
-                        <div className="space-y-2">
-                          {!pendingConfirm.bound_device && <label className="block text-xs font-medium">
-                            Kode aktivasi dari HR
-                            <input className="mt-1 block w-full rounded-lg border p-2" autoComplete="one-time-code"
-                              value={activationCode} maxLength={40} onChange={(e) => setActivationCode(e.target.value)} />
-                          </label>}
-                          {activationError && <p role="alert" className="text-sm text-red-700">{activationError}</p>}
-                          <div className="flex gap-2">
-                          <Button
-                            type="button"
-                            variant="outline"
-                            disabled={activating}
-                            onClick={() => { setActivationCode(''); setActivationError(''); setPendingConfirm(null); }}
-                            className="min-h-11 flex-1 text-xs font-semibold"
-                          >
-                            Bukan Saya
-                          </Button>
-                          <Button
-                            type="button"
-                            disabled={activating || (!pendingConfirm.bound_device && !activationCode.trim())}
-                            onClick={() =>
-                              void handleConfirmPendingEmployee(pendingConfirm)
-                            }
-                            className="min-h-11 flex-1 bg-zinc-950 text-xs font-semibold text-white hover:bg-zinc-800"
-                          >
-                            {activating ? 'Mengaktifkan…' : 'Konfirmasi perangkat'}
-                          </Button>
-                          </div>
-                        </div>
-                      )}
-                    </div>
+                    <EmployeeConfirmCard
+                      employee={pendingConfirm}
+                      onCancel={() => setPendingConfirm(null)}
+                      onConfirm={() => {
+                        handleConfirmPendingEmployee(pendingConfirm);
+                      }}
+                    />
                   ) : activeEmployee && !pickerExpanded ? (
                     <div className="flex items-center justify-between gap-3 rounded-xl border border-zinc-200/80 bg-zinc-50/70 px-3.5 py-3">
                       <div className="flex min-w-0 items-center gap-3">

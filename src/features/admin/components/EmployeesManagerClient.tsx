@@ -35,6 +35,7 @@ import {
 import { EmployeeFormModal } from '@/features/admin/components/EmployeeFormModal';
 import { useRealtimeAttendance } from '@/features/admin/hooks/useRealtimeAttendance';
 import {
+  formatEmployeePositionLabel,
   isEmployeePositionUnset,
   needsEmployeeFullNameInput,
 } from '@/lib/attendance/personName';
@@ -58,7 +59,6 @@ export function EmployeesManagerClient() {
   const [resetTarget, setResetTarget] = useState<EmployeeAdmin | null>(null);
   const [resetOpen, setResetOpen] = useState(false);
   const [resetting, setResetting] = useState(false);
-  const [issuedCode, setIssuedCode] = useState<string | null>(null);
 
   const fetchEmployees = useCallback(async () => {
     setLoading(true);
@@ -161,7 +161,6 @@ export function EmployeesManagerClient() {
   };
 
   const requestResetDevice = (emp: EmployeeAdmin) => {
-    setIssuedCode(null);
     setResetTarget(emp);
     setResetOpen(true);
   };
@@ -174,22 +173,25 @@ export function EmployeesManagerClient() {
     setResetting(true);
 
     try {
-      const res = await fetch('/api/admin/employees/activation', {
-        method: 'POST',
+      const res = await fetch('/api/admin/employees', {
+        method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id: emp.id }),
+        body: JSON.stringify({ id: emp.id, resetDevice: true }),
       });
-      const json = (await res.json()) as ApiResponse<{ code: string }>;
-      if (!res.ok || !json.success || !json.data) {
-        setError(json.error ?? 'Gagal menerbitkan kode aktivasi.');
+      const json = (await res.json()) as ApiResponse<EmployeeAdmin>;
+      if (!res.ok || !json.success) {
+        setError(json.error ?? 'Gagal mereset perangkat anggota.');
         return;
       }
-      setIssuedCode(json.data.code);
+      setActionMessage(
+        `Perangkat ${emp.full_name} berhasil direset. Mereka dapat menghubungkan HP baru saat absen berikutnya.`
+      );
       await fetchEmployees();
     } catch {
       setError('Gagal terhubung ke server.');
     } finally {
       setResetting(false);
+      setResetOpen(false);
     }
   };
 
@@ -212,11 +214,14 @@ export function EmployeesManagerClient() {
           <Smartphone className="mr-1 h-3 w-3" />
           HP Terhubung
         </Badge>
-      ) : (
-        <Badge variant="outline" className="border-zinc-300 text-[11px] text-zinc-600">
-          HP Belum Terhubung
+      ) : emp.is_active ? (
+        <Badge
+          variant="outline"
+          className="border-zinc-200 bg-zinc-50 text-[11px] font-medium text-zinc-600"
+        >
+          Belum Terhubung
         </Badge>
-      )}
+      ) : null}
     </div>
   );
 
@@ -263,20 +268,20 @@ export function EmployeesManagerClient() {
             </>
           )}
         </Button>
-        {emp.is_active && (
+        {emp.is_active && emp.has_bound_device && (
           <Button
             type="button"
             variant="outline"
             size="sm"
             onClick={() => requestResetDevice(emp)}
-            title={`${emp.has_bound_device ? 'Reset HP' : 'Terbitkan kode aktivasi'} untuk ${emp.full_name}`}
+            title={`Putuskan HP terhubung untuk ${emp.full_name}`}
             className={cn(
               'text-amber-700 hover:bg-amber-50 hover:text-amber-900',
               isCard && 'min-h-11 w-full'
             )}
           >
             <Smartphone className="mr-1 h-3.5 w-3.5" />
-            {emp.has_bound_device ? 'Reset HP' : 'Kode aktivasi'}
+            Reset HP
           </Button>
         )}
         <Button
@@ -288,7 +293,10 @@ export function EmployeesManagerClient() {
           title={`Hapus ${emp.full_name}`}
           className={cn(
             'text-red-600 hover:bg-red-50 hover:text-red-700',
-            isCard && (emp.is_active ? 'min-h-11 w-full' : 'col-span-2 min-h-11 w-full')
+            isCard &&
+              (emp.is_active && emp.has_bound_device
+                ? 'min-h-11 w-full'
+                : 'col-span-2 min-h-11 w-full')
           )}
         >
           <Trash2 className={cn('h-3.5 w-3.5', isCard && 'mr-1.5')} />
@@ -465,50 +473,61 @@ export function EmployeesManagerClient() {
       <Dialog
         open={resetOpen}
         onOpenChange={(open) => {
-          if (!resetting) {
-            setResetOpen(open);
-            if (!open) setIssuedCode(null);
-          }
+          if (!resetting) setResetOpen(open);
         }}
       >
-        <DialogContent
-          showCloseButton={false}
-          className="border-zinc-200 bg-white sm:max-w-sm"
-        >
-          <DialogHeader>
-            <DialogTitle className="text-zinc-950">
-              Aktivasi HP karyawan
-            </DialogTitle>
-            <DialogDescription className="text-zinc-500">
-              {issuedCode
-                ? `Berikan kode ini langsung kepada ${resetTarget?.full_name}. Kode berlaku 15 menit dan hanya untuk satu HP.`
-                : resetTarget?.has_bound_device
-                  ? `Terbitkan kode pengganti untuk ${resetTarget.full_name}? Akses HP lama akan langsung dicabut.`
-                  : `Terbitkan kode untuk mengaktifkan HP ${resetTarget?.full_name}? Kode sebelumnya, jika ada, tidak berlaku lagi.`}
-            </DialogDescription>
+        <DialogContent className="max-h-[92dvh] gap-0 overflow-y-auto rounded-2xl border border-zinc-200/90 bg-white p-0 shadow-xl sm:max-w-[400px]">
+          <DialogHeader className="border-b border-zinc-100 px-5 pt-5 pb-4 pr-12">
+            <div className="flex items-center gap-3">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-zinc-200/80 bg-zinc-50">
+                <Smartphone className="h-4 w-4 text-zinc-700" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <DialogTitle className="text-[15px] font-semibold tracking-tight text-zinc-950">
+                  Reset HP terhubung?
+                </DialogTitle>
+                {resetTarget && (
+                  <DialogDescription className="mt-0.5 truncate text-xs text-zinc-500">
+                    {resetTarget.full_name} ·{' '}
+                    {formatEmployeePositionLabel(resetTarget.position)}
+                  </DialogDescription>
+                )}
+              </div>
+            </div>
           </DialogHeader>
-          {issuedCode && <output className="select-all rounded-lg border p-3 text-center font-mono">{issuedCode}</output>}
-          <DialogFooter>
+
+          <div className="px-5 py-4">
+            <p className="rounded-xl border border-zinc-200/80 bg-zinc-50/70 p-3.5 text-xs leading-relaxed text-zinc-600">
+              Ikatan perangkat saat ini akan dilepas supaya karyawan bisa
+              memilih namanya lagi dan otomatis terhubung saat absen berikutnya
+              di HP atau browser baru.
+            </p>
+          </div>
+
+          <DialogFooter className="mx-0 mb-0 flex flex-col-reverse gap-2 rounded-b-2xl border-t border-zinc-100 bg-zinc-50/70 px-5 py-3.5 sm:flex-row sm:items-center sm:justify-end">
             <Button
               type="button"
               variant="outline"
               disabled={resetting}
-              onClick={() => { setIssuedCode(null); setResetOpen(false); }}
+              onClick={() => setResetOpen(false)}
+              className="h-10 rounded-xl border-zinc-200 bg-white px-4 text-xs font-semibold text-zinc-700 hover:bg-zinc-50"
             >
-              {issuedCode ? 'Tutup' : 'Batal'}
+              Batal
             </Button>
             <Button
               type="button"
-              disabled={resetting || Boolean(issuedCode)}
+              disabled={resetting}
               onClick={() => void handleResetDevice()}
-              className="bg-zinc-950 text-white hover:bg-zinc-800"
+              className="h-10 rounded-xl bg-amber-600 px-4 text-xs font-semibold text-white shadow-xs hover:bg-amber-700"
             >
               {resetting ? (
-                <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
+                <>
+                  <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
+                  Mereset...
+                </>
               ) : (
-                <Smartphone className="mr-1.5 h-4 w-4" />
+                'Reset HP'
               )}
-              Terbitkan kode
             </Button>
           </DialogFooter>
         </DialogContent>
