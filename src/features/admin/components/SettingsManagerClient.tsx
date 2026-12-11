@@ -13,6 +13,7 @@ import {
   Loader2,
   MapPin,
   Plus,
+  RefreshCw,
   Save,
   Send,
   ShieldCheck,
@@ -90,6 +91,8 @@ export function SettingsManagerClient() {
   );
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [pushUnavailable, setPushUnavailable] = useState(false);
 
   const [companyName, setCompanyName] = useState('Absensi Karyawan');
   const [enforceSchedule, setEnforceSchedule] = useState(true);
@@ -264,6 +267,7 @@ export function SettingsManagerClient() {
   const loadSettings = useCallback(async () => {
     setLoading(true);
     setError(null);
+    setLoadFailed(false);
     try {
       const [res] = await Promise.all([
         fetch('/api/admin/settings', { cache: 'no-store' }),
@@ -272,16 +276,21 @@ export function SettingsManagerClient() {
       const json = (await res.json()) as ApiResponse<{
         policy: AttendancePolicyConfig;
         subscriberCount?: number;
+        pushSubscribersUnavailable?: boolean;
         calendarToday: string;
       }>;
       if (!res.ok || !json.success || !json.data) {
+        setLoadFailed(true);
         setError(json.error ?? 'Gagal memuat pengaturan.');
         return;
       }
+      setLoadFailed(false);
+      setPushUnavailable(Boolean(json.data.pushSubscribersUnavailable));
       applyPolicy(json.data.policy);
       setSubscriberCount(json.data.subscriberCount ?? 0);
       setCalendarToday(json.data.calendarToday);
     } catch {
+      setLoadFailed(true);
       setError('Gagal terhubung ke server.');
     } finally {
       setLoading(false);
@@ -363,6 +372,9 @@ export function SettingsManagerClient() {
   }, [isDirty]);
 
   const saveSettings = async (): Promise<boolean> => {
+    if (loadFailed || savedSnapshot.length === 0) {
+      return false;
+    }
     setSaving(true);
     setError(null);
     setNotice(null);
@@ -698,7 +710,7 @@ export function SettingsManagerClient() {
 
         <Button
           type="button"
-          disabled={loading || saving}
+          disabled={loading || saving || loadFailed}
           onClick={() => void saveSettings()}
           className="h-9 w-full rounded-lg bg-[#18181B] px-4 text-xs font-semibold text-white hover:bg-zinc-800 sm:w-auto"
         >
@@ -747,7 +759,18 @@ export function SettingsManagerClient() {
         </div>
       )}
 
-      {isDirty && (
+      {!loadFailed && pushUnavailable && (
+        <div className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-950">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+          <span>
+            Status daftar perangkat Web Push belum terbaca karena cutover SQL di
+            Supabase belum difinalisasi. Pengaturan jadwal dan lokasi kantor
+            tetap dapat dilihat dan disimpan seperti biasa.
+          </span>
+        </div>
+      )}
+
+      {isDirty && !loadFailed && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-950">
           <div className="flex items-center gap-2 font-medium">
             <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" />
@@ -768,6 +791,23 @@ export function SettingsManagerClient() {
       {loading ? (
         <div className="rounded-xl border border-zinc-200/90 bg-white p-12">
           <LoadingSpinner label="Memuat pengaturan..." />
+        </div>
+      ) : loadFailed ? (
+        <div className="flex flex-col items-center justify-center gap-3 rounded-xl border border-zinc-200/90 bg-white p-10 text-center">
+          <p className="max-w-md text-xs leading-relaxed text-zinc-600">
+            Pengaturan saat ini tidak dapat dimuat dari server. Formulir
+            dinonaktifkan sementara agar konfigurasi yang sudah tersimpan tidak
+            tertimpa secara tidak sengaja.
+          </p>
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => void loadSettings()}
+            className="h-9 border-zinc-200 bg-white px-4 text-xs font-semibold text-zinc-900 hover:bg-zinc-50"
+          >
+            <RefreshCw className="mr-1.5 h-3.5 w-3.5" />
+            Muat Ulang Pengaturan
+          </Button>
         </div>
       ) : (
         <form onSubmit={(e) => void handleSubmit(e)} className="space-y-5">

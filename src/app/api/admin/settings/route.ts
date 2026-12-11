@@ -126,14 +126,28 @@ export async function GET(request: Request) {
   }
 
   try {
-    const [policy, subscribers, calendarToday] = await Promise.all([
+    const [policy, subscribersResult, calendarToday] = await Promise.all([
       loadAttendancePolicy({ strictRead: true }),
-      loadPushSubscribers(),
+      loadPushSubscribers()
+        .then((list) => ({ count: list.length, unavailable: false }))
+        .catch((pushErr) => {
+          console.warn('[admin/settings] push subscribers unavailable:', pushErr);
+          return { count: 0, unavailable: true };
+        }),
       hrToday(),
     ]);
-    return apiOk({ policy, subscriberCount: subscribers.length, calendarToday }, 200, {
-      'Cache-Control': 'private, no-store',
-    });
+    return apiOk(
+      {
+        policy,
+        subscriberCount: subscribersResult.count,
+        pushSubscribersUnavailable: subscribersResult.unavailable,
+        calendarToday,
+      },
+      200,
+      {
+        'Cache-Control': 'private, no-store',
+      }
+    );
   } catch (err) {
     console.error('GET /api/admin/settings error:', err);
     return apiError('Gagal memuat pengaturan aplikasi.', 500);
