@@ -6,7 +6,6 @@ import {
   CalendarOff,
   ChevronLeft,
   ChevronRight,
-  Clock,
   Download,
   Loader2,
   MapPin,
@@ -16,7 +15,6 @@ import {
   UserPlus,
 } from 'lucide-react';
 import { LoadingSpinner } from '@/components/shared/LoadingSpinner';
-import { LatenessBadge } from '@/components/shared/StatusBadge';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -37,12 +35,12 @@ import {
 } from '@/components/ui/select';
 import { SegmentedTabs, type SegmentedTabItem } from '@/components/ui/segmented-tabs';
 import { AttendanceTable } from '@/features/admin/components/AttendanceTable';
+import { OverrideTimeModal } from '@/features/admin/components/OverrideTimeModal';
 import { PhotoPreviewModal } from '@/features/admin/components/PhotoPreviewModal';
 import { QuickAddAccountModal } from '@/features/admin/components/QuickAddAccountModal';
 import { QuickAddLocationModal } from '@/features/admin/components/QuickAddLocationModal';
 import { useRealtimeAttendance } from '@/features/admin/hooks/useRealtimeAttendance';
-import { parseClockToSeconds } from '@/lib/attendance/policyConfig';
-import { formatLateMinutes, recordedCutoff } from '@/lib/attendance/recordedLateness';
+import { formatLateMinutes } from '@/lib/attendance/recordedLateness';
 import {
   formatDateId,
   formatShortDateId,
@@ -292,7 +290,6 @@ export function AdminDashboardClient() {
       ? Math.round((attendedCount / data.stats.totalActiveEmployees) * 100)
       : 0;
 
-  const lateAfterTime = recordedCutoff(overrideTarget?.log?.check_in_late_after ?? null);
   const hasCheckOutOnly = Boolean(data && data.stats.checkOutOnlyCount > 0);
   const filterTabs: SegmentedTabItem<string>[] = [
     {
@@ -444,17 +441,6 @@ export function AdminDashboardClient() {
       setOverrideSubmitting(false);
     }
   };
-
-  const overridePreview = useMemo(() => {
-    const newSec = parseClockToSeconds(overrideCheckInTime);
-    const cutoffSec = lateAfterTime ? parseClockToSeconds(lateAfterTime) : null;
-    if (newSec === null || cutoffSec === null) return null;
-    const lateMinutes = Math.floor((newSec - cutoffSec) / 60);
-    if (lateMinutes >= 1) {
-      return { isLate: true, lateMinutes };
-    }
-    return { isLate: false, lateMinutes: 0 };
-  }, [lateAfterTime, overrideCheckInTime]);
 
   const handleSubmitManualCheckIn = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -964,157 +950,23 @@ export function AdminDashboardClient() {
         </DialogContent>
       </Dialog>
 
-      <Dialog
-        open={Boolean(overrideTarget)}
-        onOpenChange={(open) => {
-          if (!open && !overrideSubmitting) {
-            setOverrideTarget(null);
-            setOverrideError(null);
-          }
+      <OverrideTimeModal
+        target={overrideTarget}
+        fallbackTimezone={fallbackTz}
+        checkInTime={overrideCheckInTime}
+        checkOutTime={overrideCheckOutTime}
+        note={overrideNote}
+        submitting={overrideSubmitting}
+        error={overrideError}
+        onCheckInTimeChange={setOverrideCheckInTime}
+        onCheckOutTimeChange={setOverrideCheckOutTime}
+        onNoteChange={setOverrideNote}
+        onSubmit={(e) => void handleSubmitOverrideTime(e)}
+        onClose={() => {
+          setOverrideTarget(null);
+          setOverrideError(null);
         }}
-      >
-        <DialogContent className="border-zinc-200 bg-white sm:max-w-sm">
-          <form onSubmit={(e) => void handleSubmitOverrideTime(e)}>
-            <DialogHeader>
-              <DialogTitle className="text-zinc-950">
-                Ubah Jam Absen
-              </DialogTitle>
-              <DialogDescription className="text-zinc-500">
-                Sesuaikan jam tercatat untuk{' '}
-                <strong className="text-zinc-900">
-                  {overrideTarget?.employee.full_name}
-                </strong>
-                . {lateAfterTime ? 'Status dihitung ulang memakai batas waktu pada log ini.' :
-                  'Batas waktu historis tidak diketahui. Status tercatat dipertahankan.'}
-              </DialogDescription>
-            </DialogHeader>
-
-            {overrideTarget?.log && (
-              <div className="my-4 space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-zinc-200/80 bg-zinc-50 px-3 py-2 text-xs">
-                  <span className="text-zinc-600">
-                    Tercatat:{' '}
-                    <strong className="tabular-nums text-zinc-950">
-                      {formatTimeId(
-                        overrideTarget.log.check_in_at,
-                        overrideTarget.check_in_timezone ?? fallbackTz
-                      )}
-                    </strong>
-                  </span>
-                  {overrideTarget.log.is_late && (
-                    <LatenessBadge
-                      lateMinutes={overrideTarget.log.late_minutes}
-                    />
-                  )}
-                </div>
-
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <Label htmlFor="override-checkin-time" className="text-xs">
-                      Jam Masuk Baru
-                    </Label>
-                    {lateAfterTime && <button
-                      type="button"
-                      onClick={() => setOverrideCheckInTime(lateAfterTime)}
-                      className="text-[11px] font-semibold text-emerald-700 hover:text-emerald-900 hover:underline"
-                    >
-                      Set Tepat Waktu ({lateAfterTime})
-                    </button>}
-                  </div>
-                  <Input
-                    id="override-checkin-time"
-                    type="time"
-                    value={overrideCheckInTime}
-                    onChange={(e) => setOverrideCheckInTime(e.target.value)}
-                    required
-                  />
-                </div>
-
-                {overridePreview && (
-                  <div
-                    className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium ${
-                      overridePreview.isLate
-                        ? 'border-amber-200 bg-amber-50 text-amber-800'
-                        : 'border-emerald-200 bg-emerald-50 text-emerald-800'
-                    }`}
-                  >
-                    {overridePreview.isLate
-                      ? `Status baru: Terlambat +${overridePreview.lateMinutes}m (> ${lateAfterTime})`
-                      : `Status baru: Tepat Waktu (≤ ${lateAfterTime})`}
-                  </div>
-                )}
-
-                {overrideTarget.log.check_out_at && (
-                  <div className="space-y-1.5">
-                    <Label htmlFor="override-checkout-time" className="text-xs">
-                      Jam Pulang (Opsional)
-                    </Label>
-                    <Input
-                      id="override-checkout-time"
-                      type="time"
-                      value={overrideCheckOutTime}
-                      onChange={(e) => setOverrideCheckOutTime(e.target.value)}
-                    />
-                  </div>
-                )}
-
-                <div className="space-y-1.5">
-                  <Label htmlFor="override-note" className="text-xs">
-                    Alasan koreksi (wajib)
-                  </Label>
-                  <Input
-                    id="override-note"
-                    type="text"
-                    required
-                    minLength={3}
-                    maxLength={200}
-                    value={overrideNote}
-                    onChange={(e) => setOverrideNote(e.target.value)}
-                    placeholder="Contoh: Kendala jaringan / izin terlambat"
-                  />
-                </div>
-
-                {overrideError && (
-                  <p className="rounded-lg border border-red-200 bg-red-50 p-2.5 text-xs text-red-900">
-                    {overrideError}
-                  </p>
-                )}
-              </div>
-            )}
-
-            <DialogFooter>
-              <Button
-                type="button"
-                variant="outline"
-                disabled={overrideSubmitting}
-                onClick={() => {
-                  setOverrideTarget(null);
-                  setOverrideError(null);
-                }}
-              >
-                Batal
-              </Button>
-              <Button
-                type="submit"
-                disabled={overrideSubmitting}
-                className="bg-[#18181B] text-white hover:bg-zinc-800"
-              >
-                {overrideSubmitting ? (
-                  <>
-                    <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
-                    Menyimpan...
-                  </>
-                ) : (
-                  <>
-                    <Clock className="mr-1.5 h-4 w-4" />
-                    Simpan Jam Baru
-                  </>
-                )}
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
+      />
 
       <QuickAddLocationModal
         open={addLocationOpen}

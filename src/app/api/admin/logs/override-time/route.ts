@@ -32,8 +32,9 @@ const overrideTimeSchema = z.object({
   adminNote: z
     .string()
     .trim()
-    .min(3, 'Alasan koreksi minimal 3 karakter.')
-    .max(200, 'Catatan maksimal 200 karakter.'),
+    .max(200, 'Catatan maksimal 200 karakter.')
+    .optional()
+    .default(''),
 });
 
 export async function POST(request: Request) {
@@ -87,6 +88,7 @@ export async function POST(request: Request) {
     const existingLog = logRes.data as AttendanceLog;
     const defaultTimezone =
       normalizeIndonesianTimezone(settings.timezone) ?? 'Asia/Makassar';
+    const trimmedNote = parsed.data.adminNote.trim();
 
     const override = computeAttendanceTimeOverride({
       existingLog,
@@ -95,17 +97,20 @@ export async function POST(request: Request) {
       lateAfterTime: existingLog.check_in_late_after,
       defaultTimezone,
       adminName: auth.session.adminName,
-      customNote: parsed.data.adminNote,
+      customNote: trimmedNote || undefined,
     });
 
     if (!override.ok) {
       return apiError(override.error, 400, NO_STORE);
     }
 
+    const auditReason =
+      trimmedNote.length >= 3 ? trimmedNote : override.adminNote;
+
     const { error: updateErr } = await adminClient.rpc('correct_attendance', {
       p_action: 'override_time',
       p_actor: auth.session.user.id,
-      p_reason: parsed.data.adminNote,
+      p_reason: auditReason,
       p_log_id: existingLog.id,
       p_version: existingLog.updated_at,
       p_values: {

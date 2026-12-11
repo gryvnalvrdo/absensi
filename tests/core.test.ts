@@ -1826,3 +1826,32 @@ test('time correction without a historical cutoff preserves recorded status and 
   assert.equal(result.isLate, true);
   assert.equal(result.lateMinutes, null);
 });
+
+test('computeAttendanceTimeOverride without customNote generates a valid audit adminNote', () => {
+  const result = computeAttendanceTimeOverride({
+    existingLog: {
+      attendance_date: '2026-12-11',
+      check_in_at: '2026-12-11T01:05:00.000Z',
+      status: 'late',
+      check_in_photo_path: 'p.jpg',
+      check_in_latitude: null,
+      check_in_longitude: null,
+      check_out_at: null,
+      check_out_latitude: null,
+      check_out_longitude: null,
+      anomaly_note: null,
+    },
+    checkInTime: '09:00',
+    lateAfterTime: '09:00',
+    defaultTimezone: 'Asia/Makassar',
+    adminName: 'HR',
+    customNote: '',
+  });
+  assert.equal(result.ok, true);
+  if (result.ok) {
+    assert.ok(result.adminNote.trim().length >= 3);
+    assert.ok(result.adminNote.trim().length <= 300);
+    assert.equal(result.status, 'present');
+    assert.equal(result.isLate, false);
+  }
+});
