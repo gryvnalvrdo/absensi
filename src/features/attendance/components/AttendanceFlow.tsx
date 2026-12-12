@@ -820,7 +820,9 @@ export function AttendanceFlow() {
                         : 'bg-zinc-400'
                     }`}
                   />
-                  Pulang ≥ {schedulePolicy.checkOutStartTime}
+                  {effectiveSchedule?.checkOutLabel === 'Sabtu fleksibel'
+                    ? 'Pulang fleksibel (Sabtu)'
+                    : `Pulang ≥ ${schedulePolicy.checkOutStartTime}`}
                 </span>
               )}
             </div>

@@ -10,6 +10,7 @@ import {
   evaluateAttendanceScheduleWindow,
   formatWaitDurationId,
   getScheduleWindowSnapshot,
+  isSaturdayDateStr,
   resolveAutomaticActionType,
 } from '../src/lib/attendance/scheduleWindow';
 import { validateAndResolveAdminIdentifier } from '../src/lib/security/adminAccount';
@@ -1998,5 +1999,107 @@ test('evaluateTelegramSlotGate enforces schedule, holidays, and zero-attendance 
       attendanceCount: 1,
     }),
     { allow: true }
+  );
+});
+
+test('Saturday allows flexible check-out before 17:00 while weekdays remain locked', () => {
+  const lockedPolicy = {
+    enforceSchedule: true,
+    lockCheckInWindow: true,
+    lockCheckOutBeforeStart: true,
+    checkInStartTime: '08:30',
+    checkInEndTime: '09:00',
+    checkOutStartTime: '17:00',
+  };
+
+  assert.equal(isSaturdayDateStr('2026-12-11'), false);
+  assert.equal(isSaturdayDateStr('2026-12-12'), true);
+  assert.equal(isSaturdayDateStr('2026-12-13'), false);
+
+  // Friday 2026-12-11 14:30 WITA (06:30Z) -> check-out locked
+  const friOut = evaluateAttendanceScheduleWindow(
+    new Date('2026-12-11T06:30:00Z'),
+    'check_out',
+    'Asia/Makassar',
+    { policy: lockedPolicy }
+  );
+  assert.equal(friOut.allowed, false);
+
+  // Saturday 2026-12-12 10:00 WITA (02:00Z) and 14:30 WITA (06:30Z) -> check-out flexible
+  const satMorningOut = evaluateAttendanceScheduleWindow(
+    new Date('2026-12-12T02:00:00Z'),
+    'check_out',
+    'Asia/Makassar',
+    { policy: lockedPolicy }
+  );
+  assert.equal(satMorningOut.allowed, true);
+  assert.equal(satMorningOut.windowLabel, 'Sabtu fleksibel');
+
+  const satAfternoonSnap = getScheduleWindowSnapshot(
+    new Date('2026-12-12T06:30:00Z'),
+    'Asia/Makassar',
+    lockedPolicy
+  );
+  assert.equal(satAfternoonSnap.checkOutOpen, true);
+  assert.equal(satAfternoonSnap.checkOutLabel, 'Sabtu fleksibel');
+
+  // Check-in rules still apply on Saturday
+  assert.equal(
+    evaluateAttendanceScheduleWindow(
+      new Date('2026-12-12T00:45:00Z'), // 08:45 WITA
+      'check_in',
+      'Asia/Makassar',
+      { policy: lockedPolicy }
+    ).allowed,
+    true
+  );
+  assert.equal(
+    evaluateAttendanceScheduleWindow(
+      new Date('2026-12-12T01:30:00Z'), // 09:30 WITA
+      'check_in',
+      'Asia/Makassar',
+      { policy: lockedPolicy }
+    ).allowed,
+    false
+  );
+
+  // Automatic action type on Saturday morning: absent -> check_in, check_in_only -> check_out
+  assert.equal(
+    resolveAutomaticActionType({
+      completionStatus: 'absent',
+      now: new Date('2026-12-12T00:45:00Z'),
+      timezone: 'Asia/Makassar',
+      policy: lockedPolicy,
+    }),
+    'check_in'
+  );
+  assert.equal(
+    resolveAutomaticActionType({
+      completionStatus: 'check_in_only',
+      now: new Date('2026-12-12T02:00:00Z'),
+      timezone: 'Asia/Makassar',
+      policy: lockedPolicy,
+    }),
+    'check_out'
+  );
+
+  // Sunday 2026-12-13 & Monday 2026-12-14 at 14:30 WITA -> locked again
+  assert.equal(
+    evaluateAttendanceScheduleWindow(
+      new Date('2026-12-13T06:30:00Z'),
+      'check_out',
+      'Asia/Makassar',
+      { policy: lockedPolicy }
+    ).allowed,
+    false
+  );
+  assert.equal(
+    evaluateAttendanceScheduleWindow(
+      new Date('2026-12-14T06:30:00Z'),
+      'check_out',
+      'Asia/Makassar',
+      { policy: lockedPolicy }
+    ).allowed,
+    false
   );
 });

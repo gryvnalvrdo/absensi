@@ -956,7 +956,7 @@ export function SettingsManagerClient() {
 
               <SettingToggleRow
                 label="Kunci absen pulang sebelum jamnya"
-                description="Karyawan hanya bisa absen pulang setelah jam pulang mulai."
+                description="Karyawan hanya bisa absen pulang setelah jam pulang mulai (kecuali hari Sabtu: absen pulang selalu fleksibel)."
                 checked={lockCheckOutBeforeStart}
                 disabled={!enforceSchedule}
                 onCheckedChange={setLockCheckOutBeforeStart}

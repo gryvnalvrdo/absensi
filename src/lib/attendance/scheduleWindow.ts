@@ -70,6 +70,15 @@ export function evaluateCheckInLateness(
   return { isLate: false, lateMinutes: 0 };
 }
 
+export function isSaturdayDateStr(dateStr: string): boolean {
+  const match = dateStr.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!match) return false;
+  const year = Number.parseInt(match[1]!, 10);
+  const month = Number.parseInt(match[2]!, 10);
+  const day = Number.parseInt(match[3]!, 10);
+  return new Date(Date.UTC(year, month - 1, day)).getUTCDay() === 6;
+}
+
 export function buildIsoTimestampInTimezone(
   dateStr: string,
   hhmm: string,
@@ -159,7 +168,7 @@ export function evaluateAttendanceScheduleWindow(
     };
   }
 
-  const { timeSeconds } = getLocalDateTimeParts(now, timezone);
+  const { dateStr, timeSeconds } = getLocalDateTimeParts(now, timezone);
   const tzLabel = getTimezoneShortLabel(timezone);
 
   if (actionType === 'check_in') {
@@ -210,11 +219,12 @@ export function evaluateAttendanceScheduleWindow(
   }
 
   const outLabel = `Mulai ${bounds.checkOutStartTime}`;
-  if (!bounds.lockCheckOutBeforeStart) {
+  const isSaturday = isSaturdayDateStr(dateStr);
+  if (!bounds.lockCheckOutBeforeStart || isSaturday) {
     return {
       allowed: true,
       reason: null,
-      windowLabel: 'Fleksibel',
+      windowLabel: isSaturday ? 'Sabtu fleksibel' : 'Fleksibel',
       opensInSeconds: null,
       waitText: null,
     };
