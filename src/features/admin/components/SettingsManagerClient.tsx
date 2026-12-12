@@ -43,6 +43,10 @@ import {
 import { SegmentedTabs } from '@/components/ui/segmented-tabs';
 import { SettingToggleRow, Switch } from '@/components/ui/switch';
 import { QuickAddAccountModal } from '@/features/admin/components/QuickAddAccountModal';
+import {
+  getIndonesianNationalHolidaysForYear,
+  hasFullSkbCalendarForYear,
+} from '@/lib/attendance/nationalHolidays';
 import type {
   AttendancePolicyConfig,
   OfficeHoliday,
@@ -73,6 +77,9 @@ function buildSettingsSnapshot(params: {
   maxGpsAccuracyMeters: number;
   officeLocations: OfficeLocation[];
   holidays: OfficeHoliday[];
+  useNationalHolidays: boolean;
+  includeCutiBersama: boolean;
+  excludedNationalHolidayDates: string[];
   webPushEnabled: boolean;
   morningReminderTime: string;
   eveningReminderTime: string;
@@ -107,6 +114,13 @@ export function SettingsManagerClient() {
   const [maxGpsAccuracyMeters, setMaxGpsAccuracyMeters] = useState(100);
   const [officeLocations, setOfficeLocations] = useState<OfficeLocation[]>([]);
   const [holidays, setHolidays] = useState<OfficeHoliday[]>([]);
+  const [useNationalHolidays, setUseNationalHolidays] = useState(true);
+  const [includeCutiBersama, setIncludeCutiBersama] = useState(false);
+  const [excludedNationalHolidayDates, setExcludedNationalHolidayDates] =
+    useState<string[]>([]);
+  const [nationalCalendarYear, setNationalCalendarYear] = useState<number>(
+    () => new Date().getFullYear()
+  );
   const [calendarToday, setCalendarToday] = useState('');
   const [newHolidayDate, setNewHolidayDate] = useState('');
   const [newHolidayName, setNewHolidayName] = useState('');
@@ -169,6 +183,9 @@ export function SettingsManagerClient() {
     setMaxGpsAccuracyMeters(p.maxGpsAccuracyMeters);
     setOfficeLocations(normalizedOffices);
     setHolidays(p.holidays ?? []);
+    setUseNationalHolidays(p.useNationalHolidays ?? true);
+    setIncludeCutiBersama(p.includeCutiBersama ?? false);
+    setExcludedNationalHolidayDates(p.excludedNationalHolidayDates ?? []);
     setWebPushEnabled(p.webPushEnabled);
     setMorningReminderTime(p.morningReminderTime);
     setEveningReminderTime(p.eveningReminderTime);
@@ -189,6 +206,9 @@ export function SettingsManagerClient() {
         maxGpsAccuracyMeters: p.maxGpsAccuracyMeters,
         officeLocations: normalizedOffices,
         holidays: p.holidays ?? [],
+        useNationalHolidays: p.useNationalHolidays ?? true,
+        includeCutiBersama: p.includeCutiBersama ?? false,
+        excludedNationalHolidayDates: p.excludedNationalHolidayDates ?? [],
         webPushEnabled: p.webPushEnabled,
         morningReminderTime: p.morningReminderTime,
         eveningReminderTime: p.eveningReminderTime,
@@ -213,6 +233,9 @@ export function SettingsManagerClient() {
         maxGpsAccuracyMeters,
         officeLocations,
         holidays,
+        useNationalHolidays,
+        includeCutiBersama,
+        excludedNationalHolidayDates,
         webPushEnabled,
         morningReminderTime,
         eveningReminderTime,
@@ -228,7 +251,9 @@ export function SettingsManagerClient() {
       enforceSchedule,
       enforceSingleDevicePerDay,
       eveningReminderTime,
+      excludedNationalHolidayDates,
       holidays,
+      includeCutiBersama,
       lateAfterTime,
       lockCheckInWindow,
       lockCheckOutBeforeStart,
@@ -236,6 +261,7 @@ export function SettingsManagerClient() {
       morningReminderTime,
       officeLocations,
       photoRetentionDays,
+      useNationalHolidays,
       webPushEnabled,
     ]
   );
@@ -289,6 +315,13 @@ export function SettingsManagerClient() {
       applyPolicy(json.data.policy);
       setSubscriberCount(json.data.subscriberCount ?? 0);
       setCalendarToday(json.data.calendarToday);
+      const todayYear = Number.parseInt(
+        json.data.calendarToday.slice(0, 4),
+        10
+      );
+      if (Number.isInteger(todayYear)) {
+        setNationalCalendarYear(todayYear);
+      }
     } catch {
       setLoadFailed(true);
       setError('Gagal terhubung ke server.');
@@ -402,6 +435,9 @@ export function SettingsManagerClient() {
                 : undefined,
           })),
           holidays,
+          useNationalHolidays,
+          includeCutiBersama,
+          excludedNationalHolidayDates,
           webPushEnabled,
           morningReminderTime,
           eveningReminderTime,
@@ -660,6 +696,41 @@ export function SettingsManagerClient() {
   const handleRemoveHoliday = (dateStr: string) => {
     setHolidays((prev) => prev.filter((h) => h.date !== dateStr));
   };
+
+  const handleToggleNationalHolidayExclusion = (dateStr: string) => {
+    if (calendarToday && dateStr < calendarToday) {
+      return;
+    }
+    setError(null);
+    setExcludedNationalHolidayDates((prev) =>
+      prev.includes(dateStr)
+        ? prev.filter((d) => d !== dateStr)
+        : [...prev, dateStr].sort((a, b) => a.localeCompare(b))
+    );
+  };
+
+  const baseCalendarYear = useMemo(() => {
+    const parsed = Number.parseInt(calendarToday.slice(0, 4), 10);
+    return Number.isInteger(parsed) ? parsed : new Date().getFullYear();
+  }, [calendarToday]);
+
+  const nationalHolidaysForYear = useMemo(
+    () =>
+      getIndonesianNationalHolidaysForYear(nationalCalendarYear, {
+        includeCutiBersama,
+      }),
+    [nationalCalendarYear, includeCutiBersama]
+  );
+
+  const customHolidayDates = useMemo(
+    () => new Set(holidays.map((h) => h.date)),
+    [holidays]
+  );
+
+  const excludedHolidayDateSet = useMemo(
+    () => new Set(excludedNationalHolidayDates),
+    [excludedNationalHolidayDates]
+  );
 
   const handleChangeOwnPassword = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -949,89 +1020,221 @@ export function SettingsManagerClient() {
                     Hari Libur &amp; Tanggal Merah
                   </h2>
                   <p className="mt-1 text-[11px] text-zinc-500">
-                    Pada tanggal libur, pengingat notifikasi, rekap otomatis
-                    Telegram, dan hitungan tidak hadir bulanan otomatis libur.
-                    Kalender HR berlaku Senin–Jumat. Tanggal yang telah berlalu terkunci.
+                    Pada tanggal libur, karyawan tetap bisa absen masuk/pulang
+                    (misal lembur atau tugas lapangan), namun rekap otomatis
+                    Telegram, pengingat Web Push, dan hitungan tidak hadir
+                    bulanan otomatis libur. Kalender HR berlaku Senin–Jumat.
+                    Tanggal yang telah berlalu terkunci.
                   </p>
                 </div>
 
-                <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
-                  <div className="space-y-1">
-                    <Label
-                      htmlFor="holiday-date"
-                      className="text-[11px] font-medium text-zinc-600"
-                    >
-                      Tanggal
-                    </Label>
-                    <Input
-                      id="holiday-date"
-                      type="date"
-                      min={calendarToday}
-                      value={newHolidayDate}
-                      onChange={(e) => setNewHolidayDate(e.target.value)}
-                      className="h-9 border-zinc-200 bg-white text-base sm:text-xs"
-                    />
-                  </div>
-                  <div className="flex-1 space-y-1">
-                    <Label
-                      htmlFor="holiday-name"
-                      className="text-[11px] font-medium text-zinc-600"
-                    >
-                      Keterangan Libur
-                    </Label>
-                    <Input
-                      id="holiday-name"
-                      type="text"
-                      value={newHolidayName}
-                      onChange={(e) => setNewHolidayName(e.target.value)}
-                      placeholder="Contoh: Hari Natal / Cuti Bersama"
-                      maxLength={80}
-                      className="h-9 border-zinc-200 bg-white text-base sm:text-xs"
-                    />
-                  </div>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    onClick={handleAddHoliday}
-                    className="h-9 shrink-0 border-zinc-200 text-xs font-semibold"
-                  >
-                    <Plus className="mr-1 h-3.5 w-3.5" />
-                    Tambah
-                  </Button>
+                <div className="space-y-2.5">
+                  <SettingToggleRow
+                    label="Aktifkan kalender Libur Nasional Indonesia otomatis"
+                    description="Mengikuti jadwal SKB 3 Menteri resmi (2026–2027) serta hari libur tetap & Paskah tahun lainnya."
+                    checked={useNationalHolidays}
+                    onCheckedChange={setUseNationalHolidays}
+                    checkedLabel="Aktif"
+                    uncheckedLabel="Nonaktif"
+                  />
+
+                  <SettingToggleRow
+                    label="Sertakan Cuti Bersama (SKB 3 Menteri)"
+                    description="Jika aktif, tanggal cuti bersama pemerintah ikut dihitung sebagai tanggal merah."
+                    checked={includeCutiBersama}
+                    disabled={!useNationalHolidays}
+                    onCheckedChange={setIncludeCutiBersama}
+                    checkedLabel="Aktif"
+                    uncheckedLabel="Nonaktif"
+                  />
                 </div>
 
-                {holidays.length === 0 ? (
-                  <p className="rounded-xl border border-dashed border-zinc-200 bg-zinc-50/50 py-5 text-center text-xs text-zinc-500">
-                    Belum ada hari libur khusus yang ditambahkan.
-                  </p>
-                ) : (
-                  <div className="divide-y divide-zinc-100 rounded-xl border border-zinc-200/80">
-                    {holidays.map((h) => (
-                      <div
-                        key={h.date}
-                        className="flex items-center justify-between gap-3 px-3 py-2 text-xs"
-                      >
-                        <div className="min-w-0">
-                          <p className="font-semibold text-zinc-900">
-                            {h.name}
-                          </p>
-                          <p className="text-[11px] text-zinc-500">
-                            {formatDateId(`${h.date}T12:00:00Z`, 'UTC')}
-                          </p>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => handleRemoveHoliday(h.date)}
-                          disabled={h.date < calendarToday}
-                          aria-label={`Hapus libur ${h.name}`}
-                          className="rounded-md p-1.5 text-zinc-400 hover:bg-red-50 hover:text-red-600 disabled:opacity-30"
+                {useNationalHolidays && (
+                  <div className="space-y-2 rounded-xl border border-zinc-200/80 bg-zinc-50/50 p-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs font-semibold text-zinc-900">
+                          Kalender Nasional {nationalCalendarYear}
+                        </span>
+                        <Badge
+                          variant="outline"
+                          className="border-zinc-200 bg-white text-[10px] font-medium text-zinc-600"
                         >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
+                          {hasFullSkbCalendarForYear(nationalCalendarYear)
+                            ? 'SKB 3 Menteri'
+                            : 'Libur Tetap & Paskah'}
+                        </Badge>
                       </div>
-                    ))}
+                      <div className="inline-flex items-center gap-1 rounded-lg border border-zinc-200 bg-white p-0.5">
+                        {[baseCalendarYear, baseCalendarYear + 1].map((yr) => (
+                          <button
+                            key={yr}
+                            type="button"
+                            onClick={() => setNationalCalendarYear(yr)}
+                            className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                              nationalCalendarYear === yr
+                                ? 'bg-[#18181B] text-white'
+                                : 'text-zinc-600 hover:bg-zinc-100'
+                            }`}
+                          >
+                            {yr}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="max-h-56 divide-y divide-zinc-100 overflow-y-auto rounded-lg border border-zinc-200/80 bg-white">
+                      {nationalHolidaysForYear.map((h) => {
+                        const isCustomOverride = customHolidayDates.has(h.date);
+                        const isExcluded = excludedHolidayDateSet.has(h.date);
+                        const isPast = calendarToday
+                          ? h.date < calendarToday
+                          : false;
+
+                        return (
+                          <div
+                            key={`${h.date}-${h.kind}`}
+                            className="flex items-center justify-between gap-2 px-3 py-2 text-xs"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span
+                                  className={`font-medium ${
+                                    isExcluded && !isCustomOverride
+                                      ? 'text-zinc-400 line-through'
+                                      : 'text-zinc-900'
+                                  }`}
+                                >
+                                  {h.name}
+                                </span>
+                                {isCustomOverride ? (
+                                  <Badge
+                                    variant="outline"
+                                    className="border-sky-200 bg-sky-50 text-[10px] font-medium text-sky-700"
+                                  >
+                                    Diatur Manual
+                                  </Badge>
+                                ) : isExcluded ? (
+                                  <Badge
+                                    variant="outline"
+                                    className="border-amber-200 bg-amber-50 text-[10px] font-medium text-amber-800"
+                                  >
+                                    Tetap Masuk
+                                  </Badge>
+                                ) : h.kind === 'cuti_bersama' ? (
+                                  <Badge
+                                    variant="outline"
+                                    className="border-zinc-200 bg-zinc-50 text-[10px] font-medium text-zinc-600"
+                                  >
+                                    Cuti Bersama
+                                  </Badge>
+                                ) : null}
+                              </div>
+                              <p className="text-[11px] text-zinc-500">
+                                {formatDateId(`${h.date}T12:00:00Z`, 'UTC')}
+                              </p>
+                            </div>
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              disabled={isPast || isCustomOverride}
+                              onClick={() =>
+                                handleToggleNationalHolidayExclusion(h.date)
+                              }
+                              className="h-7 shrink-0 border-zinc-200 bg-white px-2.5 text-[11px] font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-40"
+                            >
+                              {isExcluded ? 'Liburkan' : 'Tetap Masuk'}
+                            </Button>
+                          </div>
+                        );
+                      })}
+                    </div>
                   </div>
                 )}
+
+                <div className="space-y-3 border-t border-zinc-100 pt-3">
+                  <p className="text-xs font-semibold text-zinc-900">
+                    Hari Libur Tambahan / Khusus Kantor
+                  </p>
+                  <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+                    <div className="space-y-1">
+                      <Label
+                        htmlFor="holiday-date"
+                        className="text-[11px] font-medium text-zinc-600"
+                      >
+                        Tanggal
+                      </Label>
+                      <Input
+                        id="holiday-date"
+                        type="date"
+                        min={calendarToday}
+                        value={newHolidayDate}
+                        onChange={(e) => setNewHolidayDate(e.target.value)}
+                        className="h-9 border-zinc-200 bg-white text-base sm:text-xs"
+                      />
+                    </div>
+                    <div className="flex-1 space-y-1">
+                      <Label
+                        htmlFor="holiday-name"
+                        className="text-[11px] font-medium text-zinc-600"
+                      >
+                        Keterangan Libur
+                      </Label>
+                      <Input
+                        id="holiday-name"
+                        type="text"
+                        value={newHolidayName}
+                        onChange={(e) => setNewHolidayName(e.target.value)}
+                        placeholder="Contoh: Libur Daerah / Cuti Bersama Kantor"
+                        maxLength={80}
+                        className="h-9 border-zinc-200 bg-white text-base sm:text-xs"
+                      />
+                    </div>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={handleAddHoliday}
+                      className="h-9 shrink-0 border-zinc-200 text-xs font-semibold"
+                    >
+                      <Plus className="mr-1 h-3.5 w-3.5" />
+                      Tambah
+                    </Button>
+                  </div>
+
+                  {holidays.length === 0 ? (
+                    <p className="rounded-xl border border-dashed border-zinc-200 bg-zinc-50/50 py-4 text-center text-xs text-zinc-500">
+                      Belum ada hari libur khusus yang ditambahkan.
+                    </p>
+                  ) : (
+                    <div className="divide-y divide-zinc-100 rounded-xl border border-zinc-200/80">
+                      {holidays.map((h) => (
+                        <div
+                          key={h.date}
+                          className="flex items-center justify-between gap-3 px-3 py-2 text-xs"
+                        >
+                          <div className="min-w-0">
+                            <p className="font-semibold text-zinc-900">
+                              {h.name}
+                            </p>
+                            <p className="text-[11px] text-zinc-500">
+                              {formatDateId(`${h.date}T12:00:00Z`, 'UTC')}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveHoliday(h.date)}
+                            disabled={h.date < calendarToday}
+                            aria-label={`Hapus libur ${h.name}`}
+                            className="rounded-md p-1.5 text-zinc-400 hover:bg-red-50 hover:text-red-600 disabled:opacity-30"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
               </div>
             </div>
           )}

@@ -31,7 +31,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { SegmentedTabs } from '@/components/ui/segmented-tabs';
-import { Switch } from '@/components/ui/switch';
+import { SettingToggleRow, Switch } from '@/components/ui/switch';
 import {
   Table,
   TableBody,
@@ -184,6 +184,7 @@ export function TelegramManagerClient() {
   const [morningTime, setMorningTime] = useState('10:00');
   const [eveningEnabled, setEveningEnabled] = useState(true);
   const [eveningTime, setEveningTime] = useState('18:00');
+  const [skipIfNoAttendance, setSkipIfNoAttendance] = useState(true);
   const [morningTitle, setMorningTitle] = useState('REKAP ABSEN MASUK PAGI');
   const [eveningTitle, setEveningTitle] = useState('REKAP ABSENSI HARIAN');
   const [footerNote, setFooterNote] = useState('');
@@ -205,6 +206,7 @@ export function TelegramManagerClient() {
     setMorningTime(cfg.morningTime);
     setEveningEnabled(cfg.eveningEnabled);
     setEveningTime(cfg.eveningTime);
+    setSkipIfNoAttendance(cfg.skipIfNoAttendance ?? true);
     setMorningTitle(cfg.morningTitle);
     setEveningTitle(cfg.eveningTitle);
     setFooterNote(cfg.customFooterNote);
@@ -278,6 +280,7 @@ export function TelegramManagerClient() {
           morningTime,
           eveningEnabled,
           eveningTime,
+          skipIfNoAttendance,
           morningTitle,
           eveningTitle,
           customFooterNote: footerNote,
@@ -879,6 +882,22 @@ export function TelegramManagerClient() {
                   />
                 </div>
               </div>
+
+              <SettingToggleRow
+                label="Lewati kirim otomatis jika belum ada yang absen"
+                description="Jika 0 karyawan absen pada hari itu (misal libur mendadak), rekap otomatis tidak dikirim ke Telegram. Perintah /rekap & kirim manual tetap berfungsi."
+                checked={skipIfNoAttendance}
+                onCheckedChange={setSkipIfNoAttendance}
+                checkedLabel="Aktif"
+                uncheckedLabel="Nonaktif"
+              />
+
+              <p className="rounded-lg bg-zinc-50 px-3 py-2 text-[11px] leading-relaxed text-zinc-600">
+                Catatan: Rekap otomatis &amp; Web Push juga otomatis berhenti saat
+                Tanggal Merah (diatur di Pengaturan → Umum &amp; Jadwal) dan di
+                luar Hari Aktif, sementara karyawan tetap dapat absen di
+                aplikasi.
+              </p>
 
               <div className="space-y-1.5">
                 <Label

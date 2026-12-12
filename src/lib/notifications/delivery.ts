@@ -11,7 +11,7 @@ export interface DeliveryLedger {
 }
 
 interface DeliveryReport {
-  status: 'not_due' | 'no_targets' | 'error' | 'sent' | 'failed' | 'unknown' | 'in_progress' | 'mixed';
+  status: 'not_due' | 'no_targets' | 'skipped_no_attendance' | 'error' | 'sent' | 'failed' | 'unknown' | 'in_progress' | 'mixed';
   totalTargets: number;
   sent: number;
   alreadySent: number;
@@ -21,7 +21,9 @@ interface DeliveryReport {
   errors: number;
 }
 
-export function emptyReport(status: 'not_due' | 'no_targets' | 'error'): DeliveryReport {
+export function emptyReport(
+  status: 'not_due' | 'no_targets' | 'skipped_no_attendance' | 'error'
+): DeliveryReport {
   return {
     status, totalTargets: 0, sent: 0, alreadySent: 0, failed: 0, unknown: 0, inProgress: 0,
     errors: status === 'error' ? 1 : 0,

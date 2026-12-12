@@ -1855,3 +1855,148 @@ test('computeAttendanceTimeOverride without customNote generates a valid audit a
     assert.equal(result.isLate, false);
   }
 });
+
+import {
+  findEffectiveHolidayOnDate,
+  getIndonesianNationalHolidaysForYear,
+  hasFullSkbCalendarForYear,
+  resolveEffectiveHolidaysForMonth,
+} from '../src/lib/attendance/nationalHolidays';
+import { keepsElapsedDateExclusions } from '../src/lib/attendance/hrCalendar';
+import { evaluateTelegramSlotGate } from '../src/lib/telegram/scheduleConfig';
+
+test('Indonesian SKB 3 Menteri national holiday datasets cover 2026 & 2027 plus fallback years', () => {
+  assert.equal(hasFullSkbCalendarForYear(2026), true);
+  assert.equal(hasFullSkbCalendarForYear(2027), true);
+  assert.equal(hasFullSkbCalendarForYear(2028), false);
+
+  const nat2026 = getIndonesianNationalHolidaysForYear(2026, {
+    includeCutiBersama: false,
+  });
+  const all2026 = getIndonesianNationalHolidaysForYear(2026, {
+    includeCutiBersama: true,
+  });
+  assert.equal(nat2026.length, 17);
+  assert.equal(all2026.length, 25);
+  assert.ok(nat2026.some((h) => h.date === '2026-08-17'));
+  assert.ok(all2026.some((h) => h.date === '2026-12-24' && h.kind === 'cuti_bersama'));
+
+  const nat2027 = getIndonesianNationalHolidaysForYear(2027, {
+    includeCutiBersama: false,
+  });
+  const all2027 = getIndonesianNationalHolidaysForYear(2027, {
+    includeCutiBersama: true,
+  });
+  assert.equal(nat2027.length, 18);
+  assert.equal(all2027.length, 26);
+  assert.ok(nat2027.some((h) => h.date === '2027-03-10'));
+
+  const fallback2028 = getIndonesianNationalHolidaysForYear(2028, {
+    includeCutiBersama: true,
+  });
+  assert.ok(fallback2028.some((h) => h.date === '2028-01-01'));
+  assert.ok(fallback2028.some((h) => h.date === '2028-04-14')); // Good Friday 2028
+  assert.ok(fallback2028.some((h) => h.date === '2028-04-16')); // Easter Sunday 2028
+  assert.ok(fallback2028.some((h) => h.date === '2028-05-25')); // Ascension 2028
+  assert.ok(fallback2028.some((h) => h.date === '2028-08-17'));
+  assert.ok(fallback2028.some((h) => h.date === '2028-12-25'));
+});
+
+test('effective holiday resolution respects toggles, exclusions, and custom overrides', () => {
+  const basePolicy = {
+    holidays: [{ date: '2026-12-25', name: 'Libur Natal Kantor' }],
+    useNationalHolidays: true,
+    includeCutiBersama: false,
+    excludedNationalHolidayDates: ['2026-12-25', '2026-08-17'],
+  };
+
+  // Custom holiday always wins even if date is in excludedNationalHolidayDates
+  assert.deepEqual(findEffectiveHolidayOnDate('2026-12-25', basePolicy), {
+    date: '2026-12-25',
+    name: 'Libur Natal Kantor',
+    source: 'custom',
+  });
+  // Excluded national date is not a holiday
+  assert.equal(findEffectiveHolidayOnDate('2026-08-17', basePolicy), null);
+  // Cuti bersama excluded when includeCutiBersama is false
+  assert.equal(findEffectiveHolidayOnDate('2026-12-24', basePolicy), null);
+  // Cuti bersama included when includeCutiBersama is true
+  assert.deepEqual(
+    findEffectiveHolidayOnDate('2026-12-24', {
+      ...basePolicy,
+      includeCutiBersama: true,
+    }),
+    {
+      date: '2026-12-24',
+      name: 'Cuti Bersama Hari Raya Natal',
+      source: 'cuti_bersama',
+    }
+  );
+  // National toggle off keeps only custom holidays
+  const decNoNational = resolveEffectiveHolidaysForMonth('2026-12', {
+    ...basePolicy,
+    useNationalHolidays: false,
+    includeCutiBersama: true,
+  });
+  assert.deepEqual(decNoNational, [
+    { date: '2026-12-25', name: 'Libur Natal Kantor', source: 'custom' },
+  ]);
+});
+
+test('keepsElapsedDateExclusions protects past dates while allowing current and future edits', () => {
+  const today = '2026-12-12';
+  const past = '2026-08-17';
+  const future = '2026-12-25';
+  assert.equal(keepsElapsedDateExclusions([past], [past, future], today), true);
+  assert.equal(keepsElapsedDateExclusions([past, future], [past], today), true);
+  assert.equal(keepsElapsedDateExclusions([], [past], today), false);
+  assert.equal(keepsElapsedDateExclusions([past], [], today), false);
+});
+
+test('evaluateTelegramSlotGate enforces schedule, holidays, and zero-attendance skip', () => {
+  assert.deepEqual(
+    evaluateTelegramSlotGate({
+      isDue: false,
+      isHoliday: false,
+      skipIfNoAttendance: true,
+      attendanceCount: 5,
+    }),
+    { allow: false, reason: 'not_due' }
+  );
+  assert.deepEqual(
+    evaluateTelegramSlotGate({
+      isDue: true,
+      isHoliday: true,
+      skipIfNoAttendance: true,
+      attendanceCount: 3,
+    }),
+    { allow: false, reason: 'holiday' }
+  );
+  assert.deepEqual(
+    evaluateTelegramSlotGate({
+      isDue: true,
+      isHoliday: false,
+      skipIfNoAttendance: true,
+      attendanceCount: 0,
+    }),
+    { allow: false, reason: 'no_attendance' }
+  );
+  assert.deepEqual(
+    evaluateTelegramSlotGate({
+      isDue: true,
+      isHoliday: false,
+      skipIfNoAttendance: false,
+      attendanceCount: 0,
+    }),
+    { allow: true }
+  );
+  assert.deepEqual(
+    evaluateTelegramSlotGate({
+      isDue: true,
+      isHoliday: false,
+      skipIfNoAttendance: true,
+      attendanceCount: 1,
+    }),
+    { allow: true }
+  );
+});

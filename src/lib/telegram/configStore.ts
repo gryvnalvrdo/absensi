@@ -100,6 +100,10 @@ function normalizeConfig(
         ? raw.eveningEnabled
         : DEFAULT_TELEGRAM_CONFIG.eveningEnabled,
     eveningTime,
+    skipIfNoAttendance:
+      typeof raw?.skipIfNoAttendance === 'boolean'
+        ? raw.skipIfNoAttendance
+        : DEFAULT_TELEGRAM_CONFIG.skipIfNoAttendance,
     morningTitle:
       typeof raw?.morningTitle === 'string' && raw.morningTitle.trim()
         ? raw.morningTitle.trim().slice(0, 80)

@@ -27,6 +27,9 @@ export interface AttendancePolicyConfig {
   officeLocations: OfficeLocation[];
   geofenceExemptEmployeeIds: string[];
   holidays: OfficeHoliday[];
+  useNationalHolidays: boolean;
+  includeCutiBersama: boolean;
+  excludedNationalHolidayDates: string[];
   webPushEnabled: boolean;
   morningReminderTime: string;
   eveningReminderTime: string;
@@ -88,6 +91,9 @@ export const DEFAULT_ATTENDANCE_POLICY: AttendancePolicyConfig = {
   officeLocations: DEFAULT_OFFICE_LOCATIONS.map((o) => ({ ...o })),
   geofenceExemptEmployeeIds: [],
   holidays: [],
+  useNationalHolidays: true,
+  includeCutiBersama: false,
+  excludedNationalHolidayDates: [],
   webPushEnabled: true,
   morningReminderTime: '08:30',
   eveningReminderTime: '17:00',

@@ -1,6 +1,7 @@
+import { metric } from '@vercel/functions';
 import { apiError } from '@/lib/apiResponse';
 import { hasActualCheckIn, hasActualCheckOut } from '@/lib/attendance/dailyState';
-import { findHolidayOnDate } from '@/lib/attendance/policyConfig';
+import { findEffectiveHolidayOnDate } from '@/lib/attendance/nationalHolidays';
 import { loadAttendancePolicy } from '@/lib/attendance/policyStore';
 import { getTimezoneShortLabel } from '@/lib/date/timeHelper';
 import { dispatchRecipients, emptyReport } from '@/lib/notifications/delivery';
@@ -9,7 +10,12 @@ import { filterPushTargets, loadPushSubscribers, preparePushReminder } from '@/l
 import { createAdminSupabaseClient } from '@/lib/supabase/admin';
 import { buildDailyTelegramSummary, isValidSecretToken, sendTelegramMessage } from '@/lib/telegram/bot';
 import { getApprovedRecipientChatIds, loadTelegramConfig } from '@/lib/telegram/configStore';
-import { evaluateDynamicScheduleDue, isScheduleDayActive, parseTimeToMinutes } from '@/lib/telegram/scheduleConfig';
+import {
+  evaluateDynamicScheduleDue,
+  evaluateTelegramSlotGate,
+  isScheduleDayActive,
+  parseTimeToMinutes,
+} from '@/lib/telegram/scheduleConfig';
 
 type Period = 'morning' | 'evening';
 type Report = ReturnType<typeof emptyReport>;
@@ -48,11 +54,30 @@ async function loadPushAudience(date: string) {
   };
 }
 
+async function loadDailyAttendanceCount(date: string): Promise<number> {
+  const { count, error } = await createAdminSupabaseClient()
+    .from('attendance_logs')
+    .select('id', { count: 'exact', head: true })
+    .eq('attendance_date', date);
+  if (error || typeof count !== 'number') {
+    throw new Error('Attendance count unavailable');
+  }
+  return count;
+}
+
 async function handleDispatch(request: Request) {
   const token = request.headers.get('authorization')?.match(/^Bearer\s+(.+)$/i)?.[1]?.trim();
   if (!isValidSecretToken(token, process.env.CRON_SECRET)) {
     return apiError('Akses ditolak. Token jadwal tidak valid.', 401);
   }
+  const startedAt = performance.now();
+  let metricOutcome:
+    | 'sent'
+    | 'skipped_holiday'
+    | 'skipped_no_attendance'
+    | 'not_due'
+    | 'degraded'
+    | 'error' = 'not_due';
   try {
     const now = new Date();
     const [config, policy] = await Promise.all([
@@ -60,11 +85,26 @@ async function handleDispatch(request: Request) {
     ]);
     const due = evaluateDynamicScheduleDue(config, now);
     const date = due.todayStr;
-    const holiday = findHolidayOnDate(date, policy.holidays);
+    const holiday = findEffectiveHolidayOnDate(date, policy);
     const recipients = [...new Set(getApprovedRecipientChatIds(config))];
+    let dailyAttendanceCount: Promise<number> | undefined;
     function telegram(period: Period, isDue: boolean) {
       return runSlot(!holiday && isDue, async () => {
         if (!recipients.length) return emptyReport('no_targets');
+        const attendanceCount = config.skipIfNoAttendance
+          ? await (dailyAttendanceCount ??= loadDailyAttendanceCount(date))
+          : null;
+        const gate = evaluateTelegramSlotGate({
+          isDue,
+          isHoliday: Boolean(holiday),
+          skipIfNoAttendance: config.skipIfNoAttendance,
+          attendanceCount,
+        });
+        if (!gate.allow) {
+          return emptyReport(
+            gate.reason === 'no_attendance' ? 'skipped_no_attendance' : 'not_due'
+          );
+        }
         const { text, replyMarkup } = await buildDailyTelegramSummary(date, period, config);
         return dispatchRecipients(notificationLedger, date, `telegram_${period}`, recipients,
           id => id, id => sendTelegramMessage(id, text, { replyMarkup }));
@@ -101,16 +141,40 @@ async function handleDispatch(request: Request) {
     ]);
     const deliveries = { telegramMorning, telegramEvening, pushMorning, pushEvening };
     const degraded = Object.values(deliveries).some(r => r.errors || r.failed || r.unknown);
+    const skippedNoAttendance =
+      telegramMorning.status === 'skipped_no_attendance' ||
+      telegramEvening.status === 'skipped_no_attendance';
+    const anySent =
+      telegramMorning.sent + telegramEvening.sent + pushMorning.sent + pushEvening.sent > 0;
+    if (degraded) {
+      metricOutcome = 'degraded';
+    } else if (holiday) {
+      metricOutcome = 'skipped_holiday';
+    } else if (anySent) {
+      metricOutcome = 'sent';
+    } else if (skippedNoAttendance) {
+      metricOutcome = 'skipped_no_attendance';
+    } else {
+      metricOutcome = 'not_due';
+    }
     return Response.json({
       success: !degraded,
       data: {
-        date, ...(holiday ? { skippedHoliday: holiday.name } : {}),
+        date,
+        ...(holiday
+          ? { skippedHoliday: holiday.name, skippedHolidaySource: holiday.source }
+          : {}),
+        ...(skippedNoAttendance ? { skippedNoAttendance: true } : {}),
         morningSent: telegramMorning.sent, eveningSent: telegramEvening.sent,
         pushMorningSent: pushMorning.sent, pushEveningSent: pushEvening.sent, deliveries,
       },
     }, { status: degraded ? 503 : 200, headers: { 'Cache-Control': 'private, no-store' } });
   } catch {
+    metricOutcome = 'error';
     return apiError('Terjadi kesalahan saat menjalankan jadwal Telegram.', 500);
+  } finally {
+    metric('telegram.dispatch', 1, { outcome: metricOutcome });
+    metric('telegram.dispatch.duration_ms', performance.now() - startedAt);
   }
 }
 

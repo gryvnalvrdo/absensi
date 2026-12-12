@@ -146,6 +146,18 @@ function sanitizeHolidays(rawList: unknown): OfficeHoliday[] {
   );
 }
 
+function sanitizeExcludedDates(rawList: unknown): string[] {
+  if (!Array.isArray(rawList) || rawList.length === 0) {
+    return [];
+  }
+  const dates = new Set<string>();
+  for (let i = 0; i < rawList.length; i += 1) {
+    const date = normalizeDateOrNull(rawList[i]);
+    if (date) dates.add(date);
+  }
+  return Array.from(dates).sort((a, b) => a.localeCompare(b));
+}
+
 function normalizePolicy(
   raw: Partial<AttendancePolicyConfig> | null
 ): AttendancePolicyConfig {
@@ -214,6 +226,17 @@ function normalizePolicy(
     officeLocations: sanitizeOfficeLocations(raw?.officeLocations),
     geofenceExemptEmployeeIds,
     holidays: sanitizeHolidays(raw?.holidays),
+    useNationalHolidays:
+      typeof raw?.useNationalHolidays === 'boolean'
+        ? raw.useNationalHolidays
+        : DEFAULT_ATTENDANCE_POLICY.useNationalHolidays,
+    includeCutiBersama:
+      typeof raw?.includeCutiBersama === 'boolean'
+        ? raw.includeCutiBersama
+        : DEFAULT_ATTENDANCE_POLICY.includeCutiBersama,
+    excludedNationalHolidayDates: sanitizeExcludedDates(
+      raw?.excludedNationalHolidayDates
+    ),
     webPushEnabled:
       typeof raw?.webPushEnabled === 'boolean'
         ? raw.webPushEnabled
@@ -272,7 +295,8 @@ export async function loadAttendancePolicy(options?: {
         const text = await data.text();
         parsed = JSON.parse(text) as Partial<AttendancePolicyConfig>;
         if (options?.strictRead && (!parsed || typeof parsed !== 'object' ||
-            Array.isArray(parsed) || (parsed.holidays !== undefined && !Array.isArray(parsed.holidays)))) {
+            Array.isArray(parsed) || (parsed.holidays !== undefined && !Array.isArray(parsed.holidays)) ||
+            (parsed.excludedNationalHolidayDates !== undefined && !Array.isArray(parsed.excludedNationalHolidayDates)))) {
           throw new Error('Format kalender HR tidak valid.');
         }
       }

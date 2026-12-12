@@ -24,3 +24,14 @@ export function keepsElapsedHolidays(
   const next = elapsed(after);
   return old.size === next.size && [...old].every(([date, name]) => next.get(date) === name);
 }
+
+/** Ensures past-date holiday exclusions cannot be altered retroactively. */
+export function keepsElapsedDateExclusions(
+  before: string[],
+  after: string[],
+  today: string
+): boolean {
+  const oldSet = new Set(before.filter((d) => d < today));
+  const nextSet = new Set(after.filter((d) => d < today));
+  return oldSet.size === nextSet.size && [...oldSet].every((d) => nextSet.has(d));
+}

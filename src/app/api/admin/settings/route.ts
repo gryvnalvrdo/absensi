@@ -1,7 +1,10 @@
 import { after } from 'next/server';
 import { z } from 'zod';
 import { apiError, apiOk } from '@/lib/apiResponse';
-import { keepsElapsedHolidays } from '@/lib/attendance/hrCalendar';
+import {
+  keepsElapsedDateExclusions,
+  keepsElapsedHolidays,
+} from '@/lib/attendance/hrCalendar';
 import { parseClockToSeconds } from '@/lib/attendance/policyConfig';
 import {
   loadAttendancePolicy,
@@ -69,6 +72,15 @@ const updateSettingsSchema = z
       )
       .refine((list) => new Set(list.map((h) => h.date)).size === list.length,
         'Tanggal libur tidak boleh berulang.')
+      .optional(),
+    useNationalHolidays: z.boolean().optional(),
+    includeCutiBersama: z.boolean().optional(),
+    excludedNationalHolidayDates: z
+      .array(z.iso.date('Tanggal pengecualian libur tidak valid.'))
+      .refine(
+        (list) => new Set(list).size === list.length,
+        'Tanggal pengecualian libur tidak boleh berulang.'
+      )
       .optional(),
     webPushEnabled: z.boolean(),
     morningReminderTime: clockFieldSchema,
@@ -194,9 +206,39 @@ export async function PUT(request: Request) {
         return apiError('Maksimal 60 hari libur yang belum berlalu.', 400);
       }
     }
+    if (parsed.data.excludedNationalHolidayDates) {
+      if (
+        !keepsElapsedDateExclusions(
+          current.excludedNationalHolidayDates,
+          parsed.data.excludedNationalHolidayDates,
+          calendarToday
+        )
+      ) {
+        return apiError(
+          'Pengecualian hari libur sebelum hari ini tidak dapat diubah.',
+          409
+        );
+      }
+      if (
+        parsed.data.excludedNationalHolidayDates.filter((d) => d >= calendarToday)
+          .length > 60
+      ) {
+        return apiError(
+          'Maksimal 60 pengecualian hari libur yang belum berlalu.',
+          400
+        );
+      }
+    }
     const saved = await saveAttendancePolicy({
       ...parsed.data,
       holidays: parsed.data.holidays ?? current.holidays,
+      useNationalHolidays:
+        parsed.data.useNationalHolidays ?? current.useNationalHolidays,
+      includeCutiBersama:
+        parsed.data.includeCutiBersama ?? current.includeCutiBersama,
+      excludedNationalHolidayDates:
+        parsed.data.excludedNationalHolidayDates ??
+        current.excludedNationalHolidayDates,
       geofenceExemptEmployeeIds: current.geofenceExemptEmployeeIds,
       lastMorningPushDate: current.lastMorningPushDate,
       lastEveningPushDate: current.lastEveningPushDate,

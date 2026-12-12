@@ -7,6 +7,7 @@ import {
   type MonthlyEmployee,
   type MonthlyRecapResult,
 } from '@/lib/attendance/monthlyRecap';
+import { resolveEffectiveHolidaysForMonth } from '@/lib/attendance/nationalHolidays';
 import { loadAttendancePolicy } from '@/lib/attendance/policyStore';
 import { getLocalDateTimeParts } from '@/lib/date/timeHelper';
 import { normalizeIndonesianTimezone } from '@/lib/date/timezoneHelper';
@@ -93,7 +94,7 @@ export async function loadMonthlyRecapForAdmin(params?: {
     month,
     todayStr,
     officeLocations: policy.officeLocations,
-    holidays: policy.holidays,
+    holidays: resolveEffectiveHolidaysForMonth(month, policy),
     employees: employeesResult.data,
     monthLogs: monthLogsResult.data,
     historyLogs: (historyResult.data ?? []) as Array<{

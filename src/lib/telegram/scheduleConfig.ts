@@ -25,6 +25,7 @@ export interface TelegramBotConfig {
   morningTime: string;
   eveningEnabled: boolean;
   eveningTime: string;
+  skipIfNoAttendance: boolean;
   morningTitle: string;
   eveningTitle: string;
   includeYesterdayComparison: boolean;
@@ -146,6 +147,7 @@ export const DEFAULT_TELEGRAM_CONFIG: TelegramBotConfig = {
   morningTime: '10:00',
   eveningEnabled: true,
   eveningTime: '18:00',
+  skipIfNoAttendance: true,
   morningTitle: 'REKAP ABSEN MASUK PAGI',
   eveningTitle: 'REKAP ABSENSI HARIAN',
   includeYesterdayComparison: false,
@@ -246,4 +248,25 @@ export function evaluateDynamicScheduleDue(
     sendMorning,
     sendEvening,
   };
+}
+
+export type TelegramSlotSkipReason = 'not_due' | 'holiday' | 'no_attendance';
+
+/** Menentukan apakah slot kirim otomatis Telegram boleh dijalankan atau dilewati. */
+export function evaluateTelegramSlotGate(params: {
+  isDue: boolean;
+  isHoliday: boolean;
+  skipIfNoAttendance: boolean;
+  attendanceCount: number | null;
+}): { allow: boolean; reason?: TelegramSlotSkipReason } {
+  if (!params.isDue) {
+    return { allow: false, reason: 'not_due' };
+  }
+  if (params.isHoliday) {
+    return { allow: false, reason: 'holiday' };
+  }
+  if (params.skipIfNoAttendance && params.attendanceCount === 0) {
+    return { allow: false, reason: 'no_attendance' };
+  }
+  return { allow: true };
 }

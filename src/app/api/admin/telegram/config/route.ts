@@ -24,6 +24,7 @@ const updateConfigSchema = z.object({
   morningTime: timeFieldSchema,
   eveningEnabled: z.boolean(),
   eveningTime: timeFieldSchema,
+  skipIfNoAttendance: z.boolean().optional(),
   morningTitle: z
     .string()
     .trim()
@@ -138,6 +139,8 @@ export async function PUT(request: Request) {
     const updated = await saveTelegramConfig({
       ...current,
       ...parsed.data,
+      skipIfNoAttendance:
+        parsed.data.skipIfNoAttendance ?? current.skipIfNoAttendance,
       includeYesterdayComparison: false,
       lastMorningSentDate: nextMorningSent,
       lastEveningSentDate: nextEveningSent,

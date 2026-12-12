@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { dispatchRecipients, type DeliveryLedger, type ProviderOutcome } from '../src/lib/notifications/delivery';
+import { dispatchRecipients, emptyReport, type DeliveryLedger, type ProviderOutcome } from '../src/lib/notifications/delivery';
 import { isMissingConfigObject } from '../src/lib/notifications/storageObject';
 import { deliverPush } from '../src/lib/push/deliverPush';
 import { loadOrCreateVapid } from '../src/lib/push/vapidStore';
@@ -120,4 +120,13 @@ test('push rejection only prunes expired subscriptions by revision, never on a t
     assert.equal((await deliverPush(sub, reject(code), expire)).state, 'unknown');
   }
   assert.deepEqual(removals, [[sub.endpoint, sub.revision]]);
+});
+
+test('emptyReport skipped_no_attendance leaves errors, failed, and unknown at zero', () => {
+  const report = emptyReport('skipped_no_attendance');
+  assert.equal(report.status, 'skipped_no_attendance');
+  assert.equal(report.errors, 0);
+  assert.equal(report.failed, 0);
+  assert.equal(report.unknown, 0);
+  assert.equal(report.sent, 0);
 });

@@ -1,6 +1,6 @@
 import { apiError, apiOk } from '@/lib/apiResponse';
 import { getDailyCompletionStatus } from '@/lib/attendance/dailyState';
-import { findHolidayOnDate } from '@/lib/attendance/policyConfig';
+import { findEffectiveHolidayOnDate } from '@/lib/attendance/nationalHolidays';
 import { loadAttendancePolicy } from '@/lib/attendance/policyStore';
 import { recordedLateness } from '@/lib/attendance/recordedLateness';
 import { SIGNED_URL_TTL_SECONDS, STORAGE_BUCKET_NAME } from '@/lib/constants';
@@ -434,7 +434,7 @@ export async function GET(request: Request) {
         date: dateStr,
         todayDate,
         defaultTimezone,
-        holiday: findHolidayOnDate(dateStr, policy.holidays),
+        holiday: findEffectiveHolidayOnDate(dateStr, policy),
         selectedOffice: effectiveOfficeFilter,
         offices,
         stats,
