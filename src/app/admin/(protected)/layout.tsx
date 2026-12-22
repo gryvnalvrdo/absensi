@@ -7,7 +7,7 @@ import { AdminNav } from '@/features/admin/components/AdminNav';
 import { getAdminSessionOrNull } from '@/lib/security/authGuard';
 
 export const metadata: Metadata = {
-  title: 'Panel Admin Absensi',
+  title: 'Panel Admin Absensi GMM',
   robots: {
     index: false,
     follow: false,

@@ -78,7 +78,7 @@ export const DEFAULT_OFFICE_LOCATIONS: OfficeLocation[] = [
 ];
 
 export const DEFAULT_ATTENDANCE_POLICY: AttendancePolicyConfig = {
-  companyName: 'Absensi Karyawan',
+  companyName: 'Absensi GMM',
   enforceSchedule: true,
   lockCheckInWindow: false,
   lateAfterTime: '09:00',
@@ -99,7 +99,7 @@ export const DEFAULT_ATTENDANCE_POLICY: AttendancePolicyConfig = {
   eveningReminderTime: '17:00',
   lastMorningPushDate: null,
   lastEveningPushDate: null,
-  enforceSingleDevicePerDay: true,
+  enforceSingleDevicePerDay: false,
   photoRetentionDays: 90,
   updatedAt: '',
 };

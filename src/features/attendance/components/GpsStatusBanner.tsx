@@ -18,6 +18,7 @@ interface GpsStatusBannerProps {
   verifyingLocation?: boolean;
   verifyError?: string | null;
   requiresLocationVerification?: boolean;
+  isExemptEmployee?: boolean;
   onRefresh?: () => void;
 }
 
@@ -27,6 +28,7 @@ export function GpsStatusBanner({
   verifyingLocation = false,
   verifyError = null,
   requiresLocationVerification = true,
+  isExemptEmployee = false,
   onRefresh,
 }: GpsStatusBannerProps) {
   const handleRefresh = onRefresh ?? geo.refreshLocation;
@@ -130,7 +132,14 @@ export function GpsStatusBanner({
         : `${locationVerification.distanceMeters} m`
       : null;
 
-  if (locationVerification && !locationVerification.allowed) {
+  const effectiveExempt =
+    isExemptEmployee || Boolean(locationVerification?.exempt);
+
+  if (
+    locationVerification &&
+    !locationVerification.allowed &&
+    !effectiveExempt
+  ) {
     return (
       <div
         role="alert"
@@ -162,8 +171,9 @@ export function GpsStatusBanner({
                 </p>
               )}
             <p className="text-[11px] leading-relaxed text-red-800">
-              Pemilihan nama dan kamera disembunyikan sampai Anda berada di dalam
-              radius lokasi kantor.
+              {locationVerification.hasExemptLookup
+                ? 'Pemilihan nama reguler disembunyikan sampai Anda berada di dalam radius kantor. Karyawan dengan izin Bebas Lokasi dapat mencari namanya di bawah.'
+                : 'Pemilihan nama dan kamera disembunyikan sampai Anda berada di dalam radius lokasi kantor.'}
             </p>
             {accuracy !== null && (
               <p className="text-[11px] font-medium tabular-nums text-red-700">
@@ -190,8 +200,14 @@ export function GpsStatusBanner({
   return (
     <div className="flex items-center justify-between gap-3 rounded-2xl border border-zinc-200/80 bg-white px-3.5 py-3 shadow-[0_1px_2px_rgba(16,24,40,0.04)]">
       <div className="flex min-w-0 flex-1 items-start gap-2.5">
-        <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-emerald-50 text-emerald-700">
-          {matchedOfficeName ? (
+        <div
+          className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${
+            effectiveExempt && !matchedOfficeName
+              ? 'bg-sky-50 text-sky-700'
+              : 'bg-emerald-50 text-emerald-700'
+          }`}
+        >
+          {matchedOfficeName || effectiveExempt ? (
             <CheckCircle2 className="h-4 w-4" />
           ) : (
             <MapPin className="h-4 w-4" />
@@ -202,11 +218,18 @@ export function GpsStatusBanner({
             <p className="truncate font-semibold text-zinc-950">
               {matchedOfficeName
                 ? `${matchedOfficeName}${distText ? ` • ${distText}` : ''}`
-                : 'Lokasi GPS Terdeteksi'}
+                : effectiveExempt
+                  ? 'Bebas Lokasi Aktif'
+                  : 'Lokasi GPS Terdeteksi'}
             </p>
             {matchedOfficeName && (
               <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 ring-1 ring-emerald-200">
                 Dalam Area
+              </span>
+            )}
+            {effectiveExempt && (
+              <span className="rounded-full bg-sky-50 px-2 py-0.5 text-[10px] font-semibold text-sky-700 ring-1 ring-sky-200">
+                Bebas Lokasi
               </span>
             )}
           </div>

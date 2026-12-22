@@ -4,7 +4,6 @@ import { apiError, apiOk, getClientIp } from '@/lib/apiResponse';
 import {
   hasActualCheckIn,
   hasActualCheckOut,
-  isCheckOutOnlyLog,
 } from '@/lib/attendance/dailyState';
 import {
   loadAttendancePolicy,
@@ -23,11 +22,6 @@ import { isValidCoordinate } from '@/lib/geo/formatCoords';
 import { evaluateGeofence } from '@/lib/geo/geofence';
 import {
   attachDeviceCookie,
-  extractBoundDeviceToken,
-  hasOtherEmployeeDeviceConflict,
-  hasOtherEmployeePermanentDeviceConflict,
-  isSameDeviceToken,
-  matchesBoundDevice,
   normalizeClientDeviceHash,
   resolveOrCreateDeviceCookie,
 } from '@/lib/security/deviceBinding';
@@ -132,14 +126,13 @@ export async function POST(request: Request) {
   }
 
   const { cookieId, isNew } = resolveOrCreateDeviceCookie(request);
-  const existingCookieId = isNew ? null : cookieId;
 
   try {
     const adminClient = createAdminSupabaseClient();
     const [existingResult, settings, policy] = await Promise.all([
       adminClient
         .from('employees')
-        .select('id, full_name, position, is_active, pin_hash')
+        .select('id, full_name, position, is_active')
         .eq('id', parsed.data.employeeId)
         .maybeSingle(),
       fetchAppSettings(),
@@ -174,29 +167,11 @@ export async function POST(request: Request) {
       );
     }
 
-    // 2. Cek konflik perangkat (1 perangkat = 1 orang/hari) SEBELUM mendaftarkan anggota baru
-    const deviceUsedByOther = policy.enforceSingleDevicePerDay
-      ? await hasOtherEmployeeDeviceConflict(
-          adminClient,
-          dateStr,
-          existingResult.data?.id ?? null,
-          normalizedDeviceHash,
-          existingCookieId
-        )
-      : false;
-    if (deviceUsedByOther) {
-      return apiError(
-        'Perangkat ini sudah digunakan untuk absensi anggota lain hari ini. Satu perangkat hanya dapat digunakan oleh 1 anggota per hari untuk mencegah titip absen.',
-        403
-      );
-    }
-
     const employeeRecord = existingResult.data as {
       id: string;
       full_name: string;
       position: string;
       is_active: boolean;
-      pin_hash: string | null;
     } | null;
 
     if (!employeeRecord) {
@@ -209,43 +184,16 @@ export async function POST(request: Request) {
       return apiError('Anggota sedang dinonaktifkan oleh Admin.', 403, NO_STORE);
     }
 
-    if (
-      extractBoundDeviceToken(employeeRecord.pin_hash) &&
-      !matchesBoundDevice(
-        employeeRecord.pin_hash,
-        normalizedDeviceHash,
-        existingCookieId
-      )
-    ) {
-      return apiError(
-        'Nama ini sudah terhubung dengan perangkat lain. Jika Anda ganti HP/browser, hubungi Admin untuk reset perangkat.',
-        403,
-        NO_STORE
-      );
-    }
-
-    if (
-      await hasOtherEmployeePermanentDeviceConflict(
-        adminClient,
-        employeeRecord.id,
-        normalizedDeviceHash,
-        existingCookieId
-      )
-    ) {
-      return apiError(
-        'Perangkat ini sudah terhubung dengan akun karyawan lain. Satu perangkat hanya dapat digunakan oleh 1 karyawan.',
-        403,
-        NO_STORE
-      );
-    }
-
-    // 3. Validasi geofencing lokasi kantor di server untuk seluruh anggota
+    // 2. Validasi geofencing lokasi kantor di server (kecuali anggota Bebas Lokasi)
+    const isExemptEmployee = policy.geofenceExemptEmployeeIds.includes(
+      employeeRecord.id
+    );
     const geoEval = evaluateGeofence({
       latitude: parsed.data.latitude,
       longitude: parsed.data.longitude,
       gpsAccuracy: parsed.data.gpsAccuracy,
       policy: toPublicGeofencePolicy(policy),
-      isExempt: false,
+      isExempt: isExemptEmployee,
     });
     if (!geoEval.allowed) {
       return apiError(
@@ -275,41 +223,6 @@ export async function POST(request: Request) {
 
     if (parsed.data.actionType === 'check_out' && hasActualCheckOut(todayLog)) {
       return apiError('Anda sudah melakukan absen pulang hari ini.', 409);
-    }
-
-    if (
-      policy.enforceSingleDevicePerDay &&
-      parsed.data.actionType === 'check_out' &&
-      hasActualCheckIn(todayLog) &&
-      todayLog?.check_in_device_hash &&
-      !isSameDeviceToken(
-        todayLog.check_in_device_hash,
-        normalizedDeviceHash,
-        existingCookieId
-      )
-    ) {
-      return apiError(
-        'Absen pulang ditolak. Anda harus absen pulang menggunakan perangkat dan browser yang sama dengan saat absen masuk hari ini.',
-        403
-      );
-    }
-
-    if (
-      policy.enforceSingleDevicePerDay &&
-      parsed.data.actionType === 'check_in' &&
-      todayLog &&
-      isCheckOutOnlyLog(todayLog) &&
-      todayLog.check_out_device_hash &&
-      !isSameDeviceToken(
-        todayLog.check_out_device_hash,
-        normalizedDeviceHash,
-        existingCookieId
-      )
-    ) {
-      return apiError(
-        'Absen masuk ditolak. Anda harus menggunakan perangkat dan browser yang sama dengan saat absen pulang hari ini.',
-        403
-      );
     }
 
     const needsPosition = isEmployeePositionUnset(
@@ -421,10 +334,10 @@ export async function POST(request: Request) {
       id: employeeRecord.id,
       full_name: effectiveFullName,
       position: effectivePosition,
-      geofence_exempt: false,
+      geofence_exempt: isExemptEmployee,
       needs_position: false,
       needs_full_name: false,
-      bound_device: Boolean(extractBoundDeviceToken(employeeRecord.pin_hash)),
+      bound_device: false,
       bound_to_other_device: false,
     };
 

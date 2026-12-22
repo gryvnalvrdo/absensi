@@ -11,9 +11,6 @@ import { loadAttendancePolicy } from '@/lib/attendance/policyStore';
 import { RATE_LIMIT_WINDOW_MS } from '@/lib/constants';
 import {
   attachDeviceCookie,
-  extractBoundDeviceToken,
-  findEmployeeBoundToDevice,
-  normalizeClientDeviceHash,
   resolveOrCreateDeviceCookie,
 } from '@/lib/security/deviceBinding';
 import { isSameOriginRequest } from '@/lib/security/originCheck';
@@ -47,20 +44,18 @@ function toEmployeeLookupPublic(
     id: string;
     full_name: string;
     position: string;
-    pin_hash: string | null;
   },
-  isOwner: boolean,
-  isBoundOther: boolean
+  isGeofenceExempt = false
 ): EmployeePublic {
   return {
     id: row.id,
     full_name: row.full_name,
     position: row.position,
-    geofence_exempt: false,
+    geofence_exempt: isGeofenceExempt,
     needs_position: isEmployeePositionUnset(row.position),
     needs_full_name: needsEmployeeFullNameInput(row.full_name, row.position),
-    bound_device: isOwner,
-    bound_to_other_device: isBoundOther,
+    bound_device: false,
+    bound_to_other_device: false,
   };
 }
 
@@ -118,69 +113,51 @@ export async function POST(request: Request) {
     const [policy] = await Promise.all([loadAttendancePolicy()]);
     const { cookieId, isNew } = resolveOrCreateDeviceCookie(request);
     const existingCookieId = isNew ? null : cookieId;
-    const clientHash = normalizeClientDeviceHash(parsed.data.deviceHash);
-
-    if (policy.enforceGeofence) {
-      const validLocation = verifyLocationToken(
-        parsed.data.locationToken,
-        hashCookieForProof(existingCookieId)
+    const exemptIds = policy.geofenceExemptEmployeeIds;
+    const exemptSet = new Set(exemptIds);
+    const hasValidLocation =
+      !policy.enforceGeofence ||
+      Boolean(
+        verifyLocationToken(
+          parsed.data.locationToken,
+          hashCookieForProof(existingCookieId)
+        )
       );
-      if (!validLocation) {
-        return apiError(
-          'Verifikasi lokasi di area kantor diperlukan sebelum mencari nama.',
-          403,
-          NO_STORE
-        );
-      }
+
+    if (!hasValidLocation && exemptIds.length === 0) {
+      return apiError(
+        'Verifikasi lokasi di area kantor diperlukan sebelum mencari nama.',
+        403,
+        NO_STORE
+      );
     }
 
     const adminClient = createAdminSupabaseClient();
-    const boundEmployee = await findEmployeeBoundToDevice(
-      adminClient,
-      clientHash,
-      existingCookieId
-    );
-    if (boundEmployee) {
-      const res = apiOk(
-        {
-          employees: [toEmployeeLookupPublic(boundEmployee, true, false)],
-          deviceAlreadyBound: true,
-        },
-        200,
-        NO_STORE
-      );
-      return isNew ? attachDeviceCookie(res, cookieId) : res;
-    }
-
     const escaped = escapeIlikePattern(cleanQuery);
-    const { data, error } = await adminClient
+    let employeeQuery = adminClient
       .from('employees')
-      .select('id, full_name, position, pin_hash')
+      .select('id, full_name, position')
       .eq('is_active', true)
-      .or('pin_hash.is.null,pin_hash.not.like.dev:%')
-      .ilike('full_name', `%${escaped}%`)
+      .ilike('full_name', `%${escaped}%`);
+    if (!hasValidLocation) {
+      employeeQuery = employeeQuery.in('id', exemptIds);
+    }
+    const { data, error } = await employeeQuery
       .order('full_name', { ascending: true })
-      .limit(10);
+      .limit(5);
 
     if (error) {
       return apiError('Gagal mencari data karyawan.', 500, NO_STORE);
     }
 
-    const employees: EmployeePublic[] = (data ?? [])
-      .filter((row) => {
-        const typed = row as { pin_hash: string | null };
-        return !extractBoundDeviceToken(typed.pin_hash);
-      })
-      .slice(0, 3)
-      .map((row) => {
-        const typed = row as {
-          id: string;
-          full_name: string;
-          position: string;
-          pin_hash: string | null;
-        };
-        return toEmployeeLookupPublic(typed, false, false);
-      });
+    const employees: EmployeePublic[] = (data ?? []).map((row) => {
+      const typed = row as {
+        id: string;
+        full_name: string;
+        position: string;
+      };
+      return toEmployeeLookupPublic(typed, exemptSet.has(typed.id));
+    });
 
     const res = apiOk(
       {

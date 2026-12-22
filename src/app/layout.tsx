@@ -16,9 +16,9 @@ const resolvedMetadataOrigin =
 
 export const metadata: Metadata = {
   metadataBase: new URL(resolvedMetadataOrigin),
-  title: 'Absensi Live — Kamera & Geofencing',
+  title: 'Absensi GMM — Kamera & Geofencing',
   description:
-    'Aplikasi web absensi masuk dan absen pulang dengan verifikasi kamera live dan lokasi GPS.',
+    'Aplikasi web absensi masuk dan absen pulang GMM dengan verifikasi kamera live dan lokasi GPS.',
   manifest: '/manifest.json',
   icons: {
     icon: [
@@ -29,9 +29,9 @@ export const metadata: Metadata = {
     shortcut: ['/icon.png'],
   },
   openGraph: {
-    title: 'Absensi Live — Kamera & Geofencing',
+    title: 'Absensi GMM — Kamera & Geofencing',
     description:
-      'Aplikasi web absensi masuk dan absen pulang dengan verifikasi kamera live dan lokasi GPS.',
+      'Aplikasi web absensi masuk dan absen pulang GMM dengan verifikasi kamera live dan lokasi GPS.',
     type: 'website',
     locale: 'id_ID',
     images: [
@@ -39,21 +39,21 @@ export const metadata: Metadata = {
         url: '/brand-logo.png',
         width: 512,
         height: 512,
-        alt: 'Logo Absensi Live',
+        alt: 'Logo GMM',
       },
     ],
   },
   twitter: {
     card: 'summary',
-    title: 'Absensi Live — Kamera & Geofencing',
+    title: 'Absensi GMM — Kamera & Geofencing',
     description:
-      'Aplikasi web absensi masuk dan absen pulang dengan verifikasi kamera live dan lokasi GPS.',
+      'Aplikasi web absensi masuk dan absen pulang GMM dengan verifikasi kamera live dan lokasi GPS.',
     images: ['/brand-logo.png'],
   },
   appleWebApp: {
     capable: true,
     statusBarStyle: 'default',
-    title: 'Absensi Live',
+    title: 'Absensi GMM',
   },
 };
 

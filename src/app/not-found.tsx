@@ -19,7 +19,7 @@ export default function NotFound() {
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
             src="/brand-logo.png"
-            alt=""
+            alt="Logo GMM"
             className="h-full w-full object-contain"
           />
         </div>

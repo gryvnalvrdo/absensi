@@ -753,6 +753,7 @@ import {
 } from '../src/lib/attendance/monthlyRecap';
 import {
   countWorkingDaysInMonth,
+  DEFAULT_ATTENDANCE_POLICY,
   DEFAULT_OFFICE_LOCATIONS,
   findHolidayOnDate,
 } from '../src/lib/attendance/policyConfig';
@@ -823,6 +824,21 @@ test('evaluateGeofence verifies 2 office locations, accuracy limit, and exempt e
   });
   assert.equal(exemptRes.allowed, true);
   assert.equal(exemptRes.exempt, true);
+  assert.equal(exemptRes.matchedOffice, null);
+
+  // Karyawan Bebas Lokasi tetap mencatat kantor bila berada di dalam radius
+  const exemptInOffice = evaluateGeofence({
+    latitude: 1.18442,
+    longitude: 124.57381,
+    gpsAccuracy: 8,
+    policy: geoPolicy,
+    isExempt: true,
+  });
+  assert.equal(exemptInOffice.allowed, true);
+  assert.equal(exemptInOffice.exempt, true);
+  assert.equal(exemptInOffice.matchedOffice?.name, 'Kantor Amurang');
+
+  assert.equal(DEFAULT_ATTENDANCE_POLICY.companyName, 'Absensi GMM');
 });
 
 test('parseGoogleMapsCoords extracts lat/lng from URLs and raw text', () => {

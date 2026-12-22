@@ -1,7 +1,7 @@
 {
-  "name": "Absensi Live Kamera & Geofencing",
-  "short_name": "Absensi Live",
-  "description": "Aplikasi web absensi masuk dan absen pulang dengan kamera live dan validasi GPS.",
+  "name": "Absensi GMM",
+  "short_name": "Absensi GMM",
+  "description": "Aplikasi web absensi masuk dan absen pulang GMM dengan kamera live dan validasi GPS.",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#F8F9FA",

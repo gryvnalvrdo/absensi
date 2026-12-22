@@ -656,7 +656,7 @@ export function TelegramManagerClient() {
             <div className="divide-y divide-zinc-100 md:hidden">
               {recipients.length === 0 ? (
                 <div className="px-4 py-8 text-center text-sm text-zinc-400">
-                  Belum ada Chat ID masuk. Minta rekan chat ke @AbsenMMPP_Bot.
+                  Belum ada Chat ID masuk. Minta rekan chat ke bot Telegram absensi GMM.
                 </div>
               ) : (
                 recipients.map((rec) => (
@@ -717,7 +717,7 @@ export function TelegramManagerClient() {
                         colSpan={4}
                         className="py-8 text-center text-sm text-zinc-400"
                       >
-                        Belum ada Chat ID masuk. Minta rekan chat ke @AbsenMMPP_Bot.
+                        Belum ada Chat ID masuk. Minta rekan chat ke bot Telegram absensi GMM.
                       </TableCell>
                     </TableRow>
                   ) : (

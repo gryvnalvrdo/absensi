@@ -1,6 +1,6 @@
 self.addEventListener('push', (event) => {
   let payload = {
-    title: 'Pengingat Absensi',
+    title: 'Pengingat Absensi GMM',
     body: 'Jangan lupa melakukan absensi hari ini.',
     url: '/',
     tag: 'absensi-reminder',

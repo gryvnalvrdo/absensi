@@ -48,13 +48,7 @@ import { reverseGeocodeLocation } from '@/lib/geo/reverseGeocode';
 import { broadcastAttendanceChange } from '@/lib/realtime/broadcast';
 import {
   buildStoredDeviceToken,
-  extractBoundDeviceToken,
-  formatBoundDeviceToken,
   getDeviceCookieFromRequest,
-  hasOtherEmployeeDeviceConflict,
-  hasOtherEmployeePermanentDeviceConflict,
-  isSameDeviceToken,
-  matchesBoundDevice,
   normalizeClientDeviceHash,
 } from '@/lib/security/deviceBinding';
 import { validateUploadedImage } from '@/lib/security/imageValidator';
@@ -368,7 +362,7 @@ export async function POST(request: Request) {
     const [employeeResult, settings, policy] = await Promise.all([
       adminClient
         .from('employees')
-        .select('id, full_name, position, is_active, pin_hash')
+        .select('id, full_name, position, is_active')
         .eq('id', employeeId)
         .maybeSingle(),
       fetchAppSettings(),
@@ -381,34 +375,6 @@ export async function POST(request: Request) {
 
     if (!employeeResult.data.is_active) {
       return apiError('Anggota sedang dinonaktifkan oleh Admin.', 403, NO_STORE);
-    }
-
-    const dbPinHash =
-      (employeeResult.data as { pin_hash?: string | null }).pin_hash ?? null;
-    if (
-      extractBoundDeviceToken(dbPinHash) &&
-      !matchesBoundDevice(dbPinHash, normalizedDeviceHash, cookieId)
-    ) {
-      return apiError(
-        'Nama ini sudah terhubung dengan perangkat lain. Jika Anda ganti HP/browser, hubungi Admin untuk reset perangkat.',
-        403,
-        NO_STORE
-      );
-    }
-
-    if (
-      await hasOtherEmployeePermanentDeviceConflict(
-        adminClient,
-        employeeId,
-        normalizedDeviceHash,
-        cookieId
-      )
-    ) {
-      return apiError(
-        'Perangkat ini sudah terhubung dengan akun karyawan lain. Satu perangkat hanya dapat digunakan oleh 1 karyawan.',
-        403,
-        NO_STORE
-      );
     }
 
     const dbFullName = employeeResult.data.full_name as string;
@@ -477,13 +443,16 @@ export async function POST(request: Request) {
       );
     }
 
-    // 3b. Validasi geofencing lokasi kantor di server untuk seluruh anggota
+    // 3b. Validasi geofencing lokasi kantor di server (kecuali anggota Bebas Lokasi)
+    const isExemptEmployee = policy.geofenceExemptEmployeeIds.includes(
+      employeeId
+    );
     const geoEval = evaluateGeofence({
       latitude,
       longitude,
       gpsAccuracy,
       policy: toPublicGeofencePolicy(policy),
-      isExempt: false,
+      isExempt: isExemptEmployee,
     });
     if (!geoEval.allowed) {
       return apiError(
@@ -515,28 +484,13 @@ export async function POST(request: Request) {
     }
 
     if (
+      !isExemptEmployee &&
       policy.enforceGeofence &&
       gpsAccuracy !== undefined &&
       gpsAccuracy <= 1
     ) {
       anomalyMessages.push(
         `${phaseTag} Akurasi GPS terlalu persis (≤1m, perlu verifikasi foto)`
-      );
-    }
-
-    const deviceUsedByOther = policy.enforceSingleDevicePerDay
-      ? await hasOtherEmployeeDeviceConflict(
-          adminClient,
-          dateStr,
-          employeeId,
-          normalizedDeviceHash,
-          cookieId
-        )
-      : false;
-    if (deviceUsedByOther) {
-      return apiError(
-        'Perangkat ini sudah digunakan untuk absensi anggota lain hari ini. Satu perangkat hanya dapat digunakan oleh 1 anggota per hari untuk mencegah titip absen.',
-        403
       );
     }
 
@@ -559,10 +513,10 @@ export async function POST(request: Request) {
       id: employeeResult.data.id as string,
       full_name: dbFullName,
       position: dbPosition,
-      geofence_exempt: false,
+      geofence_exempt: isExemptEmployee,
       needs_position: needsPosition,
       needs_full_name: needsFullName,
-      bound_device: Boolean(extractBoundDeviceToken(dbPinHash)),
+      bound_device: false,
       bound_to_other_device: false,
     };
 
@@ -570,16 +524,7 @@ export async function POST(request: Request) {
       const updates: {
         full_name?: string;
         position?: string;
-        pin_hash?: string;
       } = { ...profileUpdates };
-
-      const shouldBindInitial = !extractBoundDeviceToken(dbPinHash);
-      const shouldRefreshBinding =
-        !shouldBindInitial &&
-        matchesBoundDevice(dbPinHash, normalizedDeviceHash, cookieId);
-      if (shouldBindInitial || shouldRefreshBinding) {
-        updates.pin_hash = formatBoundDeviceToken(storedDeviceToken);
-      }
 
       if (Object.keys(updates).length === 0) {
         return employeePublic;
@@ -593,61 +538,53 @@ export async function POST(request: Request) {
         if (profileUpdates.position !== undefined) {
           query = query.eq('position', dbPosition);
         }
-        if (shouldBindInitial) {
-          query =
-            dbPinHash === null
-              ? query.is('pin_hash', null)
-              : query.eq('pin_hash', dbPinHash);
-        }
 
         const { data: updatedEmp, error: updateEmpErr } = await query
-          .select('id, full_name, position, pin_hash')
+          .select('id, full_name, position')
           .maybeSingle();
 
         if (updateEmpErr) {
-          console.error('Update employee self-input/device binding error:', updateEmpErr);
+          console.error('Update employee self-input error:', updateEmpErr);
           return employeePublic;
         }
 
         if (updatedEmp) {
           const nextName = updatedEmp.full_name as string;
           const nextPos = updatedEmp.position as string;
-          const nextPin = (updatedEmp as { pin_hash?: string | null }).pin_hash;
           return {
             id: updatedEmp.id as string,
             full_name: nextName,
             position: nextPos,
-            geofence_exempt: false,
+            geofence_exempt: isExemptEmployee,
             needs_position: isEmployeePositionUnset(nextPos),
             needs_full_name: needsEmployeeFullNameInput(nextName, nextPos),
-            bound_device: Boolean(extractBoundDeviceToken(nextPin)),
+            bound_device: false,
             bound_to_other_device: false,
           };
         }
 
         const { data: freshEmp } = await adminClient
           .from('employees')
-          .select('id, full_name, position, pin_hash')
+          .select('id, full_name, position')
           .eq('id', employeeId)
           .maybeSingle();
 
         if (freshEmp) {
           const nextName = freshEmp.full_name as string;
           const nextPos = freshEmp.position as string;
-          const nextPin = (freshEmp as { pin_hash?: string | null }).pin_hash;
           return {
             id: freshEmp.id as string,
             full_name: nextName,
             position: nextPos,
-            geofence_exempt: false,
+            geofence_exempt: isExemptEmployee,
             needs_position: isEmployeePositionUnset(nextPos),
             needs_full_name: needsEmployeeFullNameInput(nextName, nextPos),
-            bound_device: Boolean(extractBoundDeviceToken(nextPin)),
+            bound_device: false,
             bound_to_other_device: false,
           };
         }
       } catch (profileErr) {
-        console.error('Unexpected employee self-input/device binding error:', profileErr);
+        console.error('Unexpected employee self-input error:', profileErr);
       }
 
       return employeePublic;
@@ -664,23 +601,6 @@ export async function POST(request: Request) {
     if (actionType === 'check_in') {
       if (hasActualCheckIn(existingLog)) {
         return apiError('Anda sudah melakukan absen masuk hari ini.', 409);
-      }
-
-      if (
-        policy.enforceSingleDevicePerDay &&
-        existingLog &&
-        isCheckOutOnlyLog(existingLog) &&
-        existingLog.check_out_device_hash &&
-        !isSameDeviceToken(
-          existingLog.check_out_device_hash,
-          normalizedDeviceHash,
-          cookieId
-        )
-      ) {
-        return apiError(
-          'Absen masuk ditolak. Anda harus menggunakan perangkat dan browser yang sama dengan saat absen pulang hari ini.',
-          403
-        );
       }
 
       const photoPath = `${dateStr}/${employeeId}/check-in-${Date.now()}.${imageValidation.extension}`;
@@ -839,21 +759,6 @@ export async function POST(request: Request) {
     // 5B. Cabang ABSEN PULANG
     if (hasActualCheckOut(existingLog)) {
       return apiError('Anda sudah melakukan absen pulang hari ini.', 409);
-    }
-
-    if (
-      policy.enforceSingleDevicePerDay &&
-      existingLog?.check_in_device_hash &&
-      !isSameDeviceToken(
-        existingLog.check_in_device_hash,
-        normalizedDeviceHash,
-        cookieId
-      )
-    ) {
-      return apiError(
-        'Absen pulang ditolak. Anda harus absen pulang menggunakan perangkat dan browser yang sama dengan saat absen masuk hari ini.',
-        403
-      );
     }
 
     const checkOutPhotoPath = `${dateStr}/${employeeId}/check-out-${Date.now()}.${imageValidation.extension}`;

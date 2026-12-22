@@ -13,6 +13,7 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { SettingToggleRow } from '@/components/ui/switch';
 import type { ApiResponse, EmployeeAdmin } from '@/types/attendance';
 
 interface EmployeeFormModalProps {
@@ -36,6 +37,9 @@ function EmployeeFormBody({
   const [requiredStartDate, setRequiredStartDate] = useState(
     editingEmployee?.required_start_date ?? ''
   );
+  const [geofenceExempt, setGeofenceExempt] = useState(
+    Boolean(editingEmployee?.geofence_exempt)
+  );
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -53,6 +57,7 @@ function EmployeeFormBody({
           fullName: fullName.trim(),
           position: position.trim(),
           requiredStartDate: requiredStartDate || null,
+          geofenceExempt,
         }),
       });
 
@@ -112,6 +117,15 @@ function EmployeeFormBody({
             'Belum ditetapkan. Ketidakhadiran tidak dihitung sampai HR mengisi tanggal.'}
         </p>
       </div>
+
+      <SettingToggleRow
+        label="Bebas Lokasi Kantor"
+        description="Izinkan anggota ini absen dari mana saja tanpa batas radius kantor."
+        checked={geofenceExempt}
+        onCheckedChange={setGeofenceExempt}
+        checkedLabel="Bebas"
+        uncheckedLabel="Area Kantor"
+      />
 
       {error && (
         <p className="rounded-lg border border-red-200 bg-red-50 p-2.5 text-xs text-red-900">

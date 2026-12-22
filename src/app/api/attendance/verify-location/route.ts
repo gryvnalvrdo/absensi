@@ -87,6 +87,8 @@ export async function POST(request: Request) {
     ]);
 
     const { cookieId, isNew } = resolveOrCreateDeviceCookie(request);
+    const exemptIds = policy.geofenceExemptEmployeeIds;
+
     const geoEval = evaluateGeofence({
       latitude: parsed.data.latitude,
       longitude: parsed.data.longitude,
@@ -114,19 +116,21 @@ export async function POST(request: Request) {
         })
       : null;
 
-    let unclaimedCount: number | null = null;
-    if (geoEval.allowed) {
+    let hasExemptLookup = false;
+    if (!geoEval.allowed && exemptIds.length > 0) {
       const adminClient = createAdminSupabaseClient();
       const { count } = await adminClient
         .from('employees')
         .select('id', { count: 'exact', head: true })
         .eq('is_active', true)
-        .or('pin_hash.is.null,pin_hash.not.like.dev:%');
-      unclaimedCount = typeof count === 'number' ? count : null;
+        .in('id', exemptIds);
+      hasExemptLookup = (count ?? 0) > 0;
     }
 
     const payload: LocationVerificationResult = {
       allowed: geoEval.allowed,
+      exempt: false,
+      hasExemptLookup,
       officeName: geoEval.matchedOffice?.name ?? null,
       nearestOfficeName: geoEval.nearestOffice?.name ?? null,
       distanceMeters: geoEval.distanceMeters,
@@ -136,7 +140,7 @@ export async function POST(request: Request) {
       timezone,
       locationToken,
       expiresAt: locationToken ? new Date(expiresAtMs).toISOString() : null,
-      unclaimedCount,
+      unclaimedCount: null,
     };
 
     const res = apiOk(payload, 200, NO_STORE);

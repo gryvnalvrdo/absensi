@@ -55,12 +55,12 @@ export default function PrivateAdminLoginPage() {
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src="/brand-logo.png"
-              alt="Logo Absensi"
+              alt="Logo GMM"
               className="h-full w-full object-contain"
             />
           </div>
           <h1 className="text-lg leading-snug font-bold text-zinc-950">
-            Login Admin
+            Login Admin GMM
           </h1>
         </CardHeader>
 

@@ -67,6 +67,8 @@ export interface PublicOfficeSettings {
 
 export interface LocationVerificationResult {
   allowed: boolean;
+  exempt?: boolean;
+  hasExemptLookup?: boolean;
   officeName: string | null;
   nearestOfficeName: string | null;
   distanceMeters: number | null;

@@ -59,12 +59,12 @@ export function AdminNav({ adminName }: { adminName: string }) {
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src="/brand-logo.png"
-              alt="Logo Absensi"
+              alt="Logo GMM"
               className="h-8 w-8 shrink-0 object-contain"
             />
             <div className="min-w-0">
               <p className="truncate text-sm font-bold tracking-tight text-zinc-950">
-                Absensi
+                Absensi GMM
               </p>
               <p className="truncate text-[11px] font-medium text-zinc-400">
                 Internal
@@ -185,11 +185,11 @@ export function AdminNav({ adminName }: { adminName: string }) {
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src="/brand-logo.png"
-              alt="Logo Absensi"
+              alt="Logo GMM"
               className="h-7 w-7 shrink-0 object-contain"
             />
             <span className="text-sm font-bold tracking-tight text-zinc-950">
-              Absensi
+              Absensi GMM
             </span>
           </Link>
 

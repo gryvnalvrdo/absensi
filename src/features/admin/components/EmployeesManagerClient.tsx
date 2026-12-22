@@ -3,10 +3,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Loader2,
+  MapPin,
   Pencil,
   Plus,
   Search,
-  Smartphone,
   Trash2,
   UserCheck,
   UserX,
@@ -35,7 +35,6 @@ import {
 import { EmployeeFormModal } from '@/features/admin/components/EmployeeFormModal';
 import { useRealtimeAttendance } from '@/features/admin/hooks/useRealtimeAttendance';
 import {
-  formatEmployeePositionLabel,
   isEmployeePositionUnset,
   needsEmployeeFullNameInput,
 } from '@/lib/attendance/personName';
@@ -55,10 +54,6 @@ export function EmployeesManagerClient() {
   const [deleteTarget, setDeleteTarget] = useState<EmployeeAdmin | null>(null);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
-
-  const [resetTarget, setResetTarget] = useState<EmployeeAdmin | null>(null);
-  const [resetOpen, setResetOpen] = useState(false);
-  const [resetting, setResetting] = useState(false);
 
   const fetchEmployees = useCallback(async () => {
     setLoading(true);
@@ -128,6 +123,30 @@ export function EmployeesManagerClient() {
     }
   };
 
+  const handleToggleGeofence = async (emp: EmployeeAdmin) => {
+    setActionMessage(null);
+    setError(null);
+    const nextExempt = !emp.geofence_exempt;
+    try {
+      const res = await fetch('/api/admin/employees', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: emp.id, geofenceExempt: nextExempt }),
+      });
+      const json = (await res.json()) as ApiResponse<EmployeeAdmin>;
+      if (!res.ok || !json.success) {
+        setError(json.error ?? 'Gagal mengubah aturan lokasi anggota.');
+        return;
+      }
+      setActionMessage(
+        `${emp.full_name} diatur menjadi ${nextExempt ? 'Bebas Lokasi (bisa absen dari mana saja)' : 'Wajib Area Kantor'}.`
+      );
+      await fetchEmployees();
+    } catch {
+      setError('Gagal terhubung ke server.');
+    }
+  };
+
   const requestDelete = (emp: EmployeeAdmin) => {
     setDeleteTarget(emp);
     setDeleteOpen(true);
@@ -160,41 +179,6 @@ export function EmployeesManagerClient() {
     }
   };
 
-  const requestResetDevice = (emp: EmployeeAdmin) => {
-    setResetTarget(emp);
-    setResetOpen(true);
-  };
-
-  const handleResetDevice = async () => {
-    const emp = resetTarget;
-    if (!emp) return;
-    setActionMessage(null);
-    setError(null);
-    setResetting(true);
-
-    try {
-      const res = await fetch('/api/admin/employees', {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id: emp.id, resetDevice: true }),
-      });
-      const json = (await res.json()) as ApiResponse<EmployeeAdmin>;
-      if (!res.ok || !json.success) {
-        setError(json.error ?? 'Gagal mereset perangkat anggota.');
-        return;
-      }
-      setActionMessage(
-        `Perangkat ${emp.full_name} berhasil direset. Mereka dapat menghubungkan HP baru saat absen berikutnya.`
-      );
-      await fetchEmployees();
-    } catch {
-      setError('Gagal terhubung ke server.');
-    } finally {
-      setResetting(false);
-      setResetOpen(false);
-    }
-  };
-
   const renderStatusBadge = (emp: EmployeeAdmin) => (
     <div className="flex flex-wrap items-center gap-1.5">
       {emp.is_active ? (
@@ -206,22 +190,19 @@ export function EmployeesManagerClient() {
           Nonaktif
         </Badge>
       )}
-      {emp.has_bound_device ? (
-        <Badge
-          variant="outline"
-          className="border-sky-200 bg-sky-50 text-[11px] font-medium text-sky-800"
-        >
-          <Smartphone className="mr-1 h-3 w-3" />
-          HP Terhubung
-        </Badge>
-      ) : emp.is_active ? (
-        <Badge
-          variant="outline"
-          className="border-zinc-200 bg-zinc-50 text-[11px] font-medium text-zinc-600"
-        >
-          Belum Terhubung
-        </Badge>
-      ) : null}
+      <button
+        type="button"
+        onClick={() => void handleToggleGeofence(emp)}
+        title="Klik untuk ubah aturan lokasi"
+        className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium transition-colors ${
+          emp.geofence_exempt
+            ? 'border-sky-200 bg-sky-50 text-sky-800 hover:bg-sky-100'
+            : 'border-zinc-200 bg-zinc-50 text-zinc-600 hover:bg-zinc-100'
+        }`}
+      >
+        <MapPin className="h-3 w-3" />
+        {emp.geofence_exempt ? 'Bebas Lokasi' : 'Area Kantor'}
+      </button>
     </div>
   );
 
@@ -268,22 +249,6 @@ export function EmployeesManagerClient() {
             </>
           )}
         </Button>
-        {emp.is_active && emp.has_bound_device && (
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => requestResetDevice(emp)}
-            title={`Putuskan HP terhubung untuk ${emp.full_name}`}
-            className={cn(
-              'text-amber-700 hover:bg-amber-50 hover:text-amber-900',
-              isCard && 'min-h-11 w-full'
-            )}
-          >
-            <Smartphone className="mr-1 h-3.5 w-3.5" />
-            Reset HP
-          </Button>
-        )}
         <Button
           type="button"
           variant="outline"
@@ -294,9 +259,7 @@ export function EmployeesManagerClient() {
           className={cn(
             'text-red-600 hover:bg-red-50 hover:text-red-700',
             isCard &&
-              (emp.is_active && emp.has_bound_device
-                ? 'min-h-11 w-full'
-                : 'col-span-2 min-h-11 w-full')
+              'col-span-2 min-h-11 w-full'
           )}
         >
           <Trash2 className={cn('h-3.5 w-3.5', isCard && 'mr-1.5')} />
@@ -469,69 +432,6 @@ export function EmployeesManagerClient() {
         editingEmployee={editingEmployee}
         onSaved={() => void fetchEmployees()}
       />
-
-      <Dialog
-        open={resetOpen}
-        onOpenChange={(open) => {
-          if (!resetting) setResetOpen(open);
-        }}
-      >
-        <DialogContent className="max-h-[92dvh] gap-0 overflow-y-auto rounded-2xl border border-zinc-200/90 bg-white p-0 shadow-xl sm:max-w-[400px]">
-          <DialogHeader className="border-b border-zinc-100 px-5 pt-5 pb-4 pr-12">
-            <div className="flex items-center gap-3">
-              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-zinc-200/80 bg-zinc-50">
-                <Smartphone className="h-4 w-4 text-zinc-700" />
-              </div>
-              <div className="min-w-0 flex-1">
-                <DialogTitle className="text-[15px] font-semibold tracking-tight text-zinc-950">
-                  Reset HP terhubung?
-                </DialogTitle>
-                {resetTarget && (
-                  <DialogDescription className="mt-0.5 truncate text-xs text-zinc-500">
-                    {resetTarget.full_name} ·{' '}
-                    {formatEmployeePositionLabel(resetTarget.position)}
-                  </DialogDescription>
-                )}
-              </div>
-            </div>
-          </DialogHeader>
-
-          <div className="px-5 py-4">
-            <p className="rounded-xl border border-zinc-200/80 bg-zinc-50/70 p-3.5 text-xs leading-relaxed text-zinc-600">
-              Ikatan perangkat saat ini akan dilepas supaya karyawan bisa
-              memilih namanya lagi dan otomatis terhubung saat absen berikutnya
-              di HP atau browser baru.
-            </p>
-          </div>
-
-          <DialogFooter className="mx-0 mb-0 flex flex-col-reverse gap-2 rounded-b-2xl border-t border-zinc-100 bg-zinc-50/70 px-5 py-3.5 sm:flex-row sm:items-center sm:justify-end">
-            <Button
-              type="button"
-              variant="outline"
-              disabled={resetting}
-              onClick={() => setResetOpen(false)}
-              className="h-10 rounded-xl border-zinc-200 bg-white px-4 text-xs font-semibold text-zinc-700 hover:bg-zinc-50"
-            >
-              Batal
-            </Button>
-            <Button
-              type="button"
-              disabled={resetting}
-              onClick={() => void handleResetDevice()}
-              className="h-10 rounded-xl bg-amber-600 px-4 text-xs font-semibold text-white shadow-xs hover:bg-amber-700"
-            >
-              {resetting ? (
-                <>
-                  <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
-                  Mereset...
-                </>
-              ) : (
-                'Reset HP'
-              )}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
 
       <Dialog
         open={deleteOpen}

@@ -1,9 +1,5 @@
 import { apiError, apiOk, getClientIp } from '@/lib/apiResponse';
 import {
-  isEmployeePositionUnset,
-  needsEmployeeFullNameInput,
-} from '@/lib/attendance/personName';
-import {
   loadAttendancePolicy,
   toPublicSchedulePolicy,
 } from '@/lib/attendance/policyStore';
@@ -11,15 +7,12 @@ import { RATE_LIMIT_WINDOW_MS } from '@/lib/constants';
 import { getPublicVapidKey } from '@/lib/push/pushStore';
 import {
   attachDeviceCookie,
-  findEmployeeBoundToDevice,
   resolveOrCreateDeviceCookie,
 } from '@/lib/security/deviceBinding';
 import { isSameOriginRequest } from '@/lib/security/originCheck';
 import { checkRateLimit } from '@/lib/security/rateLimit';
-import { createAdminSupabaseClient } from '@/lib/supabase/admin';
 import { isSupabaseAdminConfigured } from '@/lib/supabase/env';
 import { fetchAppSettings } from '@/lib/supabase/settingsHelper';
-import type { EmployeePublic } from '@/types/attendance';
 
 const NO_STORE = { 'Cache-Control': 'private, no-store' };
 
@@ -53,35 +46,15 @@ export async function GET(request: Request) {
   const { cookieId, isNew } = resolveOrCreateDeviceCookie(request);
 
   try {
-    const adminClient = createAdminSupabaseClient();
-    const [settings, policy, vapidPublicKey, boundRow] = await Promise.all([
+    const [settings, policy, vapidPublicKey] = await Promise.all([
       fetchAppSettings(),
       loadAttendancePolicy(),
       getPublicVapidKey(),
-      !isNew
-        ? findEmployeeBoundToDevice(adminClient, null, cookieId)
-        : Promise.resolve(null),
     ]);
-
-    const boundEmployee: EmployeePublic | null = boundRow
-      ? {
-          id: boundRow.id,
-          full_name: boundRow.full_name,
-          position: boundRow.position,
-          geofence_exempt: false,
-          needs_position: isEmployeePositionUnset(boundRow.position),
-          needs_full_name: needsEmployeeFullNameInput(
-            boundRow.full_name,
-            boundRow.position
-          ),
-          bound_device: true,
-          bound_to_other_device: false,
-        }
-      : null;
 
     const response = apiOk(
       {
-        boundEmployee,
+        boundEmployee: null,
         settings: {
           office_name: policy.companyName,
           timezone: settings.timezone,

@@ -1,6 +1,5 @@
 'use client';
 
-import { ShieldAlert } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
   formatEmployeePositionLabel,
@@ -61,32 +60,12 @@ export function EmployeeConfirmCard({
       </div>
 
       {/* 2. Short info or conflict alert */}
-      {employee.bound_to_other_device ? (
-        <div className="flex items-start gap-2.5 rounded-xl border border-red-200 bg-red-50 p-3 text-xs leading-relaxed text-red-900">
-          <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-red-600" />
-          <span>
-            Nama ini sudah terhubung dengan HP lain. Hubungi Admin untuk{' '}
-            <strong>Reset HP</strong> jika Anda berganti perangkat.
-          </span>
-        </div>
-      ) : (
-        <p className="rounded-xl border border-zinc-200/80 bg-white px-3.5 py-2.5 text-xs leading-relaxed text-zinc-600">
-          Setelah absen pertama, HP ini otomatis terhubung ke akun Anda agar
-          tidak salah pilih lagi.
-        </p>
-      )}
+      <p className="rounded-xl border border-zinc-200/80 bg-white px-3.5 py-2.5 text-xs leading-relaxed text-zinc-600">
+        Pastikan nama di atas adalah nama Anda sebelum mengambil foto absensi.
+      </p>
 
       {/* 3. Clear Actions */}
-      {employee.bound_to_other_device ? (
-        <Button
-          type="button"
-          variant="outline"
-          onClick={onCancel}
-          className="min-h-11 w-full rounded-xl border-zinc-200 bg-white text-xs font-semibold text-zinc-700 hover:bg-zinc-50"
-        >
-          Cari Ulang
-        </Button>
-      ) : (
+      {(
         <div className="grid grid-cols-2 gap-2.5">
           <Button
             type="button"

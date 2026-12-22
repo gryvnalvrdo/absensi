@@ -29,11 +29,6 @@ import {
 import {
   attachDeviceCookie,
   doesStoredTokenMatchDevice,
-  extractBoundDeviceToken,
-  hasOtherEmployeeDeviceConflict,
-  hasOtherEmployeePermanentDeviceConflict,
-  isSameDeviceToken,
-  matchesBoundDevice,
   normalizeClientDeviceHash,
   resolveOrCreateDeviceCookie,
 } from '@/lib/security/deviceBinding';
@@ -151,7 +146,7 @@ export async function GET(request: Request) {
 
     const employeeLookup = await adminClient
       .from('employees')
-      .select('id, full_name, position, is_active, pin_hash')
+      .select('id, full_name, position, is_active')
       .eq('id', parsed.data.employeeId)
       .maybeSingle();
 
@@ -164,7 +159,6 @@ export async function GET(request: Request) {
       full_name: string;
       position: string;
       is_active: boolean;
-      pin_hash: string | null;
     } | null;
 
     if (!employeeRow) {
@@ -206,14 +200,6 @@ export async function GET(request: Request) {
       );
     }
 
-    const hasBoundToken = Boolean(extractBoundDeviceToken(employeeRow.pin_hash));
-    const isBoundOwner = matchesBoundDevice(
-      employeeRow.pin_hash,
-      clientHash,
-      cookieToCheck
-    );
-    const isBoundToOther = hasBoundToken && !isBoundOwner;
-
     const { data: logData, error: logError } = await adminClient
       .from('attendance_logs')
       .select(
@@ -242,6 +228,10 @@ export async function GET(request: Request) {
           ))
     );
 
+    const isExemptEmployee = policy.geofenceExemptEmployeeIds.includes(
+      employeeRow.id
+    );
+
     const hasValidLocation =
       !policy.enforceGeofence ||
       Boolean(
@@ -252,7 +242,7 @@ export async function GET(request: Request) {
           )
       );
 
-    if (!isBoundOwner && !isTodayLogOwner && !hasValidLocation) {
+    if (!isTodayLogOwner && !hasValidLocation && !isExemptEmployee) {
       return apiError(
         'Verifikasi lokasi di area kantor diperlukan untuk mengakses status absensi.',
         403,
@@ -260,104 +250,38 @@ export async function GET(request: Request) {
       );
     }
 
-    const completionStatus = isBoundToOther
-      ? 'absent'
-      : getDailyCompletionStatus(rawLog);
+    const completionStatus = getDailyCompletionStatus(rawLog);
 
     let phase: DailyPhase = 'needs_check_in';
     let actionType: AttendanceStatusResponse['actionType'] = 'check_in';
     let canSubmit = true;
     let blockReason: string | null = null;
 
-    if (isBoundToOther) {
-      canSubmit = false;
-      blockReason =
-        'Nama ini sudah terhubung dengan perangkat lain. Jika Anda ganti HP/browser, hubungi Admin untuk reset perangkat.';
-    } else {
-      switch (completionStatus) {
-        case 'complete':
-        case 'check_out_only':
-          phase = 'completed';
-          actionType = null;
-          canSubmit = false;
-          break;
-        case 'check_in_only':
-          phase = 'needs_check_out';
-          actionType = 'check_out';
-          canSubmit = true;
-          break;
-        case 'absent': {
-          const autoAction =
-            resolveAutomaticActionType({
-              completionStatus: 'absent',
-              now,
-              timezone: effectiveTimezone,
-              policy,
-            }) ?? 'check_in';
-          actionType = autoAction;
-          phase =
-            autoAction === 'check_out' ? 'needs_check_out' : 'needs_check_in';
-          canSubmit = true;
-          break;
-        }
-      }
-    }
-
-    if (canSubmit && (clientHash || cookieToCheck)) {
-      const permanentConflict = await hasOtherEmployeePermanentDeviceConflict(
-        adminClient,
-        employeeRow.id,
-        clientHash,
-        cookieToCheck
-      );
-      if (permanentConflict) {
+    switch (completionStatus) {
+      case 'complete':
+      case 'check_out_only':
+        phase = 'completed';
+        actionType = null;
         canSubmit = false;
-        blockReason =
-          'Perangkat ini sudah terhubung dengan akun karyawan lain. Satu perangkat hanya dapat digunakan oleh 1 karyawan.';
-      }
-    }
-
-    if (
-      canSubmit &&
-      policy.enforceSingleDevicePerDay &&
-      (clientHash || cookieToCheck)
-    ) {
-      const deviceUsedByOther = await hasOtherEmployeeDeviceConflict(
-        adminClient,
-        dateStr,
-        employeeRow.id,
-        clientHash,
-        cookieToCheck
-      );
-
-      if (deviceUsedByOther) {
-        canSubmit = false;
-        blockReason =
-          'Perangkat ini sudah digunakan untuk absensi anggota lain hari ini. Satu perangkat hanya dapat digunakan oleh 1 anggota per hari untuk mencegah titip absen.';
-      } else if (
-        completionStatus === 'check_in_only' &&
-        rawLog?.check_in_device_hash &&
-        !isSameDeviceToken(
-          rawLog.check_in_device_hash,
-          clientHash,
-          cookieToCheck
-        )
-      ) {
-        canSubmit = false;
-        blockReason =
-          'Absen pulang harus menggunakan perangkat dan browser yang sama dengan saat absen masuk hari ini.';
-      } else if (
-        completionStatus === 'check_out_only' &&
-        rawLog?.check_out_device_hash &&
-        !isSameDeviceToken(
-          rawLog.check_out_device_hash,
-          clientHash,
-          cookieToCheck
-        )
-      ) {
-        canSubmit = false;
-        blockReason =
-          'Absen masuk harus menggunakan perangkat dan browser yang sama dengan saat absen pulang hari ini.';
+        break;
+      case 'check_in_only':
+        phase = 'needs_check_out';
+        actionType = 'check_out';
+        canSubmit = true;
+        break;
+      case 'absent': {
+        const autoAction =
+          resolveAutomaticActionType({
+            completionStatus: 'absent',
+            now,
+            timezone: effectiveTimezone,
+            policy,
+          }) ?? 'check_in';
+        actionType = autoAction;
+        phase =
+          autoAction === 'check_out' ? 'needs_check_out' : 'needs_check_in';
+        canSubmit = true;
+        break;
       }
     }
 
@@ -369,7 +293,7 @@ export async function GET(request: Request) {
       blockReason = schedule.checkOutReason;
     }
 
-    const visibleLog = isBoundToOther ? null : rawLog;
+    const visibleLog = rawLog;
     const checkOutOnly = visibleLog ? isCheckOutOnlyLog(visibleLog) : false;
     const checkInTz = visibleLog
       ? inferIndonesianTimezoneFromCoords(
@@ -415,14 +339,14 @@ export async function GET(request: Request) {
         id: employeeRow.id,
         full_name: employeeRow.full_name,
         position: employeeRow.position,
-        geofence_exempt: false,
+        geofence_exempt: isExemptEmployee,
         needs_position: isEmployeePositionUnset(employeeRow.position),
         needs_full_name: needsEmployeeFullNameInput(
           employeeRow.full_name,
           employeeRow.position
         ),
-        bound_device: isBoundOwner,
-        bound_to_other_device: isBoundToOther,
+        bound_device: false,
+        bound_to_other_device: false,
       } satisfies EmployeePublic,
       settings: publicSettings,
       phase,

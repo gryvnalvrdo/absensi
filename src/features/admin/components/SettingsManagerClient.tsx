@@ -101,7 +101,7 @@ export function SettingsManagerClient() {
   const [loadFailed, setLoadFailed] = useState(false);
   const [pushUnavailable, setPushUnavailable] = useState(false);
 
-  const [companyName, setCompanyName] = useState('Absensi Karyawan');
+  const [companyName, setCompanyName] = useState('Absensi GMM');
   const [enforceSchedule, setEnforceSchedule] = useState(true);
   const [lockCheckInWindow, setLockCheckInWindow] = useState(false);
   const [lateAfterTime, setLateAfterTime] = useState('09:00');
@@ -189,7 +189,7 @@ export function SettingsManagerClient() {
     setWebPushEnabled(p.webPushEnabled);
     setMorningReminderTime(p.morningReminderTime);
     setEveningReminderTime(p.eveningReminderTime);
-    setEnforceSingleDevicePerDay(p.enforceSingleDevicePerDay);
+    setEnforceSingleDevicePerDay(false);
     setPhotoRetentionDays(p.photoRetentionDays);
     setResolveHintById({});
     setSavedSnapshot(
@@ -212,7 +212,7 @@ export function SettingsManagerClient() {
         webPushEnabled: p.webPushEnabled,
         morningReminderTime: p.morningReminderTime,
         eveningReminderTime: p.eveningReminderTime,
-        enforceSingleDevicePerDay: p.enforceSingleDevicePerDay,
+        enforceSingleDevicePerDay: false,
         photoRetentionDays: p.photoRetentionDays,
       })
     );
@@ -901,7 +901,7 @@ export function SettingsManagerClient() {
                   id="company-name"
                   value={companyName}
                   onChange={(e) => setCompanyName(e.target.value)}
-                  placeholder="Absensi Karyawan"
+                  placeholder="Absensi GMM"
                   className="h-9 border-zinc-200 bg-white text-base sm:text-xs"
                   required
                 />
@@ -1340,15 +1340,6 @@ export function SettingsManagerClient() {
                 <h2 className="border-b border-zinc-100 pb-3 text-sm font-semibold text-zinc-950">
                   Keamanan &amp; Penyimpanan
                 </h2>
-
-                <SettingToggleRow
-                  label="Kunci 1 perangkat per orang per hari"
-                  description="Mencegah titip absen dari HP yang sama dalam satu hari."
-                  checked={enforceSingleDevicePerDay}
-                  onCheckedChange={setEnforceSingleDevicePerDay}
-                  checkedLabel="Aktif"
-                  uncheckedLabel="Nonaktif"
-                />
 
                 <div className="space-y-1.5">
                   <Label className="text-xs font-medium text-zinc-600">

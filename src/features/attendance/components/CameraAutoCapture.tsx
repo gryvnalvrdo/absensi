@@ -44,6 +44,7 @@ interface CameraAutoCaptureProps {
   timezone: string;
   statusBlockReason?: string | null;
   autoStart?: boolean;
+  isGeofenceExempt?: boolean;
   onSuccess: (result: AttendanceSubmitResult, previewDataUrl: string) => void;
   onConflictRefresh?: () => void;
   onMissingField?: (field: 'fullName' | 'position') => void;
@@ -76,6 +77,7 @@ export function CameraAutoCapture({
   timezone,
   statusBlockReason,
   autoStart = false,
+  isGeofenceExempt = false,
   onSuccess,
   onConflictRefresh,
   onMissingField,
@@ -233,7 +235,10 @@ export function CameraAutoCapture({
   const isDeviceReady = deviceHash.trim().length >= 12;
   const isCameraReady = isCameraRequested && cameraState === 'live';
   const geofenceBlockReason =
-    isGpsValid && locationVerification && !locationVerification.allowed
+    !isGeofenceExempt &&
+    isGpsValid &&
+    locationVerification &&
+    !locationVerification.allowed
       ? (locationVerification.reason ?? 'Di luar area kantor.')
       : null;
   const effectiveBlockReason = statusBlockReason ?? geofenceBlockReason;

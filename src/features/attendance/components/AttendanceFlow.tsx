@@ -198,13 +198,26 @@ export function AttendanceFlow() {
       : activeEmployee.position
     : '';
 
+  const isExemptEmployee = Boolean(
+    activeEmployee?.geofence_exempt || locationVerification?.exempt
+  );
   const requiresRadiusGate =
     !isCompleted &&
     !isWaitingForCheckOut &&
-    (settings?.enforceGeofence ?? true);
+    (settings?.enforceGeofence ?? true) &&
+    !isExemptEmployee;
   const isInsideRadius =
     !requiresRadiusGate ||
     (geo.state === 'ready' && Boolean(locationVerification?.allowed));
+  const showExemptOutsideLookup =
+    !isInsideRadius &&
+    geo.state === 'ready' &&
+    Boolean(
+      locationVerification &&
+        !locationVerification.allowed &&
+        locationVerification.hasExemptLookup
+    ) &&
+    !activeEmployee;
 
   const handleRefreshLocation = useCallback(() => {
     lastVerifiedKeyRef.current = '';
@@ -238,7 +251,9 @@ export function AttendanceFlow() {
       return;
     }
 
-    const key = `${geo.latitude.toFixed(6)},${geo.longitude.toFixed(6)},${Math.round(geo.accuracy ?? 0)},${verifyNonce}`;
+    const cleanDeviceHash =
+      deviceHash.trim().length >= 12 ? deviceHash.trim() : '';
+    const key = `${geo.latitude.toFixed(6)},${geo.longitude.toFixed(6)},${Math.round(geo.accuracy ?? 0)},${cleanDeviceHash},${verifyNonce}`;
     if (lastVerifiedKeyRef.current === key) return;
     lastVerifiedKeyRef.current = key;
 
@@ -255,6 +270,7 @@ export function AttendanceFlow() {
             latitude: geo.latitude,
             longitude: geo.longitude,
             gpsAccuracy: geo.accuracy ?? undefined,
+            deviceHash: cleanDeviceHash || undefined,
           }),
         });
         const json =
@@ -282,6 +298,7 @@ export function AttendanceFlow() {
       }
     })();
   }, [
+    deviceHash,
     geo.accuracy,
     geo.latitude,
     geo.longitude,
@@ -365,6 +382,7 @@ export function AttendanceFlow() {
             prev.id === nextEmp.id &&
             prev.full_name === nextEmp.full_name &&
             prev.position === nextEmp.position &&
+            prev.geofence_exempt === nextEmp.geofence_exempt &&
             prev.needs_position === nextEmp.needs_position &&
             prev.needs_full_name === nextEmp.needs_full_name &&
             prev.bound_device === nextEmp.bound_device &&
@@ -493,6 +511,7 @@ export function AttendanceFlow() {
     if (justSubmitted || !selectedEmployee) return;
     if (
       !selectedEmployee.bound_device &&
+      !selectedEmployee.geofence_exempt &&
       (settings?.enforceGeofence ?? true) &&
       !locationVerification?.locationToken
     ) {
@@ -551,10 +570,10 @@ export function AttendanceFlow() {
     );
   }, [selectedEmployee]);
 
-  // Pencarian nama berbasis server (min 3 huruf, hanya saat sudah di dalam radius)
+  // Pencarian nama berbasis server (min 3 huruf, di dalam radius atau khusus Bebas Lokasi)
   useEffect(() => {
     if (
-      !isInsideRadius ||
+      !(isInsideRadius || showExemptOutsideLookup) ||
       pendingConfirm ||
       (activeEmployee && !pickerExpanded)
     ) {
@@ -628,12 +647,13 @@ export function AttendanceFlow() {
     pendingConfirm,
     pickerExpanded,
     pickerSearch,
+    showExemptOutsideLookup,
   ]);
 
   const headerTitle =
     settings?.office_name && settings.office_name !== 'Lokasi Utama'
       ? settings.office_name
-      : 'Absensi Karyawan';
+      : 'Absensi GMM';
 
   const isCheckInLocked = statusData?.completionStatus === 'check_in_only';
   const effectiveActionType: AttendanceActionType =
@@ -730,7 +750,7 @@ export function AttendanceFlow() {
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
               src="/brand-logo.png"
-              alt="Logo Absensi"
+              alt="Logo GMM"
               className="h-7 w-7 shrink-0 object-contain"
             />
             <h1 className="truncate text-sm font-bold tracking-tight text-zinc-950">
@@ -870,6 +890,7 @@ export function AttendanceFlow() {
           <AttendanceSuccessCard
             employee={justSubmitted.result.employee}
             log={justSubmitted.result.log}
+            onResetIdentity={handleResetIdentity}
             timezone={justSubmitted.result.timezone}
             workDurationMinutes={justSubmitted.result.workDurationMinutes}
             locationName={justSubmitted.result.locationName}
@@ -911,11 +932,7 @@ export function AttendanceFlow() {
               null
             }
             checkOutStartTime={schedulePolicy?.checkOutStartTime ?? '17:00'}
-            onResetIdentity={
-              statusData.employee.bound_device
-                ? undefined
-                : handleResetIdentity
-            }
+            onResetIdentity={handleResetIdentity}
           />
         ) : (
           <>
@@ -925,8 +942,121 @@ export function AttendanceFlow() {
               verifyingLocation={verifyingLocation}
               verifyError={verifyLocationError}
               requiresLocationVerification={requiresRadiusGate}
+              isExemptEmployee={isExemptEmployee}
               onRefresh={handleRefreshLocation}
             />
+
+            {showExemptOutsideLookup && (
+              <section className="space-y-3 rounded-2xl border border-sky-200/90 bg-white p-4 shadow-[0_1px_2px_rgba(16,24,40,0.04)]">
+                <div className="space-y-0.5">
+                  <h2 className="text-sm font-semibold text-zinc-950">
+                    Khusus Karyawan Bebas Lokasi
+                  </h2>
+                  <p className="text-xs leading-relaxed text-zinc-500">
+                    Untuk karyawan dengan izin absen dari mana saja. Ketik
+                    minimal 3 huruf nama Anda.
+                  </p>
+                </div>
+
+                {pendingConfirm ? (
+                  <EmployeeConfirmCard
+                    employee={pendingConfirm}
+                    onCancel={() => setPendingConfirm(null)}
+                    onConfirm={() => {
+                      handleConfirmPendingEmployee(pendingConfirm);
+                    }}
+                  />
+                ) : (
+                  <div className="space-y-2.5">
+                    <div className="relative">
+                      <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-zinc-400" />
+                      <Input
+                        id="input-exempt-employee-search"
+                        type="search"
+                        value={pickerSearch}
+                        onChange={(e) => {
+                          const next = e.target.value;
+                          setPickerSearch(next);
+                          if (next.trim().length < 3) {
+                            setSearchResults([]);
+                            setSearchError(null);
+                            setSearchLoading(false);
+                          }
+                        }}
+                        placeholder="Ketik minimal 3 huruf nama Anda..."
+                        autoComplete="off"
+                        className="h-11 border-zinc-200 bg-zinc-50/70 pl-9 text-base focus:bg-white sm:text-sm"
+                      />
+                    </div>
+
+                    {pickerSearch.trim().length > 0 &&
+                    pickerSearch.trim().length < 3 ? (
+                      <p className="px-1 text-[11px] text-zinc-500">
+                        Ketik minimal 3 huruf untuk menampilkan hasil.
+                      </p>
+                    ) : pickerSearch.trim().length >= 3 ? (
+                      <div className="divide-y divide-zinc-100 overflow-hidden rounded-xl border border-zinc-200/80 bg-white">
+                        {searchLoading ? (
+                          <div className="flex items-center justify-center gap-2 px-3 py-4 text-xs text-zinc-500">
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            Mencari nama...
+                          </div>
+                        ) : searchError ? (
+                          <p className="px-3 py-4 text-center text-xs text-red-700">
+                            {searchError}
+                          </p>
+                        ) : searchResults.length === 0 ? (
+                          <p className="px-3 py-4 text-center text-xs leading-relaxed text-zinc-500">
+                            Nama tidak ditemukan di daftar karyawan Bebas Lokasi.
+                            Karyawan reguler wajib absen di dalam radius kantor.
+                          </p>
+                        ) : (
+                          searchResults.map((emp) => {
+                            const empNeedsPos =
+                              emp.needs_position ??
+                              isEmployeePositionUnset(emp.position);
+                            const empNeedsFullName =
+                              emp.needs_full_name ??
+                              needsEmployeeFullNameInput(
+                                emp.full_name,
+                                emp.position
+                              );
+                            return (
+                              <button
+                                key={emp.id}
+                                type="button"
+                                onClick={() => setPendingConfirm(emp)}
+                                className="flex min-h-11 w-full items-center justify-between gap-2 px-3 py-2.5 text-left transition-colors hover:bg-zinc-50"
+                              >
+                                <div className="min-w-0">
+                                  <p className="truncate text-sm font-semibold text-zinc-900">
+                                    {emp.full_name}
+                                  </p>
+                                  <p
+                                    className={`truncate text-[11px] ${
+                                      empNeedsPos
+                                        ? 'font-medium text-amber-700'
+                                        : 'text-sky-700'
+                                    }`}
+                                  >
+                                    {empNeedsPos
+                                      ? empNeedsFullName
+                                        ? 'Bebas Lokasi • Lengkapi nama & jabatan'
+                                        : 'Bebas Lokasi • Jabatan belum diisi'
+                                      : `Bebas Lokasi • ${emp.position}`}
+                                  </p>
+                                </div>
+                                <ChevronRight className="h-4 w-4 shrink-0 text-zinc-400" />
+                              </button>
+                            );
+                          })
+                        )}
+                      </div>
+                    ) : null}
+                  </div>
+                )}
+              </section>
+            )}
 
             {isInsideRadius && (
               <>
@@ -993,6 +1123,11 @@ export function AttendanceFlow() {
                               {activeEmployee.full_name}
                             </p>
                             <UserCheck className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                            {activeEmployee.geofence_exempt && (
+                              <span className="inline-flex shrink-0 items-center rounded-full border border-sky-200 bg-sky-50 px-2 py-0.5 text-[10px] font-semibold text-sky-700">
+                                Bebas Lokasi
+                              </span>
+                            )}
                           </div>
                           <p
                             className={`truncate text-xs ${
@@ -1083,9 +1218,8 @@ export function AttendanceFlow() {
                             </p>
                           ) : searchResults.length === 0 ? (
                             <p className="px-3 py-4 text-center text-xs leading-relaxed text-zinc-500">
-                              Nama tidak ditemukan di daftar belum terhubung.
-                              Jika Anda sudah pernah absen di HP lain dan baru
-                              ganti HP, hubungi Admin untuk Reset HP.
+                              Nama tidak ditemukan di daftar karyawan aktif.
+                              Pastikan ejaan benar atau hubungi Admin.
                             </p>
                           ) : (
                             searchResults.map((emp) => {
@@ -1300,6 +1434,7 @@ export function AttendanceFlow() {
                     deviceHash={deviceHash}
                     timezone={activeTimezone}
                     statusBlockReason={activeBlockReason}
+                    isGeofenceExempt={isExemptEmployee}
                     autoStart={Boolean(
                       activeEmployee &&
                         !pickerExpanded &&
