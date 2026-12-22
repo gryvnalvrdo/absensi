@@ -103,10 +103,8 @@ export function AttendanceFlow() {
     null
   );
   const [statusLoading, setStatusLoading] = useState(false);
-  const [identifySettled, setIdentifySettled] = useState(false);
   const statusSeqRef = useRef(0);
   const lookupSeqRef = useRef(0);
-  const identifyAttemptedRef = useRef(false);
 
   const [justSubmitted, setJustSubmitted] = useState<{
     result: AttendanceSubmitResult;
@@ -436,10 +434,6 @@ export function AttendanceFlow() {
         if (cancelled) return;
         setSettings(json.data.settings);
         setServerNow(json.data.serverNow);
-        if (json.data.boundEmployee) {
-          setSelectedEmployee(json.data.boundEmployee);
-          setIdentifySettled(true);
-        }
       } catch {
         if (!cancelled) {
           setInitialError(
@@ -458,54 +452,6 @@ export function AttendanceFlow() {
       cancelled = true;
     };
   }, [initialAttempt]);
-
-  useEffect(() => {
-    if (initialLoading || initialError) return;
-    if (selectedEmployee) {
-      const timer = window.setTimeout(() => {
-        setIdentifySettled(true);
-      }, 0);
-      return () => window.clearTimeout(timer);
-    }
-    if (deviceHash.trim().length < 12) {
-      const fallbackTimer = window.setTimeout(() => {
-        setIdentifySettled(true);
-      }, 800);
-      return () => window.clearTimeout(fallbackTimer);
-    }
-    if (identifyAttemptedRef.current) {
-      return;
-    }
-
-    identifyAttemptedRef.current = true;
-    let cancelled = false;
-
-    void (async () => {
-      try {
-        const res = await fetch('/api/attendance/identify', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ deviceHash: deviceHash.trim() }),
-        });
-        const json = (await res.json()) as ApiResponse<{
-          boundEmployee: EmployeePublic | null;
-        }>;
-        if (!cancelled && res.ok && json.success && json.data?.boundEmployee) {
-          setSelectedEmployee(json.data.boundEmployee);
-        }
-      } catch {
-        // Abaikan error sementara
-      } finally {
-        if (!cancelled) {
-          setIdentifySettled(true);
-        }
-      }
-    })();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [deviceHash, initialError, initialLoading, selectedEmployee]);
 
   useEffect(() => {
     if (justSubmitted || !selectedEmployee) return;
@@ -1083,27 +1029,8 @@ export function AttendanceFlow() {
                     </div>
                   </div>
 
-                  {/* Identifikasi Karyawan: Terkunci per HP / Konfirmasi / Cari min 3 huruf */}
-                  {!activeEmployee && !identifySettled ? (
-                    <div className="flex items-center justify-center gap-2 rounded-xl border border-zinc-200/80 bg-zinc-50/70 px-3.5 py-4 text-xs text-zinc-500">
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                      Memeriksa perangkat terdaftar...
-                    </div>
-                  ) : !activeEmployee &&
-                    locationVerification?.unclaimedCount === 0 ? (
-                    <div className="space-y-1.5 rounded-xl border border-amber-200 bg-amber-50/80 p-3.5 text-xs text-amber-950">
-                      <div className="flex items-center gap-2 font-semibold">
-                        <ShieldAlert className="h-4 w-4 shrink-0 text-amber-700" />
-                        Perangkat Belum Terdaftar
-                      </div>
-                      <p className="leading-relaxed text-amber-900">
-                        Semua karyawan aktif sudah terhubung dengan HP
-                        masing-masing. Jika Anda karyawan baru atau baru ganti
-                        HP, hubungi Admin untuk menambah akun atau melakukan{' '}
-                        <strong>Reset HP</strong>.
-                      </p>
-                    </div>
-                  ) : pendingConfirm ? (
+                  {/* Identifikasi Karyawan: Konfirmasi / Cari min 3 huruf */}
+                  {pendingConfirm ? (
                     <EmployeeConfirmCard
                       employee={pendingConfirm}
                       onCancel={() => setPendingConfirm(null)}
@@ -1245,20 +1172,16 @@ export function AttendanceFlow() {
                                     </p>
                                     <p
                                       className={`truncate text-[11px] ${
-                                        emp.bound_to_other_device
-                                          ? 'font-medium text-red-600'
-                                          : empNeedsPos
-                                            ? 'font-medium text-amber-700'
-                                            : 'text-zinc-500'
+                                        empNeedsPos
+                                          ? 'font-medium text-amber-700'
+                                          : 'text-zinc-500'
                                       }`}
                                     >
-                                      {emp.bound_to_other_device
-                                        ? 'Sudah terhubung dengan HP lain'
-                                        : empNeedsPos
-                                          ? empNeedsFullName
-                                            ? 'Lengkapi nama lengkap & jabatan'
-                                            : 'Jabatan belum diisi'
-                                          : emp.position}
+                                      {empNeedsPos
+                                        ? empNeedsFullName
+                                          ? 'Lengkapi nama lengkap & jabatan'
+                                          : 'Jabatan belum diisi'
+                                        : emp.position}
                                     </p>
                                   </div>
                                   <ChevronRight className="h-4 w-4 shrink-0 text-zinc-400" />
