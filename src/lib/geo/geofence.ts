@@ -220,6 +220,7 @@ export function isAllowedGoogleMapsUrl(rawUrl: string): boolean {
   try {
     const parsed = new URL(rawUrl.trim());
     if (parsed.protocol !== 'https:') return false;
+    if (parsed.username !== '' || parsed.password !== '') return false;
     if (parsed.port) return false;
     return ALLOWED_GOOGLE_MAPS_HOSTS.has(parsed.hostname.toLowerCase());
   } catch {

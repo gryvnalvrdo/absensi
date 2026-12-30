@@ -11,38 +11,30 @@ import {
 } from '@/lib/attendance/policyConfig';
 import { parseGoogleMapsCoords } from '@/lib/geo/geofence';
 import { createAdminSupabaseClient } from '@/lib/supabase/admin';
+import {
+  readConfigDocument,
+  saveConfigDocument,
+} from '@/lib/supabase/configDocumentStore';
 import { invalidateAppSettingsCache } from '@/lib/supabase/settingsHelper';
 
 export { toPublicGeofencePolicy, toPublicSchedulePolicy };
 
-const CONFIG_BUCKET = 'app-config';
+const POLICY_DOC_KEY = 'attendance-policy';
 const POLICY_PATH = 'attendance-policy.json';
 const POLICY_CACHE_TTL_MS = 30_000;
 const ALLOWED_RETENTION_DAYS = new Set([0, 30, 60, 90, 180]);
 
-let cachedPolicy: { value: AttendancePolicyConfig; expiresAt: number } | null =
-  null;
-let inFlightPolicy: Promise<AttendancePolicyConfig> | null = null;
+interface CachedPolicyState {
+  value: AttendancePolicyConfig;
+  version: number | null;
+  expiresAt: number;
+}
+
+let cachedPolicy: CachedPolicyState | null = null;
+let inFlightPolicy: Promise<{ policy: AttendancePolicyConfig; version: number | null }> | null = null;
 
 export function invalidateAttendancePolicyCache(): void {
   cachedPolicy = null;
-}
-
-async function ensureConfigBucket(
-  adminClient: ReturnType<typeof createAdminSupabaseClient>
-): Promise<void> {
-  const { error } = await adminClient.storage.createBucket(CONFIG_BUCKET, {
-    public: false,
-    fileSizeLimit: 65_536,
-    allowedMimeTypes: ['application/json'],
-  });
-  if (
-    error &&
-    !error.message.toLowerCase().includes('already exists') &&
-    !error.message.toLowerCase().includes('duplicate')
-  ) {
-    console.warn('[attendance-policy] createBucket warning:', error.message);
-  }
 }
 
 function sanitizeClock(
@@ -251,12 +243,91 @@ function normalizePolicy(
     ),
     lastMorningPushDate: normalizeDateOrNull(raw?.lastMorningPushDate),
     lastEveningPushDate: normalizeDateOrNull(raw?.lastEveningPushDate),
-    enforceSingleDevicePerDay:
-      typeof raw?.enforceSingleDevicePerDay === 'boolean'
-        ? raw.enforceSingleDevicePerDay
-        : DEFAULT_ATTENDANCE_POLICY.enforceSingleDevicePerDay,
     photoRetentionDays: retention,
     updatedAt: typeof raw?.updatedAt === 'string' ? raw.updatedAt : '',
+  };
+}
+
+export async function loadAttendancePolicyWithVersion(options?: {
+  bypassCache?: boolean;
+  strictRead?: boolean;
+}): Promise<{ policy: AttendancePolicyConfig; version: number | null }> {
+  // Never publish absences (or overwrite holidays) using a fallback from a failed read.
+  const bypassCache = options?.bypassCache || options?.strictRead;
+  if (!bypassCache && cachedPolicy && cachedPolicy.expiresAt > Date.now()) {
+    return {
+      policy: structuredClone(cachedPolicy.value),
+      version: cachedPolicy.version,
+    };
+  }
+
+  if (!bypassCache && inFlightPolicy) {
+    const res = await inFlightPolicy;
+    return {
+      policy: structuredClone(res.policy),
+      version: res.version,
+    };
+  }
+
+  const run = async (): Promise<{
+    policy: AttendancePolicyConfig;
+    version: number | null;
+  }> => {
+    const adminClient = createAdminSupabaseClient();
+    let parsed: Partial<AttendancePolicyConfig> | null = null;
+    let version: number | null = null;
+
+    try {
+      const doc = await readConfigDocument<AttendancePolicyConfig>(adminClient, {
+        key: POLICY_DOC_KEY,
+        legacyStoragePath: POLICY_PATH,
+        strictRead: options?.strictRead,
+        logTag: 'attendance-policy',
+      });
+      parsed = doc.data;
+      version = doc.version;
+
+      if (
+        options?.strictRead &&
+        parsed &&
+        (Array.isArray(parsed) ||
+          (parsed.holidays !== undefined && !Array.isArray(parsed.holidays)) ||
+          (parsed.excludedNationalHolidayDates !== undefined &&
+            !Array.isArray(parsed.excludedNationalHolidayDates)))
+      ) {
+        throw new Error('Format kalender HR tidak valid.');
+      }
+    } catch (error) {
+      if (options?.strictRead) throw error;
+      parsed = null;
+      version = null;
+    }
+
+    const normalized = normalizePolicy(parsed);
+    cachedPolicy = {
+      value: normalized,
+      version,
+      expiresAt: Date.now() + POLICY_CACHE_TTL_MS,
+    };
+    return { policy: normalized, version };
+  };
+
+  if (bypassCache) {
+    const res = await run();
+    return {
+      policy: structuredClone(res.policy),
+      version: res.version,
+    };
+  }
+
+  inFlightPolicy = run().finally(() => {
+    inFlightPolicy = null;
+  });
+
+  const res = await inFlightPolicy;
+  return {
+    policy: structuredClone(res.policy),
+    version: res.version,
   };
 }
 
@@ -264,72 +335,25 @@ export async function loadAttendancePolicy(options?: {
   bypassCache?: boolean;
   strictRead?: boolean;
 }): Promise<AttendancePolicyConfig> {
-  // Never publish absences (or overwrite holidays) using a fallback from a failed read.
-  const bypassCache = options?.bypassCache || options?.strictRead;
-  if (!bypassCache && cachedPolicy && cachedPolicy.expiresAt > Date.now()) {
-    return structuredClone(cachedPolicy.value);
-  }
-
-  if (!bypassCache && inFlightPolicy) {
-    return structuredClone(await inFlightPolicy);
-  }
-
-  const run = async (): Promise<AttendancePolicyConfig> => {
-    const adminClient = createAdminSupabaseClient();
-    let parsed: Partial<AttendancePolicyConfig> | null = null;
-
-    try {
-      const { data, error } = await adminClient.storage
-        .from(CONFIG_BUCKET)
-        .download(POLICY_PATH);
-
-      if (options?.strictRead && !data) {
-        const status = error && 'statusCode' in error ? String(error.statusCode) : '';
-        const missing = error?.name === 'StorageApiError' && (
-          status === 'NoSuchKey' || status === 'NoSuchBucket' ||
-          (status === '404' && /^(?:Object|Bucket) not found$/i.test(error.message))
-        );
-        if (!missing) throw error ?? new Error('Data kalender HR tidak tersedia.');
-      }
-      if (!error && data) {
-        const text = await data.text();
-        parsed = JSON.parse(text) as Partial<AttendancePolicyConfig>;
-        if (options?.strictRead && (!parsed || typeof parsed !== 'object' ||
-            Array.isArray(parsed) || (parsed.holidays !== undefined && !Array.isArray(parsed.holidays)) ||
-            (parsed.excludedNationalHolidayDates !== undefined && !Array.isArray(parsed.excludedNationalHolidayDates)))) {
-          throw new Error('Format kalender HR tidak valid.');
-        }
-      }
-    } catch (error) {
-      if (options?.strictRead) throw error;
-      parsed = null;
-    }
-
-    const normalized = normalizePolicy(parsed);
-    cachedPolicy = {
-      value: normalized,
-      expiresAt: Date.now() + POLICY_CACHE_TTL_MS,
-    };
-    return normalized;
-  };
-
-  if (bypassCache) {
-    return structuredClone(await run());
-  }
-
-  inFlightPolicy = run().finally(() => {
-    inFlightPolicy = null;
-  });
-
-  return structuredClone(await inFlightPolicy);
+  const { policy } = await loadAttendancePolicyWithVersion(options);
+  return policy;
 }
 
-// Never apply a fallback retention period when Storage or the config is unreadable.
+// Never apply a fallback retention period when the config store is unreadable.
 export async function readPhotoRetentionDays(): Promise<number> {
-  const { data, error } = await createAdminSupabaseClient().storage
-    .from(CONFIG_BUCKET).download(POLICY_PATH);
-  if (error || !data) throw new Error('Kebijakan retensi foto belum tersedia.');
-  const days: unknown = JSON.parse(await data.text())?.photoRetentionDays;
+  const doc = await readConfigDocument<AttendancePolicyConfig>(
+    createAdminSupabaseClient(),
+    {
+      key: POLICY_DOC_KEY,
+      legacyStoragePath: POLICY_PATH,
+      strictRead: true,
+      logTag: 'attendance-policy',
+    }
+  );
+  if (!doc.data) {
+    throw new Error('Kebijakan retensi foto belum tersedia.');
+  }
+  const days: unknown = doc.data.photoRetentionDays;
   if (typeof days !== 'number' || !ALLOWED_RETENTION_DAYS.has(days)) {
     throw new Error('Masa simpan foto belum ditetapkan.');
   }
@@ -337,28 +361,23 @@ export async function readPhotoRetentionDays(): Promise<number> {
 }
 
 export async function saveAttendancePolicy(
-  policy: AttendancePolicyConfig
+  policy: AttendancePolicyConfig,
+  options?: { expectedVersion?: number | null }
 ): Promise<AttendancePolicyConfig> {
   const adminClient = createAdminSupabaseClient();
-  await ensureConfigBucket(adminClient);
 
   const next: AttendancePolicyConfig = {
     ...normalizePolicy(policy),
     updatedAt: new Date().toISOString(),
   };
 
-  const buffer = Buffer.from(JSON.stringify(next, null, 2), 'utf8');
-  const { error } = await adminClient.storage
-    .from(CONFIG_BUCKET)
-    .upload(POLICY_PATH, buffer, {
-      upsert: true,
-      contentType: 'application/json',
-      cacheControl: '0',
-    });
-
-  if (error) {
-    throw new Error(`Gagal menyimpan kebijakan absensi: ${error.message}`);
-  }
+  const savedMeta = await saveConfigDocument(adminClient, {
+    key: POLICY_DOC_KEY,
+    legacyStoragePath: POLICY_PATH,
+    data: next,
+    expectedVersion: options?.expectedVersion ?? null,
+    logTag: 'attendance-policy',
+  });
 
   // Selaraskan office_name di app_settings agar tetap konsisten
   await adminClient
@@ -368,6 +387,7 @@ export async function saveAttendancePolicy(
 
   cachedPolicy = {
     value: structuredClone(next),
+    version: savedMeta.version,
     expiresAt: Date.now() + POLICY_CACHE_TTL_MS,
   };
   invalidateAppSettingsCache();

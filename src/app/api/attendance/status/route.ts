@@ -28,14 +28,17 @@ import {
 } from '@/lib/date/timezoneHelper';
 import {
   attachDeviceCookie,
-  doesStoredTokenMatchDevice,
-  normalizeClientDeviceHash,
+  attachEmployeeSessionCookie,
+  buildEmployeeSessionTokenForCookie,
+  doesStoredTokenMatchCookie,
+  getEmployeeSessionCookieFromRequest,
   resolveOrCreateDeviceCookie,
 } from '@/lib/security/deviceBinding';
 import { isSameOriginRequest } from '@/lib/security/originCheck';
 import { checkRateLimit } from '@/lib/security/rateLimit';
 import {
   hashCookieForProof,
+  verifyEmployeeSessionToken,
   verifyLocationToken,
 } from '@/lib/security/signedProofs';
 import { createAdminSupabaseClient } from '@/lib/supabase/admin';
@@ -93,7 +96,6 @@ export async function GET(request: Request) {
   const rawTz = searchParams.get('tz')?.trim();
   const rawLat = searchParams.get('lat')?.trim();
   const rawLng = searchParams.get('lng')?.trim();
-  const rawDeviceHash = request.headers.get('x-device-hash')?.trim();
   const rawLocationToken = request.headers.get('x-location-proof')?.trim();
 
   const parsed = querySchema.safeParse({
@@ -101,7 +103,6 @@ export async function GET(request: Request) {
     tz: rawTz || undefined,
     lat: rawLat || undefined,
     lng: rawLng || undefined,
-    deviceHash: rawDeviceHash || undefined,
     locationToken: rawLocationToken || undefined,
   });
 
@@ -128,7 +129,6 @@ export async function GET(request: Request) {
     };
     const now = new Date();
     const { cookieId, isNew } = resolveOrCreateDeviceCookie(request);
-    const clientHash = normalizeClientDeviceHash(parsed.data.deviceHash);
     const cookieToCheck = isNew ? null : cookieId;
 
     const effectiveTimezone = resolveIndonesianTimezone({
@@ -216,17 +216,18 @@ export async function GET(request: Request) {
     const rawLog = (logData as AttendanceLog | null) ?? null;
     const isTodayLogOwner = Boolean(
       rawLog &&
-        (doesStoredTokenMatchDevice(
-          rawLog.check_in_device_hash,
-          clientHash,
-          cookieToCheck
-        ) ||
-          doesStoredTokenMatchDevice(
-            rawLog.check_out_device_hash,
-            clientHash,
-            cookieToCheck
-          ))
+        cookieToCheck &&
+        (doesStoredTokenMatchCookie(rawLog.check_in_device_hash, cookieToCheck) ||
+          doesStoredTokenMatchCookie(rawLog.check_out_device_hash, cookieToCheck))
     );
+    const empSession = cookieToCheck
+      ? verifyEmployeeSessionToken(
+          getEmployeeSessionCookieFromRequest(request),
+          hashCookieForProof(cookieToCheck)
+        )
+      : null;
+    const isVerifiedSelf =
+      isTodayLogOwner || empSession?.employeeId === employeeRow.id;
 
     const isExemptEmployee = policy.geofenceExemptEmployeeIds.includes(
       employeeRow.id
@@ -251,13 +252,20 @@ export async function GET(request: Request) {
     }
 
     const completionStatus = getDailyCompletionStatus(rawLog);
+    // Jangan membocorkan status hadir/pulang karyawan Bebas Lokasi kepada pemanggil
+    // luar kantor yang belum terverifikasi lewat cookie sesi browser ini (SEC-02).
+    const maskUnverifiedExemptState =
+      isExemptEmployee && !hasValidLocation && !isVerifiedSelf;
+    const visibleCompletionStatus = maskUnverifiedExemptState
+      ? 'absent'
+      : completionStatus;
 
     let phase: DailyPhase = 'needs_check_in';
     let actionType: AttendanceStatusResponse['actionType'] = 'check_in';
     let canSubmit = true;
     let blockReason: string | null = null;
 
-    switch (completionStatus) {
+    switch (visibleCompletionStatus) {
       case 'complete':
       case 'check_out_only':
         phase = 'completed';
@@ -293,7 +301,7 @@ export async function GET(request: Request) {
       blockReason = schedule.checkOutReason;
     }
 
-    const visibleLog = rawLog;
+    const visibleLog = isVerifiedSelf ? rawLog : null;
     const checkOutOnly = visibleLog ? isCheckOutOnlyLog(visibleLog) : false;
     const checkInTz = visibleLog
       ? inferIndonesianTimezoneFromCoords(
@@ -345,12 +353,11 @@ export async function GET(request: Request) {
           employeeRow.full_name,
           employeeRow.position
         ),
-        bound_device: false,
-        bound_to_other_device: false,
+        session_verified: isVerifiedSelf,
       } satisfies EmployeePublic,
       settings: publicSettings,
       phase,
-      completionStatus,
+      completionStatus: visibleCompletionStatus,
       effectiveTimezone,
       actionType,
       canSubmit,
@@ -373,7 +380,20 @@ export async function GET(request: Request) {
     };
 
     const res = apiOk(payload, 200, NO_STORE);
-    return isNew ? attachDeviceCookie(res, cookieId) : res;
+    if (isNew) {
+      attachDeviceCookie(res, cookieId);
+    }
+    if (
+      isTodayLogOwner &&
+      cookieToCheck &&
+      empSession?.employeeId !== employeeRow.id
+    ) {
+      attachEmployeeSessionCookie(
+        res,
+        buildEmployeeSessionTokenForCookie(employeeRow.id, cookieToCheck)
+      );
+    }
+    return res;
   } catch (err) {
     console.error('GET /api/attendance/status error:', err);
     return apiError('Terjadi kesalahan saat memeriksa status absensi.', 500, NO_STORE);

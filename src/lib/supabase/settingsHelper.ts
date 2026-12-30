@@ -3,6 +3,27 @@ import 'server-only';
 import { createAdminSupabaseClient } from '@/lib/supabase/admin';
 import type { AppSettings, PublicOfficeSettings } from '@/types/attendance';
 
+interface ActiveAppSettingsRow {
+  id: number;
+  office_name: string;
+  timezone: string;
+  updated_at: string;
+}
+
+const LEGACY_APP_SETTINGS_DEFAULTS: Omit<AppSettings, keyof ActiveAppSettingsRow> = {
+  office_lat: 0,
+  office_lng: 0,
+  radius_meters: 50,
+  open_time: '06:00',
+  work_start_time: '09:00',
+  late_tolerance_minutes: 0,
+  checkout_open_time: '17:00',
+  work_end_time: '17:00',
+  close_time: '23:59',
+  min_checkout_minutes: 0,
+  require_pin: false,
+};
+
 const SETTINGS_CACHE_TTL_MS = 60_000;
 
 let cachedSettings: { value: AppSettings; expiresAt: number } | null = null;
@@ -28,9 +49,9 @@ export async function fetchAppSettings(options?: {
     const adminClient = createAdminSupabaseClient();
     const { data, error } = await adminClient
       .from('app_settings')
-      .select('*')
+      .select('id, office_name, timezone, updated_at')
       .eq('id', 1)
-      .single();
+      .single<ActiveAppSettingsRow>();
 
     if (error || !data) {
       throw new Error(
@@ -38,7 +59,13 @@ export async function fetchAppSettings(options?: {
       );
     }
 
-    const row = data as AppSettings;
+    const row: AppSettings = {
+      ...LEGACY_APP_SETTINGS_DEFAULTS,
+      id: data.id,
+      office_name: data.office_name,
+      timezone: data.timezone,
+      updated_at: data.updated_at,
+    };
     cachedSettings = {
       value: row,
       expiresAt: Date.now() + SETTINGS_CACHE_TTL_MS,

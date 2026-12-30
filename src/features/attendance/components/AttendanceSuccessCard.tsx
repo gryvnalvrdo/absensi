@@ -63,7 +63,8 @@ export function AttendanceSuccessCard({
   onResetIdentity,
 }: AttendanceSuccessCardProps) {
   const [confirmCheckOutOpen, setConfirmCheckOutOpen] = useState(false);
-  const isSummary = 'is_check_out_only' in log;
+  const [photoBroken, setPhotoBroken] = useState(false);
+  const isSummary = 'check_in_timezone' in log;
   const checkOutOnly = isSummary ? log.is_check_out_only : isCheckOutOnlyLog(log);
   const completion: DailyCompletionStatus = isSummary
     ? checkOutOnly
@@ -105,7 +106,7 @@ export function AttendanceSuccessCard({
     <div className="space-y-4 rounded-2xl border border-zinc-200/80 bg-white p-4 shadow-[0_1px_2px_rgba(16,24,40,0.04)]">
       <div className="flex items-start justify-between gap-2">
         <div className="flex items-start gap-3">
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200">
+          <div className="animate-check-draw flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200">
             <CheckCircle2 className="h-5 w-5" />
           </div>
           <div>
@@ -130,16 +131,21 @@ export function AttendanceSuccessCard({
         )}
       </div>
 
-      {previewDataUrl && (
-        <div className="overflow-hidden rounded-xl border border-zinc-200 bg-zinc-950 p-1.5">
+      {previewDataUrl && !photoBroken ? (
+        <div className="overflow-hidden rounded-xl border border-zinc-200 bg-zinc-950 p-2">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
             src={previewDataUrl}
             alt={`Bukti foto ${employee.full_name}`}
-            className="mx-auto aspect-[3/4] w-full max-w-[240px] rounded-lg object-cover"
+            onError={() => setPhotoBroken(true)}
+            className="mx-auto max-h-[340px] w-full rounded-lg bg-zinc-950 object-contain"
           />
         </div>
-      )}
+      ) : previewDataUrl && photoBroken ? (
+        <div className="rounded-xl border border-zinc-200 bg-zinc-50 px-3.5 py-3 text-center text-xs text-zinc-600">
+          Foto bukti sudah tersimpan di server, pratinjau tidak dapat dimuat ulang di browser ini.
+        </div>
+      ) : null}
 
       <div className="divide-y divide-zinc-200/70 rounded-xl border border-zinc-200/80 bg-zinc-50/70 text-sm">
         <div className="flex items-center justify-between px-3.5 py-2.5">
@@ -164,11 +170,11 @@ export function AttendanceSuccessCard({
           ) : (
             <div className="flex items-center gap-1.5">
               {isSummary && log.is_late ? (
-                <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800 ring-1 ring-amber-200">
-                  Terlambat {log.late_minutes == null ? '(menit tidak diketahui)' : `+${log.late_minutes}m`}
+                <span className="rounded-full bg-amber-50 px-2 py-0.5 text-xs font-semibold text-amber-800 ring-1 ring-amber-200">
+                  Terlambat {log.late_minutes == null ? '(menit tidak diketahui)' : `+${log.late_minutes} mnt`}
                 </span>
               ) : isSummary && log.status === 'manual_admin' ? (
-                <span className="rounded-full bg-zinc-100 px-2 py-0.5 text-[11px] font-medium text-zinc-700 ring-1 ring-zinc-200">
+                <span className="rounded-full bg-zinc-100 px-2 py-0.5 text-xs font-medium text-zinc-700 ring-1 ring-zinc-200">
                   Admin
                 </span>
               ) : null}

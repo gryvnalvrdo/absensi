@@ -33,7 +33,7 @@ function StepList({ steps }: { steps: ReactNode[] }) {
           key={index}
           className="flex items-start gap-2.5 text-xs leading-relaxed text-zinc-700"
         >
-          <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-zinc-100 text-[11px] font-semibold tabular-nums text-zinc-700">
+          <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-zinc-100 text-xs font-semibold tabular-nums text-zinc-700">
             {index + 1}
           </span>
           <div className="min-w-0 flex-1">{step}</div>

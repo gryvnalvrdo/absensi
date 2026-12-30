@@ -5,7 +5,6 @@ import {
   CHECK_OUT_ONLY_MARKER,
   hasActualCheckIn,
 } from '@/lib/attendance/dailyState';
-import { invalidateFirstAttendanceCache } from '@/lib/attendance/monthlyRecapServer';
 import { parseClockToSeconds } from '@/lib/attendance/policyConfig';
 import { loadAttendancePolicy } from '@/lib/attendance/policyStore';
 import { buildIsoTimestampInTimezone } from '@/lib/attendance/scheduleWindow';
@@ -17,6 +16,8 @@ import { isSameOriginRequest } from '@/lib/security/originCheck';
 import { createAdminSupabaseClient } from '@/lib/supabase/admin';
 import { fetchAppSettings } from '@/lib/supabase/settingsHelper';
 import type { AttendanceLog } from '@/types/attendance';
+
+const NO_STORE = { 'Cache-Control': 'private, no-store' };
 
 const manualCheckInSchema = z.object({
   employeeId: z.string().uuid('ID anggota tidak valid.'),
@@ -39,7 +40,8 @@ export async function POST(request: Request) {
   if (!isSameOriginRequest(request)) {
     return apiError(
       'Permintaan tidak berasal dari domain aplikasi yang sah.',
-      403
+      403,
+      NO_STORE
     );
   }
 
@@ -52,14 +54,15 @@ export async function POST(request: Request) {
   try {
     body = await request.json();
   } catch {
-    return apiError('Format permintaan tidak valid.', 400);
+    return apiError('Format permintaan tidak valid.', 400, NO_STORE);
   }
 
   const parsed = manualCheckInSchema.safeParse(body);
   if (!parsed.success) {
     return apiError(
       parsed.error.issues[0]?.message ?? 'Data absen manual tidak valid.',
-      400
+      400,
+      NO_STORE
     );
   }
 
@@ -78,11 +81,11 @@ export async function POST(request: Request) {
       .maybeSingle();
 
     if (empErr || !employee) {
-      return apiError('Anggota tidak ditemukan.', 404);
+      return apiError('Anggota tidak ditemukan.', 404, NO_STORE);
     }
 
     if (!employee.is_active) {
-      return apiError('Anggota sedang dinonaktifkan.', 403);
+      return apiError('Anggota sedang dinonaktifkan.', 403, NO_STORE);
     }
 
     const { data: existingData, error: logErr } = await adminClient
@@ -93,12 +96,12 @@ export async function POST(request: Request) {
       .maybeSingle();
 
     if (logErr) {
-      return apiError('Gagal memeriksa status absensi anggota.', 500);
+      return apiError('Gagal memeriksa status absensi anggota.', 500, NO_STORE);
     }
 
     const existingLog = (existingData as AttendanceLog | null) ?? null;
     if (hasActualCheckIn(existingLog)) {
-      return apiError('Anggota sudah tercatat absen masuk pada tanggal ini.', 409);
+      return apiError('Anggota sudah tercatat absen masuk pada tanggal ini.', 409, NO_STORE);
     }
 
     const checkInIso = buildIsoTimestampInTimezone(
@@ -131,23 +134,26 @@ export async function POST(request: Request) {
     });
     if (correctionErr) {
       if (['40001', '23505'].includes(correctionErr.code)) {
-        return apiError('Catatan berubah. Muat ulang sebelum mengoreksi.', 409);
+        return apiError('Catatan berubah. Muat ulang sebelum mengoreksi.', 409, NO_STORE);
       }
-      return apiError('Gagal menyimpan absen masuk manual dan riwayat koreksi.', 500);
+      return apiError('Gagal menyimpan absen masuk manual dan riwayat koreksi.', 500, NO_STORE);
     }
 
-    invalidateFirstAttendanceCache();
     after(() =>
       broadcastAttendanceChange({ date: attendanceDate, source: 'check_in' })
     );
 
-    return apiOk({
-      employeeId: employee.id,
-      attendanceDate,
-      checkInTime: parsed.data.checkInTime,
-    });
+    return apiOk(
+      {
+        employeeId: employee.id,
+        attendanceDate,
+        checkInTime: parsed.data.checkInTime,
+      },
+      200,
+      NO_STORE
+    );
   } catch (err) {
     console.error('POST /api/admin/logs/manual-checkin error:', err);
-    return apiError('Terjadi kesalahan saat mencatat absen manual.', 500);
+    return apiError('Terjadi kesalahan saat mencatat absen manual.', 500, NO_STORE);
   }
 }

@@ -1,5 +1,6 @@
 import 'server-only';
 
+import { fetchLatestEmployeeOfficeRows } from '@/lib/attendance/employeeOfficeHistory';
 import {
   computeMonthlyRecap,
   formatMonthLabelId,
@@ -12,13 +13,9 @@ import { loadAttendancePolicy } from '@/lib/attendance/policyStore';
 import { getLocalDateTimeParts } from '@/lib/date/timeHelper';
 import { normalizeIndonesianTimezone } from '@/lib/date/timezoneHelper';
 import { createAdminSupabaseClient } from '@/lib/supabase/admin';
+import { isMissingOfficeIdColumnError } from '@/lib/supabase/employeeOfficeColumn';
 import { fetchAllRows } from '@/lib/supabase/pagination';
 import { fetchAppSettings } from '@/lib/supabase/settingsHelper';
-
-/** @deprecated Retained for older write routes; HR periods are never inferred from logs. */
-export function invalidateFirstAttendanceCache(): void {
-  // Nothing to invalidate.
-}
 
 export async function loadMonthlyRecapForAdmin(params?: {
   rawMonth?: string | null;
@@ -52,16 +49,31 @@ export async function loadMonthlyRecapForAdmin(params?: {
   const historyFrom = new Date(Date.UTC(year, monthNum - 1, 1 - 90)).toISOString().slice(0, 10);
 
   const adminClient = createAdminSupabaseClient();
-  const [employeesResult, monthLogsResult, historyResult] =
-    await Promise.all([
-      fetchAllRows<MonthlyEmployee>((from, to) =>
+  const fetchMonthlyEmployees = async () => {
+    const primary = await fetchAllRows<MonthlyEmployee>((from, to) =>
+      adminClient
+        .from('employees')
+        .select('id, full_name, position, office_id, is_active, required_start_date')
+        .order('full_name', { ascending: true })
+        .order('id', { ascending: true })
+        .range(from, to)
+    );
+    if (primary.error && isMissingOfficeIdColumnError(primary.error)) {
+      return fetchAllRows<MonthlyEmployee>((from, to) =>
         adminClient
           .from('employees')
           .select('id, full_name, position, is_active, required_start_date')
           .order('full_name', { ascending: true })
           .order('id', { ascending: true })
           .range(from, to)
-      ),
+      );
+    }
+    return primary;
+  };
+
+  const [employeesResult, monthLogsResult, historyResult] =
+    await Promise.all([
+      fetchMonthlyEmployees(),
       fetchAllRows<MonthlyAttendanceLogRow>((from, to) =>
         adminClient
           .from('attendance_logs')
@@ -74,16 +86,7 @@ export async function loadMonthlyRecapForAdmin(params?: {
           .order('id', { ascending: true })
           .range(from, to)
       ),
-      adminClient
-        .from('attendance_logs')
-        .select(
-          'employee_id, attendance_date, check_in_latitude, check_in_longitude, check_out_latitude, check_out_longitude'
-        )
-        .gte('attendance_date', historyFrom)
-        .lte('attendance_date', monthEnd)
-        .or('check_in_latitude.not.is.null,check_out_latitude.not.is.null')
-        .order('attendance_date', { ascending: false })
-        .limit(2000),
+      fetchLatestEmployeeOfficeRows(adminClient, historyFrom, monthEnd),
     ]);
 
   if (employeesResult.error || monthLogsResult.error || historyResult.error) {
@@ -97,13 +100,7 @@ export async function loadMonthlyRecapForAdmin(params?: {
     holidays: resolveEffectiveHolidaysForMonth(month, policy),
     employees: employeesResult.data,
     monthLogs: monthLogsResult.data,
-    historyLogs: (historyResult.data ?? []) as Array<{
-      employee_id: string;
-      check_in_latitude: number | null;
-      check_in_longitude: number | null;
-      check_out_latitude: number | null;
-      check_out_longitude: number | null;
-    }>,
+    historyLogs: historyResult.rows,
     officeFilter,
   });
 

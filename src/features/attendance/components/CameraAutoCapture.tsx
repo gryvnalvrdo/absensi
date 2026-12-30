@@ -12,6 +12,7 @@ import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { PermissionGuideCard } from '@/features/attendance/components/PermissionGuideCard';
 import { useCameraStream } from '@/features/attendance/hooks/useCameraStream';
+import { useBeforeUnloadGuard } from '@/hooks/useUnsavedGuard';
 import type { GeolocationResult } from '@/features/attendance/hooks/useGeolocation';
 import {
   captureAndCompressFrame,
@@ -93,6 +94,8 @@ export function CameraAutoCapture({
   const [pendingRetry, setPendingRetry] = useState<PendingSubmission | null>(
     null
   );
+
+  useBeforeUnloadGuard(phase !== 'ready');
 
   const cameraFrameRef = useRef<HTMLDivElement | null>(null);
   const countdownTimerRef = useRef<number | null>(null);
@@ -507,6 +510,9 @@ export function CameraAutoCapture({
             <Label className="text-sm font-semibold text-zinc-950">
               Foto Live <span className="text-red-500">*</span>
             </Label>
+            <p className="mt-0.5 text-xs text-zinc-600">
+              Foto diambil otomatis saat Anda menekan tombol Kirim.
+            </p>
           </div>
           {isCameraRequested && (
             <Button
@@ -546,7 +552,7 @@ export function CameraAutoCapture({
               <img
                 src={pendingRetry.photo.previewDataUrl}
                 alt="Pratinjau foto absen"
-                className="mx-auto aspect-[3/4] w-44 rounded-lg border border-amber-200 object-cover"
+                className="mx-auto max-h-[260px] w-full rounded-lg border border-amber-200 bg-zinc-950 object-contain"
               />
               <div className="flex flex-col gap-2 sm:flex-row">
                 <Button
@@ -670,7 +676,7 @@ export function CameraAutoCapture({
                 </div>
               )}
 
-              <div className="pointer-events-none absolute top-2.5 left-2.5 inline-flex items-center gap-1.5 rounded-full bg-black/60 px-2.5 py-1 text-[11px] font-medium text-white">
+              <div className="pointer-events-none absolute top-2.5 left-2.5 inline-flex items-center gap-1.5 rounded-full bg-black/60 px-2.5 py-1 text-xs font-medium text-white">
                 <span className="h-2 w-2 rounded-full bg-emerald-400" />
                 Live
               </div>
@@ -692,10 +698,17 @@ export function CameraAutoCapture({
         )}
       </section>
 
-      {!pendingRetry && (
+      {!pendingRetry &&
+        !(
+          isCameraRequested &&
+          (cameraState === 'permission_denied' ||
+            cameraState === 'not_found' ||
+            cameraState === 'busy_or_unreadable' ||
+            cameraState === 'unsupported')
+        ) && (
         <div className="sticky bottom-0 z-20 -mx-4 border-t border-zinc-200/80 bg-white/95 px-4 pt-2.5 pb-[calc(0.75rem+env(safe-area-inset-bottom))] backdrop-blur-md sm:static sm:mx-0 sm:rounded-2xl sm:border sm:p-4 sm:shadow-[0_1px_2px_rgba(16,24,40,0.04)]">
           {missingRequirementMessage && (
-            <p className="mb-2 text-center text-xs text-zinc-500">
+            <p className="mb-2 text-center text-xs text-zinc-600">
               {missingRequirementMessage}
             </p>
           )}

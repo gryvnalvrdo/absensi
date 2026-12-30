@@ -150,9 +150,14 @@ async function lookupProviders(
   const [latCell, lngCell] = cell.split(',');
 
   try {
+    const appOrigin =
+      process.env.NEXT_PUBLIC_APP_URL?.trim() ||
+      (process.env.VERCEL_PROJECT_PRODUCTION_URL
+        ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
+        : 'https://absensi-gmm.vercel.app');
     const nomUrl = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${latCell}&lon=${lngCell}&accept-language=id&zoom=18`;
     const json = await fetchJsonWithTimeout<NominatimResponse>(nomUrl, 2500, {
-      'User-Agent': 'AbsensiLiveApp/1.0',
+      'User-Agent': `AbsensiGMM/1.0 (${appOrigin})`,
     });
     const formatted = json ? formatNominatimAddress(json) : null;
     if (formatted) {

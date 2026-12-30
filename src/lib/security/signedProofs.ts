@@ -2,6 +2,13 @@ import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 
 export const LOCATION_TOKEN_TTL_MS = 120_000;
 export const MAX_SESSION_TO_SUBMIT_JUMP_METERS = 150;
+export const EMPLOYEE_SESSION_TTL_MS = 90 * 24 * 60 * 60 * 1000;
+
+export interface EmployeeSessionPayload {
+  employeeId: string;
+  cookieHash: string;
+  exp: number;
+}
 
 export interface LocationTokenPayload {
   lat: number;
@@ -24,15 +31,21 @@ export interface SessionProofPayload {
   exp: number;
 }
 
+function getLegacyProofSecret(): string {
+  return (
+    process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() ||
+    process.env.SUPABASE_SECRET_KEY?.trim() ||
+    process.env.CRON_SECRET?.trim() ||
+    ''
+  );
+}
+
 function getProofSecret(explicitSecret?: string): string {
   if (explicitSecret && explicitSecret.trim().length > 0) {
     return explicitSecret.trim();
   }
-  const fromEnv =
-    process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() ||
-    process.env.SUPABASE_SECRET_KEY?.trim() ||
-    process.env.CRON_SECRET?.trim() ||
-    '';
+  const dedicated = process.env.ATTENDANCE_PROOF_SECRET?.trim() || '';
+  const fromEnv = dedicated || getLegacyProofSecret();
   if (!fromEnv) {
     throw new Error('Server proof secret is not configured.');
   }
@@ -54,6 +67,24 @@ function signPayload(payload: object, secret?: string): string {
   return `${encoded}.${sig}`;
 }
 
+function verifyWithSecret<T>(encoded: string, sig: string, secret: string): T | null {
+  try {
+    const key = deriveHmacKey(secret);
+    const expectedSig = createHmac('sha256', key).update(encoded).digest();
+    const providedSig = Buffer.from(sig, 'base64url');
+    if (
+      providedSig.length !== expectedSig.length ||
+      !timingSafeEqual(providedSig, expectedSig)
+    ) {
+      return null;
+    }
+    const decoded = Buffer.from(encoded, 'base64url').toString('utf8');
+    return JSON.parse(decoded) as T;
+  } catch {
+    return null;
+  }
+}
+
 function verifySignedPayload<T>(
   rawToken: string | null | undefined,
   secret?: string
@@ -65,18 +96,22 @@ function verifySignedPayload<T>(
   if (!encoded || !sig) return null;
 
   try {
-    const key = deriveHmacKey(getProofSecret(secret));
-    const expectedSig = createHmac('sha256', key).update(encoded).digest();
-    const providedSig = Buffer.from(sig, 'base64url');
-    if (
-      providedSig.length !== expectedSig.length ||
-      !timingSafeEqual(providedSig, expectedSig)
-    ) {
-      return null;
+    const primarySecret = getProofSecret(secret);
+    const primaryResult = verifyWithSecret<T>(encoded, sig, primarySecret);
+    if (primaryResult !== null) {
+      return primaryResult;
     }
 
-    const decoded = Buffer.from(encoded, 'base64url').toString('utf8');
-    return JSON.parse(decoded) as T;
+    // Masa transisi aman: bila ATTENDANCE_PROOF_SECRET baru dipasang, token lama
+    // yang sebelumnya ditandatangani dengan legacy secret tetap diverifikasi.
+    if (!secret && process.env.ATTENDANCE_PROOF_SECRET?.trim()) {
+      const legacySecret = getLegacyProofSecret();
+      if (legacySecret && legacySecret !== primarySecret) {
+        return verifyWithSecret<T>(encoded, sig, legacySecret);
+      }
+    }
+
+    return null;
   } catch {
     return null;
   }
@@ -187,6 +222,44 @@ export function verifySessionProof(
   }
 
   if (payload.cookieHash !== expected.cookieHash) {
+    return null;
+  }
+
+  return payload;
+}
+
+export function signEmployeeSessionToken(
+  payload: EmployeeSessionPayload,
+  secret?: string
+): string {
+  return signPayload(payload, secret);
+}
+
+export function verifyEmployeeSessionToken(
+  token: string | null | undefined,
+  expectedCookieHash: string,
+  secret?: string,
+  nowMs = Date.now()
+): EmployeeSessionPayload | null {
+  const payload = verifySignedPayload<EmployeeSessionPayload>(token, secret);
+  if (!payload || typeof payload !== 'object') return null;
+
+  if (
+    typeof payload.employeeId !== 'string' ||
+    payload.employeeId.length < 10 ||
+    typeof payload.cookieHash !== 'string' ||
+    !payload.cookieHash ||
+    typeof payload.exp !== 'number' ||
+    !Number.isFinite(payload.exp)
+  ) {
+    return null;
+  }
+
+  if (payload.exp <= nowMs) {
+    return null;
+  }
+
+  if (payload.cookieHash !== expectedCookieHash) {
     return null;
   }
 

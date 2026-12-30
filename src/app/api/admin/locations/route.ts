@@ -4,6 +4,7 @@ import { apiError, apiOk, getClientIp } from '@/lib/apiResponse';
 import type { OfficeLocation } from '@/lib/attendance/policyConfig';
 import {
   loadAttendancePolicy,
+  loadAttendancePolicyWithVersion,
   saveAttendancePolicy,
 } from '@/lib/attendance/policyStore';
 import { RATE_LIMIT_WINDOW_MS } from '@/lib/constants';
@@ -12,6 +13,9 @@ import { broadcastAttendanceChange } from '@/lib/realtime/broadcast';
 import { requireAdmin } from '@/lib/security/authGuard';
 import { isSameOriginRequest } from '@/lib/security/originCheck';
 import { checkRateLimit } from '@/lib/security/rateLimit';
+import { createAdminSupabaseClient } from '@/lib/supabase/admin';
+import { ConfigVersionConflictError } from '@/lib/supabase/configDocumentStore';
+import { isMissingOfficeIdColumnError } from '@/lib/supabase/employeeOfficeColumn';
 
 const NO_STORE = { 'Cache-Control': 'private, no-store' };
 
@@ -79,7 +83,7 @@ export async function POST(request: Request) {
     );
   }
 
-  const auth = await requireAdmin();
+  const auth = await requireAdmin({ strict: true });
   if (!auth.authorized) {
     return auth.response;
   }
@@ -117,7 +121,8 @@ export async function POST(request: Request) {
   }
 
   try {
-    const current = await loadAttendancePolicy({ strictRead: true });
+    const { policy: current, version: expectedVersion } =
+      await loadAttendancePolicyWithVersion({ strictRead: true });
     if (current.officeLocations.length >= 20) {
       return apiError(
         'Maksimal 20 titik lokasi kantor yang dapat disimpan.',
@@ -139,11 +144,14 @@ export async function POST(request: Request) {
           : `https://www.google.com/maps?q=${latitude},${longitude}`,
     };
 
-    const saved = await saveAttendancePolicy({
-      ...current,
-      officeLocations: [...current.officeLocations, newLocation],
-      updatedAt: '',
-    });
+    const saved = await saveAttendancePolicy(
+      {
+        ...current,
+        officeLocations: [...current.officeLocations, newLocation],
+        updatedAt: '',
+      },
+      { expectedVersion }
+    );
 
     after(() => broadcastAttendanceChange({ date: '', source: 'employee' }));
     return apiOk(
@@ -155,6 +163,9 @@ export async function POST(request: Request) {
       NO_STORE
     );
   } catch (err) {
+    if (err instanceof ConfigVersionConflictError) {
+      return apiError(err.message, 409, NO_STORE);
+    }
     console.error('POST /api/admin/locations error:', err);
     return apiError('Gagal menambahkan lokasi kantor.', 500, NO_STORE);
   }
@@ -169,7 +180,7 @@ export async function DELETE(request: Request) {
     );
   }
 
-  const auth = await requireAdmin();
+  const auth = await requireAdmin({ strict: true });
   if (!auth.authorized) {
     return auth.response;
   }
@@ -191,7 +202,8 @@ export async function DELETE(request: Request) {
   }
 
   try {
-    const current = await loadAttendancePolicy({ strictRead: true });
+    const { policy: current, version: expectedVersion } =
+      await loadAttendancePolicyWithVersion({ strictRead: true });
     const exists = current.officeLocations.some((o) => o.id === id);
     if (!exists) {
       return apiError('Lokasi kantor tidak ditemukan.', 404, NO_STORE);
@@ -205,11 +217,27 @@ export async function DELETE(request: Request) {
     }
 
     const nextLocations = current.officeLocations.filter((o) => o.id !== id);
-    const saved = await saveAttendancePolicy({
-      ...current,
-      officeLocations: nextLocations,
-      updatedAt: '',
-    });
+    const saved = await saveAttendancePolicy(
+      {
+        ...current,
+        officeLocations: nextLocations,
+        updatedAt: '',
+      },
+      { expectedVersion }
+    );
+
+    try {
+      const adminClient = createAdminSupabaseClient();
+      const orphanCleanup = await adminClient
+        .from('employees')
+        .update({ office_id: null })
+        .eq('office_id', id);
+      if (orphanCleanup.error && !isMissingOfficeIdColumnError(orphanCleanup.error)) {
+        console.warn('[admin/locations] cleanup orphan office_id failed:', orphanCleanup.error);
+      }
+    } catch (cleanupErr) {
+      console.warn('[admin/locations] cleanup orphan office_id exception:', cleanupErr);
+    }
 
     after(() => broadcastAttendanceChange({ date: '', source: 'employee' }));
     return apiOk(
@@ -221,6 +249,9 @@ export async function DELETE(request: Request) {
       NO_STORE
     );
   } catch (err) {
+    if (err instanceof ConfigVersionConflictError) {
+      return apiError(err.message, 409, NO_STORE);
+    }
     console.error('DELETE /api/admin/locations error:', err);
     return apiError('Gagal menghapus lokasi kantor.', 500, NO_STORE);
   }

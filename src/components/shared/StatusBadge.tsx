@@ -1,3 +1,4 @@
+import { CheckCircle2, Clock, LogIn, LogOut, UserCheck } from 'lucide-react';
 import type { DailyCompletionStatus } from '@/types/attendance';
 
 export function DailyCompletionBadge({
@@ -8,29 +9,29 @@ export function DailyCompletionBadge({
   switch (status) {
     case 'complete':
       return (
-        <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-xs font-medium text-emerald-800">
-          <span className="h-1.5 w-1.5 rounded-full bg-emerald-600" />
+        <span className="inline-flex items-center gap-1.5 rounded-full bg-[#DEF0E0] px-2.5 py-0.5 text-xs font-medium whitespace-nowrap text-[#166B1D]">
+          <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[#269E2E]" />
           Lengkap
         </span>
       );
     case 'check_in_only':
       return (
-        <span className="inline-flex items-center gap-1.5 rounded-full border border-sky-200 bg-sky-50 px-2.5 py-0.5 text-xs font-medium text-sky-800">
-          <span className="h-1.5 w-1.5 rounded-full bg-sky-500" />
+        <span className="inline-flex items-center gap-1.5 rounded-full bg-[#ECF0FE] px-2.5 py-0.5 text-xs font-medium whitespace-nowrap text-[#1D4ED8]">
+          <LogIn className="h-3.5 w-3.5 shrink-0 text-[#2A58EF]" />
           Sudah Masuk
         </span>
       );
     case 'check_out_only':
       return (
-        <span className="inline-flex items-center gap-1.5 rounded-full border border-orange-200 bg-orange-50 px-2.5 py-0.5 text-xs font-medium text-orange-800">
-          <span className="h-1.5 w-1.5 rounded-full bg-orange-500" />
+        <span className="inline-flex items-center gap-1.5 rounded-full bg-[#FEF1EB] px-2.5 py-0.5 text-xs font-medium whitespace-nowrap text-[#BF3500]">
+          <LogOut className="h-3.5 w-3.5 shrink-0 text-[#EA4604]" />
           Pulang Saja
         </span>
       );
     case 'absent':
       return (
-        <span className="inline-flex items-center gap-1.5 rounded-full border border-zinc-200 bg-zinc-50 px-2.5 py-0.5 text-xs font-medium text-zinc-600">
-          <span className="h-1.5 w-1.5 rounded-full bg-zinc-400" />
+        <span className="inline-flex items-center gap-1.5 rounded-full bg-[#EDEDED] px-2.5 py-0.5 text-xs font-medium whitespace-nowrap text-[#55595E]">
+          <Clock className="h-3.5 w-3.5 shrink-0 text-[#5F6368]" />
           Belum Absen
         </span>
       );
@@ -39,15 +40,17 @@ export function DailyCompletionBadge({
 
 export function LatenessBadge({ lateMinutes }: { lateMinutes?: number | null }) {
   return (
-    <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
-      Terlambat {lateMinutes == null ? '(menit tidak diketahui)' : `+${lateMinutes}m`}
+    <span className="inline-flex items-center gap-1 rounded-full bg-[#FDF7DD] px-2.5 py-0.5 text-xs font-medium whitespace-nowrap text-[#B05500]">
+      <Clock className="h-3 w-3 shrink-0 text-[#B05500]" />
+      Terlambat {lateMinutes == null ? '(menit tidak diketahui)' : `+${lateMinutes} mnt`}
     </span>
   );
 }
 
 export function ManualAdminBadge() {
   return (
-    <span className="inline-flex items-center gap-1 rounded-full border border-zinc-200 bg-zinc-100 px-2 py-0.5 text-[11px] font-medium text-zinc-700">
+    <span className="inline-flex items-center gap-1 rounded-full bg-[#EDEDED] px-2.5 py-0.5 text-xs font-medium whitespace-nowrap text-[#55595E]">
+      <UserCheck className="h-3 w-3 shrink-0 text-[#55595E]" />
       Absen Admin
     </span>
   );

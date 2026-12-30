@@ -74,11 +74,13 @@ export function MyHistoryModal({
   const [data, setData] = useState<MyHistoryPayload | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [needsSession, setNeedsSession] = useState(false);
 
   const loadHistory = useCallback(
     async (targetMonth: string) => {
       setLoading(true);
       setError(null);
+      setNeedsSession(false);
       try {
         const params = new URLSearchParams();
         if (targetMonth) params.set('month', targetMonth);
@@ -88,6 +90,10 @@ export function MyHistoryModal({
         );
         const json = (await res.json()) as ApiResponse<MyHistoryPayload>;
         if (!res.ok || !json.success || !json.data) {
+          if (res.status === 401 || res.status === 403) {
+            setNeedsSession(true);
+            return;
+          }
           setError(json.error ?? 'Gagal memuat riwayat absensi.');
           return;
         }
@@ -126,44 +132,57 @@ export function MyHistoryModal({
             <CalendarDays className="h-4 w-4 text-zinc-500" />
             Riwayat Absen Saya
           </DialogTitle>
-          <DialogDescription className="text-zinc-500">
+          <DialogDescription className="text-zinc-600">
             Catatan kehadiran pribadi untuk{' '}
             <strong className="text-zinc-900">{employeeName}</strong>.
           </DialogDescription>
         </DialogHeader>
 
-        <div className="flex items-center justify-between rounded-xl border border-zinc-200 bg-zinc-50 px-2.5 py-1.5">
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            disabled={!canGoPrev}
-            onClick={() => setMonth(shiftMonth(activeMonth, -1))}
-            aria-label="Bulan sebelumnya"
-            className="h-8 w-8"
-          >
-            <ChevronLeft className="h-4 w-4" />
-          </Button>
-          <span className="text-xs font-semibold text-zinc-900">
-            {data?.monthLabel ?? 'Memuat bulan...'}
-          </span>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            disabled={!canGoNext}
-            onClick={() => setMonth(shiftMonth(activeMonth, 1))}
-            aria-label="Bulan berikutnya"
-            className="h-8 w-8"
-          >
-            <ChevronRight className="h-4 w-4" />
-          </Button>
-        </div>
+        {!needsSession && (
+          <div className="flex items-center justify-between rounded-xl border border-zinc-200 bg-zinc-50 px-2.5 py-1.5">
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              disabled={!canGoPrev}
+              onClick={() => setMonth(shiftMonth(activeMonth, -1))}
+              aria-label="Bulan sebelumnya"
+              className="h-9 w-9"
+            >
+              <ChevronLeft className="h-4 w-4" />
+            </Button>
+            <span className="text-xs font-semibold text-zinc-900">
+              {data?.monthLabel ?? 'Memuat bulan...'}
+            </span>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              disabled={!canGoNext}
+              onClick={() => setMonth(shiftMonth(activeMonth, 1))}
+              aria-label="Bulan berikutnya"
+              className="h-9 w-9"
+            >
+              <ChevronRight className="h-4 w-4" />
+            </Button>
+          </div>
+        )}
 
         {loading && !data ? (
-          <div className="flex items-center justify-center gap-2 py-8 text-xs text-zinc-500">
+          <div className="flex items-center justify-center gap-2 py-8 text-xs text-zinc-600">
             <Loader2 className="h-4 w-4 animate-spin" />
             Memuat riwayat absensi...
+          </div>
+        ) : needsSession ? (
+          <div className="space-y-2 rounded-xl border border-zinc-200/80 bg-zinc-50 p-4 text-center">
+            <p className="text-sm font-semibold text-zinc-900">
+              Belum ada riwayat di perangkat ini
+            </p>
+            <p className="text-xs leading-relaxed text-zinc-600">
+              Lakukan 1x absen masuk atau pulang di browser ini terlebih
+              dahulu agar catatan kehadiran pribadi Anda tersimpan di perangkat
+              ini.
+            </p>
           </div>
         ) : error ? (
           <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-900">
@@ -173,13 +192,13 @@ export function MyHistoryModal({
           <div className="space-y-3">
             <div className="grid grid-cols-3 gap-2">
               <div className="rounded-xl border border-zinc-200/80 bg-zinc-50/70 p-2.5 text-center">
-                <p className="text-[11px] font-medium text-zinc-500">Hadir</p>
+                <p className="text-xs font-medium text-zinc-600">Hadir</p>
                 <p className="mt-0.5 text-lg font-bold tabular-nums text-zinc-950">
                   {data.summary.presentDays}
                 </p>
               </div>
               <div className="rounded-xl border border-zinc-200/80 bg-zinc-50/70 p-2.5 text-center">
-                <p className="text-[11px] font-medium text-zinc-500">
+                <p className="text-xs font-medium text-zinc-600">
                   Terlambat
                 </p>
                 <p
@@ -193,7 +212,7 @@ export function MyHistoryModal({
                 </p>
               </div>
               <div className="rounded-xl border border-zinc-200/80 bg-zinc-50/70 p-2.5 text-center">
-                <p className="text-[11px] font-medium text-zinc-500">
+                <p className="text-xs font-medium text-zinc-600">
                   Total Jam
                 </p>
                 <p className="mt-1 text-xs font-bold tabular-nums text-zinc-950">
@@ -205,7 +224,7 @@ export function MyHistoryModal({
             </div>
 
             {data.logs.length === 0 ? (
-              <div className="rounded-xl border border-zinc-200/80 bg-zinc-50/50 py-8 text-center text-xs text-zinc-500">
+              <div className="rounded-xl border border-zinc-200/80 bg-zinc-50/50 py-8 text-center text-xs text-zinc-600">
                 Belum ada catatan absensi pada bulan ini.
               </div>
             ) : (
@@ -218,14 +237,14 @@ export function MyHistoryModal({
                       </span>
                       <div className="flex items-center gap-1">
                         {item.isLate && (
-                          <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-800 ring-1 ring-amber-200">
+                          <span className="rounded-full bg-amber-50 px-2 py-0.5 text-xs font-semibold text-amber-800 ring-1 ring-amber-200">
                             Terlambat
                             {item.lateMinutes === null
                               ? ' (menit tidak diketahui)' : ` +${item.lateMinutes}m`}
                           </span>
                         )}
                         <span
-                          className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                          className={`rounded-full px-2 py-0.5 text-xs font-semibold ${
                             item.completionStatus === 'complete'
                               ? 'bg-emerald-50 text-emerald-800 ring-1 ring-emerald-200'
                               : item.completionStatus === 'check_in_only'
@@ -242,7 +261,7 @@ export function MyHistoryModal({
                       </div>
                     </div>
 
-                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-600">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-600">
                       <span className="font-medium tabular-nums text-zinc-800">
                         {item.checkInTime ?? '-'} → {item.checkOutTime ?? '-'}
                       </span>
@@ -255,8 +274,8 @@ export function MyHistoryModal({
                     </div>
 
                     {item.officeName && (
-                      <p className="inline-flex items-center gap-1 text-[10px] text-zinc-500">
-                        <MapPin className="h-3 w-3 text-zinc-400" />
+                      <p className="inline-flex items-center gap-1 text-xs text-zinc-600">
+                        <MapPin className="h-3 w-3 text-zinc-500" />
                         {item.officeName}
                       </p>
                     )}

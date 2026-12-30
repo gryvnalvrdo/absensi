@@ -21,6 +21,7 @@ import {
 } from '@/lib/security/signedProofs';
 import { createAdminSupabaseClient } from '@/lib/supabase/admin';
 import { isSupabaseAdminConfigured } from '@/lib/supabase/env';
+import { escapeIlikePattern } from '@/lib/supabase/postgrestUtils';
 import type { EmployeePublic } from '@/types/attendance';
 
 const NO_STORE = { 'Cache-Control': 'private, no-store' };
@@ -34,10 +35,6 @@ const lookupSchema = z.object({
   locationToken: z.string().trim().max(1024).optional(),
   deviceHash: z.string().trim().max(128).optional(),
 });
-
-function escapeIlikePattern(value: string): string {
-  return value.replace(/[\\%_]/g, (ch) => `\\${ch}`);
-}
 
 function toEmployeeLookupPublic(
   row: {
@@ -54,8 +51,6 @@ function toEmployeeLookupPublic(
     geofence_exempt: isGeofenceExempt,
     needs_position: isEmployeePositionUnset(row.position),
     needs_full_name: needsEmployeeFullNameInput(row.full_name, row.position),
-    bound_device: false,
-    bound_to_other_device: false,
   };
 }
 

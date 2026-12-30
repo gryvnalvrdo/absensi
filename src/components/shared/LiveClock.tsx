@@ -41,9 +41,9 @@ export function LiveClock({
         <div className="text-center">
           <p className="text-3xl font-bold tracking-tight tabular-nums text-zinc-950 sm:text-4xl">
             --:--:--{' '}
-            <span className="text-sm font-medium text-zinc-400">{tzLabel}</span>
+            <span className="text-sm font-medium text-zinc-600">{tzLabel}</span>
           </p>
-          <p className="mt-1 text-xs text-zinc-400">Memuat waktu server...</p>
+          <p className="mt-1 text-xs text-zinc-600">Memuat waktu server...</p>
         </div>
       );
     }
@@ -64,9 +64,9 @@ export function LiveClock({
       <div className="text-center">
         <p className="text-3xl font-bold tracking-tight tabular-nums text-zinc-950 sm:text-4xl">
           {timeFormatted}{' '}
-          <span className="text-sm font-semibold text-zinc-400">{tzLabel}</span>
+          <span className="text-sm font-semibold text-zinc-600">{tzLabel}</span>
         </p>
-        <p className="mt-1 text-xs font-medium text-zinc-500 sm:text-sm">
+        <p className="mt-1 text-xs font-medium text-zinc-600 sm:text-sm">
           {dateFormatted}
         </p>
       </div>
@@ -80,7 +80,7 @@ export function LiveClock({
           <Clock className="h-3.5 w-3.5 text-zinc-500" />
           <span>--:--:-- {tzLabel}</span>
         </div>
-        <p className="mt-1 text-xs text-zinc-400">Memuat waktu...</p>
+        <p className="mt-1 text-xs text-zinc-600">Memuat waktu...</p>
       </div>
     );
   }

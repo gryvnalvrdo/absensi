@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { after } from 'next/server';
 import { metric } from '@vercel/functions';
 import { z } from 'zod';
@@ -14,7 +15,6 @@ import {
   validateCompleteFullNameInput,
   validateEmployeePositionInput,
 } from '@/lib/attendance/personName';
-import { invalidateFirstAttendanceCache } from '@/lib/attendance/monthlyRecapServer';
 import {
   loadAttendancePolicy,
   toPublicGeofencePolicy,
@@ -47,6 +47,9 @@ import {
 import { reverseGeocodeLocation } from '@/lib/geo/reverseGeocode';
 import { broadcastAttendanceChange } from '@/lib/realtime/broadcast';
 import {
+  attachDeviceCookie,
+  attachEmployeeSessionCookie,
+  buildEmployeeSessionTokenForCookie,
   buildStoredDeviceToken,
   getDeviceCookieFromRequest,
   normalizeClientDeviceHash,
@@ -516,8 +519,18 @@ export async function POST(request: Request) {
       geofence_exempt: isExemptEmployee,
       needs_position: needsPosition,
       needs_full_name: needsFullName,
-      bound_device: false,
-      bound_to_other_device: false,
+      session_verified: true,
+    };
+
+    const attachVerifiedEmployeeCookies = <T,>(response: ReturnType<typeof apiOk<T>>) => {
+      const targetCookieId = cookieId ?? randomUUID();
+      if (!cookieId) {
+        attachDeviceCookie(response, targetCookieId);
+      }
+      return attachEmployeeSessionCookie(
+        response,
+        buildEmployeeSessionTokenForCookie(employeeId, targetCookieId)
+      );
     };
 
     const applyEmployeeProfileUpdate = async (): Promise<EmployeePublic> => {
@@ -558,8 +571,7 @@ export async function POST(request: Request) {
             geofence_exempt: isExemptEmployee,
             needs_position: isEmployeePositionUnset(nextPos),
             needs_full_name: needsEmployeeFullNameInput(nextName, nextPos),
-            bound_device: false,
-            bound_to_other_device: false,
+            session_verified: true,
           };
         }
 
@@ -579,8 +591,7 @@ export async function POST(request: Request) {
             geofence_exempt: isExemptEmployee,
             needs_position: isEmployeePositionUnset(nextPos),
             needs_full_name: needsEmployeeFullNameInput(nextName, nextPos),
-            bound_device: false,
-            bound_to_other_device: false,
+            session_verified: true,
           };
         }
       } catch (profileErr) {
@@ -676,22 +687,24 @@ export async function POST(request: Request) {
           broadcastAttendanceChange({ date: dateStr, source: 'check_in' })
         );
 
-        return apiOk(
-          {
-            actionType: 'check_in',
-            employee: resolvedEmployee,
-            log: toPublicLogSummary(mergedLog, checkInLateness),
-            locationName,
-            matchedOfficeName,
-            dmsCoords,
-            workDurationMinutes: calculateWorkDurationMinutes(
-              mergedLog.check_in_at,
-              mergedLog.check_out_at
-            ),
-            timezone: effectiveTimezone,
-          } satisfies AttendanceSubmitResult,
-          200,
-          NO_STORE
+        return attachVerifiedEmployeeCookies(
+          apiOk(
+            {
+              actionType: 'check_in',
+              employee: resolvedEmployee,
+              log: toPublicLogSummary(mergedLog, checkInLateness),
+              locationName,
+              matchedOfficeName,
+              dmsCoords,
+              workDurationMinutes: calculateWorkDurationMinutes(
+                mergedLog.check_in_at,
+                mergedLog.check_out_at
+              ),
+              timezone: effectiveTimezone,
+            } satisfies AttendanceSubmitResult,
+            200,
+            NO_STORE
+          )
         );
       }
 
@@ -729,7 +742,6 @@ export async function POST(request: Request) {
       }
 
       const log = insertedRow as AttendanceLog;
-      invalidateFirstAttendanceCache();
       const resolvedEmployee = await applyEmployeeProfileUpdate();
       metric('attendance.submitted', 1, {
         action: 'check_in',
@@ -740,19 +752,21 @@ export async function POST(request: Request) {
         broadcastAttendanceChange({ date: dateStr, source: 'check_in' })
       );
 
-      return apiOk(
-        {
-          actionType: 'check_in',
-          employee: resolvedEmployee,
-          log: toPublicLogSummary(log, checkInLateness),
-          locationName,
-          matchedOfficeName,
-          dmsCoords,
-          workDurationMinutes: null,
-          timezone: effectiveTimezone,
-        } satisfies AttendanceSubmitResult,
-        201,
-        NO_STORE
+      return attachVerifiedEmployeeCookies(
+        apiOk(
+          {
+            actionType: 'check_in',
+            employee: resolvedEmployee,
+            log: toPublicLogSummary(log, checkInLateness),
+            locationName,
+            matchedOfficeName,
+            dmsCoords,
+            workDurationMinutes: null,
+            timezone: effectiveTimezone,
+          } satisfies AttendanceSubmitResult,
+          201,
+          NO_STORE
+        )
       );
     }
 
@@ -825,7 +839,6 @@ export async function POST(request: Request) {
       }
 
       const outOnlyLog = insertedOutRow as AttendanceLog;
-      invalidateFirstAttendanceCache();
       const resolvedEmployee = await applyEmployeeProfileUpdate();
       metric('attendance.submitted', 1, {
         action: 'check_out',
@@ -836,19 +849,21 @@ export async function POST(request: Request) {
         broadcastAttendanceChange({ date: dateStr, source: 'check_out' })
       );
 
-      return apiOk(
-        {
-          actionType: 'check_out',
-          employee: resolvedEmployee,
-          log: toPublicLogSummary(outOnlyLog),
-          locationName,
-          matchedOfficeName,
-          dmsCoords,
-          workDurationMinutes: null,
-          timezone: effectiveTimezone,
-        } satisfies AttendanceSubmitResult,
-        201,
-        NO_STORE
+      return attachVerifiedEmployeeCookies(
+        apiOk(
+          {
+            actionType: 'check_out',
+            employee: resolvedEmployee,
+            log: toPublicLogSummary(outOnlyLog),
+            locationName,
+            matchedOfficeName,
+            dmsCoords,
+            workDurationMinutes: null,
+            timezone: effectiveTimezone,
+          } satisfies AttendanceSubmitResult,
+          201,
+          NO_STORE
+        )
       );
     }
 
@@ -900,22 +915,24 @@ export async function POST(request: Request) {
       broadcastAttendanceChange({ date: dateStr, source: 'check_out' })
     );
 
-    return apiOk(
-      {
-        actionType: 'check_out',
-        employee: resolvedEmployee,
-        log: toPublicLogSummary(updatedLog),
-        locationName,
-        matchedOfficeName,
-        dmsCoords,
-        workDurationMinutes: calculateWorkDurationMinutes(
-          updatedLog.check_in_at,
-          updatedLog.check_out_at
-        ),
-        timezone: effectiveTimezone,
-      } satisfies AttendanceSubmitResult,
-      200,
-      NO_STORE
+    return attachVerifiedEmployeeCookies(
+      apiOk(
+        {
+          actionType: 'check_out',
+          employee: resolvedEmployee,
+          log: toPublicLogSummary(updatedLog),
+          locationName,
+          matchedOfficeName,
+          dmsCoords,
+          workDurationMinutes: calculateWorkDurationMinutes(
+            updatedLog.check_in_at,
+            updatedLog.check_out_at
+          ),
+          timezone: effectiveTimezone,
+        } satisfies AttendanceSubmitResult,
+        200,
+        NO_STORE
+      )
     );
   } catch (err) {
     console.error('POST /api/attendance/submit error:', err);

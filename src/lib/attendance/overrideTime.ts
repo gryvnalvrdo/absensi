@@ -7,7 +7,11 @@ import {
 } from '@/lib/attendance/scheduleWindow';
 import { formatTimeId } from '@/lib/date/timeHelper';
 import { inferIndonesianTimezoneFromCoords } from '@/lib/date/timezoneHelper';
-import type { AttendanceLog, AttendanceStatus } from '@/types/attendance';
+import type {
+  AttendanceLog,
+  AttendanceStatus,
+  CheckOutStatus,
+} from '@/types/attendance';
 
 export interface OverrideTimeInput {
   existingLog: Pick<
@@ -22,11 +26,14 @@ export interface OverrideTimeInput {
     | 'check_out_latitude'
     | 'check_out_longitude'
     | 'anomaly_note'
-  >;
+  > & {
+    check_out_status?: CheckOutStatus | null;
+  };
   checkInTime: string;
   checkOutTime?: string | null;
   /** Cutoff recorded on the original check-in, not the current policy. */
   lateAfterTime: string | null;
+  checkOutStartTime?: string | null;
   defaultTimezone: string;
   adminName: string;
   customNote?: string | null;
@@ -38,6 +45,7 @@ export type OverrideTimeResult =
       checkInAt: string;
       checkOutAt: string | null;
       status: AttendanceStatus;
+      checkOutStatus: CheckOutStatus | null;
       adminNote: string;
       isLate: boolean;
       lateMinutes: number | null;
@@ -51,7 +59,8 @@ export type OverrideTimeResult =
 
 /**
  * Menghitung pembaruan waktu masuk (dan opsional waktu pulang) oleh Admin,
- * mengevaluasi ulang status terlambat/tepat waktu, serta menyusun jejak catatan audit.
+ * mengevaluasi ulang status terlambat/tepat waktu serta status pulang,
+ * dan menyusun jejak catatan audit.
  */
 export function computeAttendanceTimeOverride(
   params: OverrideTimeInput
@@ -61,6 +70,7 @@ export function computeAttendanceTimeOverride(
     checkInTime,
     checkOutTime,
     lateAfterTime,
+    checkOutStartTime,
     defaultTimezone,
     adminName,
     customNote,
@@ -166,11 +176,24 @@ export function computeAttendanceTimeOverride(
     note += ` (${trimmedCustom})`;
   }
 
+  let nextCheckOutStatus: CheckOutStatus | null = null;
+  if (nextCheckOutAt) {
+    if (cleanCheckOut !== null) {
+      const outSec = parseClockToSeconds(cleanCheckOut) ?? 0;
+      const startSec =
+        parseClockToSeconds(checkOutStartTime ?? '17:00') ?? 17 * 3600;
+      nextCheckOutStatus = outSec < startSec ? 'early_leave' : 'manual_admin';
+    } else {
+      nextCheckOutStatus = existingLog.check_out_status ?? 'manual_admin';
+    }
+  }
+
   return {
     ok: true,
     checkInAt: nextCheckInAt,
     checkOutAt: nextCheckOutAt,
     status: nextStatus,
+    checkOutStatus: nextCheckOutStatus,
     adminNote: note.slice(0, 300),
     isLate: lateness.isLate,
     lateMinutes: lateness.lateMinutes,

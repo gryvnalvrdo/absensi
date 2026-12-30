@@ -2,16 +2,24 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createClient } from '@supabase/supabase-js';
 import { runPhotoRetention } from '../src/lib/attendance/photoRetention';
-import { acceptsDeviceActivation, newDeviceActivation } from '../src/lib/security/deviceActivation';
 
-test('kode HR hanya berlaku untuk anggota, kode terbitan, dan masa berlaku yang tepat', () => {
-  const now = Date.UTC(2026, 11, 10);
-  const first = newDeviceActivation('employee-1', now);
-  const replacement = newDeviceActivation('employee-1', now + 1);
-  assert.ok(acceptsDeviceActivation('employee-1', first.marker, first.code, now));
-  assert.equal(acceptsDeviceActivation('employee-2', first.marker, first.code, now), false);
-  assert.equal(acceptsDeviceActivation('employee-1', replacement.marker, first.code, now + 2), false);
-  assert.equal(acceptsDeviceActivation('employee-1', first.marker, first.code, Date.parse(first.expiresAt)), false);
+test('retensi melewati pemindaian tanpa error saat days bernilai 0', async () => {
+  const db = createClient('https://fixture.invalid', 'dummy-key', {
+    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+    global: {
+      fetch: async () => {
+        throw new Error('Tidak boleh memanggil database saat retensi nonaktif (0 hari).');
+      },
+    },
+  });
+  const result = await runPhotoRetention(db, 0, Date.UTC(2026, 11, 10));
+  assert.deepEqual(result, {
+    scannedLogs: 0,
+    removedFiles: 0,
+    alreadyAbsent: 0,
+    failed: 0,
+    skippedRetention: true,
+  });
 });
 
 test('retensi menyimpan referensi yang gagal dan hanya mengosongkan path yang terkonfirmasi', async () => {

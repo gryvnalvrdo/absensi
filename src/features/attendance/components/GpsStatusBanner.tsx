@@ -1,8 +1,10 @@
 'use client';
 
+import { useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
+  ChevronDown,
   Loader2,
   MapPin,
   RefreshCw,
@@ -31,6 +33,7 @@ export function GpsStatusBanner({
   isExemptEmployee = false,
   onRefresh,
 }: GpsStatusBannerProps) {
+  const [showCoords, setShowCoords] = useState(false);
   const handleRefresh = onRefresh ?? geo.refreshLocation;
 
   if (geo.state === 'permission_denied') {
@@ -166,17 +169,17 @@ export function GpsStatusBanner({
             {locationVerification.reason &&
               locationVerification.nearestOfficeName &&
               distText && (
-                <p className="text-[11px] leading-relaxed text-red-800">
+                <p className="text-xs leading-relaxed text-red-800">
                   {locationVerification.reason}
                 </p>
               )}
-            <p className="text-[11px] leading-relaxed text-red-800">
+            <p className="text-xs leading-relaxed text-red-800">
               {locationVerification.hasExemptLookup
                 ? 'Pemilihan nama reguler disembunyikan sampai Anda berada di dalam radius kantor. Karyawan dengan izin Bebas Lokasi dapat mencari namanya di bawah.'
                 : 'Pemilihan nama dan kamera disembunyikan sampai Anda berada di dalam radius lokasi kantor.'}
             </p>
             {accuracy !== null && (
-              <p className="text-[11px] font-medium tabular-nums text-red-700">
+              <p className="text-xs font-medium tabular-nums text-red-800">
                 Akurasi GPS ±{accuracy}m
               </p>
             )}
@@ -223,20 +226,39 @@ export function GpsStatusBanner({
                   : 'Lokasi GPS Terdeteksi'}
             </p>
             {matchedOfficeName && (
-              <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 ring-1 ring-emerald-200">
+              <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-semibold text-emerald-800 ring-1 ring-emerald-200">
                 Dalam Area
               </span>
             )}
             {effectiveExempt && (
-              <span className="rounded-full bg-sky-50 px-2 py-0.5 text-[10px] font-semibold text-sky-700 ring-1 ring-sky-200">
+              <span className="rounded-full bg-sky-50 px-2 py-0.5 text-xs font-semibold text-sky-800 ring-1 ring-sky-200">
                 Bebas Lokasi
               </span>
             )}
           </div>
-          <p className="mt-0.5 truncate text-[11px] tabular-nums text-zinc-500">
-            {geo.dmsText}
-            {accuracy !== null ? ` • ±${accuracy}m` : ''}
-          </p>
+          <div className="mt-1">
+            <button
+              type="button"
+              onClick={() => setShowCoords((prev) => !prev)}
+              aria-expanded={showCoords}
+              className="inline-flex min-h-8 items-center gap-1 rounded-md text-xs font-medium text-zinc-600 underline decoration-zinc-300 underline-offset-2 hover:text-zinc-900"
+            >
+              <span>
+                {showCoords ? 'Sembunyikan detail lokasi' : 'Lihat detail lokasi'}
+              </span>
+              <ChevronDown
+                className={`h-3.5 w-3.5 transition-transform duration-150 ${
+                  showCoords ? 'rotate-180' : ''
+                }`}
+              />
+            </button>
+            {showCoords && (
+              <p className="mt-1 break-words text-xs tabular-nums text-zinc-600">
+                {geo.dmsText}
+                {accuracy !== null ? ` • Akurasi ±${accuracy}m` : ''}
+              </p>
+            )}
+          </div>
         </div>
       </div>
 

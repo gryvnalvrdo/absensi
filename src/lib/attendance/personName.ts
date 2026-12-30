@@ -16,10 +16,10 @@ export function normalizePersonText(raw: string): string {
 const PERSON_NAME_PATTERN = /^[\p{Script=Latin}0-9 .,'’()-]+$/u;
 
 export const PERSON_NAME_RULE_MESSAGE =
-  "Nama hanya boleh berisi huruf latin, angka, spasi, dan tanda baca . , ' ( ) -";
+  "Nama harus memuat huruf latin dan hanya boleh berisi huruf latin, angka, spasi, serta tanda baca . , ' ( ) -";
 
 export function isAllowedPersonName(value: string): boolean {
-  return PERSON_NAME_PATTERN.test(value);
+  return /\p{Script=Latin}/u.test(value) && PERSON_NAME_PATTERN.test(value);
 }
 
 const EMPLOYEE_POSITION_PATTERN = /^[\p{Script=Latin}0-9 .,'’()\/&-]+$/u;
@@ -92,6 +92,27 @@ export function validateCompleteFullNameInput(
     return { valid: false, error: PERSON_NAME_RULE_MESSAGE };
   }
   return { valid: true, value: clean };
+}
+
+export function validateAdminEmployeePositionInput(
+  raw: string
+): { valid: true; value: string } | { valid: false; error: string } {
+  const clean = normalizePersonText(raw);
+  if (clean.length === 0) {
+    return { valid: true, value: '' };
+  }
+  if (isEmployeePositionUnset(clean)) {
+    // Tetap izinkan placeholder lama seperti '-' atau 'Karyawan' agar data historis bisa disimpan tanpa memblokir Admin.
+    if (clean.length < 2 && clean !== '-') {
+      return {
+        valid: false,
+        error:
+          'Jabatan minimal 2 karakter, atau kosongkan agar diisi sendiri oleh karyawan.',
+      };
+    }
+    return { valid: true, value: clean };
+  }
+  return validateEmployeePositionInput(clean);
 }
 
 export function formatEmployeePositionLabel(

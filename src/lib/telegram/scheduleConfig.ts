@@ -28,7 +28,6 @@ export interface TelegramBotConfig {
   skipIfNoAttendance: boolean;
   morningTitle: string;
   eveningTitle: string;
-  includeYesterdayComparison: boolean;
   customFooterNote: string;
   recipients: TelegramRecipient[];
   dismissedEnvIds: string[];
@@ -150,7 +149,6 @@ export const DEFAULT_TELEGRAM_CONFIG: TelegramBotConfig = {
   skipIfNoAttendance: true,
   morningTitle: 'REKAP ABSEN MASUK PAGI',
   eveningTitle: 'REKAP ABSENSI HARIAN',
-  includeYesterdayComparison: false,
   customFooterNote: '',
   recipients: [],
   dismissedEnvIds: [],

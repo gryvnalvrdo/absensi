@@ -337,8 +337,6 @@ export async function POST(request: Request) {
       geofence_exempt: isExemptEmployee,
       needs_position: false,
       needs_full_name: false,
-      bound_device: false,
-      bound_to_other_device: false,
     };
 
     const sessionProof = signSessionProof({

@@ -9,9 +9,9 @@ export function LoadingSpinner({
 }) {
   return (
     <div
-      className={`flex items-center justify-center gap-2 text-sm text-slate-600 ${className}`}
+      className={`flex items-center justify-center gap-2 text-sm text-zinc-600 ${className}`}
     >
-      <Loader2 className="h-4 w-4 animate-spin text-indigo-600" />
+      <Loader2 className="h-4 w-4 animate-spin text-zinc-900" />
       <span>{label}</span>
     </div>
   );

@@ -14,6 +14,8 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { TimeInput24h } from '@/components/ui/time-input-24h';
+import { useBeforeUnloadGuard } from '@/hooks/useUnsavedGuard';
 import { formatEmployeePositionLabel } from '@/lib/attendance/personName';
 import { parseClockToSeconds } from '@/lib/attendance/policyConfig';
 import { recordedCutoff } from '@/lib/attendance/recordedLateness';
@@ -68,6 +70,17 @@ export function OverrideTimeModal({
   const outTzLabel = getTimezoneShortLabel(outTimezone);
 
   const recordedIn = log ? formatTimeId(log.check_in_at, inTimezone, false) : '';
+  const recordedOut =
+    log?.check_out_at ? formatTimeId(log.check_out_at, outTimezone, false) : '';
+  useBeforeUnloadGuard(
+    Boolean(
+      target &&
+        (submitting ||
+          checkInTime !== recordedIn ||
+          checkOutTime !== recordedOut ||
+          note.trim().length > 0)
+    )
+  );
   const hasValidNewIn = parseClockToSeconds(checkInTime) !== null;
   const hasChangedIn =
     Boolean(recordedIn && recordedIn !== '-') &&
@@ -136,12 +149,12 @@ export function OverrideTimeModal({
               {/* Before -> After Summary Card */}
               <div className="rounded-xl border border-zinc-200/80 bg-zinc-50/70 p-3.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-[11px] font-medium text-zinc-500">
+                  <span className="text-xs font-medium text-zinc-600">
                     Jam Masuk
                   </span>
                   {lateAfterTime && overridePreview ? (
                     <span
-                      className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-semibold ${
+                      className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-semibold ${
                         overridePreview.isLate
                           ? 'border-amber-200 bg-amber-50 text-amber-800'
                           : 'border-emerald-200 bg-emerald-50 text-emerald-800'
@@ -155,7 +168,7 @@ export function OverrideTimeModal({
                         }`}
                       />
                       {overridePreview.isLate
-                        ? `Terlambat +${overridePreview.lateMinutes}m`
+                        ? `Terlambat +${overridePreview.lateMinutes} mnt`
                         : 'Tepat Waktu'}
                     </span>
                   ) : log.is_late ? (
@@ -167,7 +180,7 @@ export function OverrideTimeModal({
                   <span
                     className={`text-lg font-semibold tabular-nums ${
                       hasChangedIn
-                        ? 'text-zinc-400 line-through'
+                        ? 'text-zinc-500 line-through'
                         : 'text-zinc-950'
                     }`}
                   >
@@ -175,23 +188,23 @@ export function OverrideTimeModal({
                   </span>
                   {hasChangedIn ? (
                     <>
-                      <ArrowRight className="h-4 w-4 shrink-0 self-center text-zinc-400" />
+                      <ArrowRight className="h-4 w-4 shrink-0 self-center text-zinc-500" />
                       <span className="text-lg font-bold tabular-nums text-zinc-950">
                         {checkInTime}
                       </span>
-                      <span className="text-xs font-medium text-zinc-400">
+                      <span className="text-xs font-medium text-zinc-600">
                         {tzLabel}
                       </span>
                     </>
                   ) : (
-                    <span className="text-xs font-medium text-zinc-400">
+                    <span className="text-xs font-medium text-zinc-600">
                       {tzLabel}
                     </span>
                   )}
                 </div>
 
                 {!lateAfterTime && (
-                  <p className="mt-2 text-[11px] text-zinc-400">
+                  <p className="mt-2 text-xs text-zinc-600">
                     Log lama tidak memiliki batas waktu tersimpan; status
                     terlambat tetap dipertahankan.
                   </p>
@@ -208,46 +221,34 @@ export function OverrideTimeModal({
                   }
                 >
                   <div className="space-y-1.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <Label
-                        htmlFor="override-checkin-time"
-                        className="text-xs font-medium text-zinc-700"
-                      >
-                        Jam Masuk
-                      </Label>
-                      <span className="text-[11px] font-medium text-zinc-400">
-                        {tzLabel}
-                      </span>
-                    </div>
-                    <Input
+                    <Label
+                      htmlFor="override-checkin-time"
+                      className="text-xs font-medium text-[#55595E]"
+                    >
+                      Jam Masuk
+                    </Label>
+                    <TimeInput24h
                       id="override-checkin-time"
-                      type="time"
                       value={checkInTime}
-                      onChange={(e) => onCheckInTimeChange(e.target.value)}
+                      onChange={onCheckInTimeChange}
+                      tzLabel={tzLabel}
                       required
-                      className="h-11 rounded-xl border-zinc-200 bg-white px-3.5 text-base font-semibold tabular-nums text-zinc-950 shadow-[0_1px_2px_rgba(16,24,40,0.03)] focus-visible:border-zinc-400 md:text-base"
                     />
                   </div>
 
                   {log.check_out_at && (
                     <div className="space-y-1.5">
-                      <div className="flex items-center justify-between gap-2">
-                        <Label
-                          htmlFor="override-checkout-time"
-                          className="text-xs font-medium text-zinc-700"
-                        >
-                          Jam Pulang
-                        </Label>
-                        <span className="text-[11px] font-medium text-zinc-400">
-                          {outTzLabel}
-                        </span>
-                      </div>
-                      <Input
+                      <Label
+                        htmlFor="override-checkout-time"
+                        className="text-xs font-medium text-[#55595E]"
+                      >
+                        Jam Pulang
+                      </Label>
+                      <TimeInput24h
                         id="override-checkout-time"
-                        type="time"
                         value={checkOutTime}
-                        onChange={(e) => onCheckOutTimeChange(e.target.value)}
-                        className="h-11 rounded-xl border-zinc-200 bg-white px-3.5 text-base font-semibold tabular-nums text-zinc-950 shadow-[0_1px_2px_rgba(16,24,40,0.03)] focus-visible:border-zinc-400 md:text-base"
+                        onChange={onCheckOutTimeChange}
+                        tzLabel={outTzLabel}
                       />
                     </div>
                   )}
@@ -262,7 +263,7 @@ export function OverrideTimeModal({
                           key={preset.value}
                           type="button"
                           onClick={() => onCheckInTimeChange(preset.value)}
-                          className={`inline-flex h-7 items-center rounded-full border px-2.5 text-[11px] font-medium tabular-nums transition-colors outline-none focus-visible:ring-2 focus-visible:ring-zinc-900/15 ${
+                          className={`inline-flex h-7 items-center rounded-full border px-2.5 text-xs font-medium tabular-nums transition-colors outline-none focus-visible:ring-2 focus-visible:ring-zinc-900/15 ${
                             active
                               ? 'border-zinc-900 bg-zinc-900 text-white'
                               : 'border-zinc-200 bg-white text-zinc-600 hover:border-zinc-300 hover:bg-zinc-50 hover:text-zinc-950'
@@ -283,7 +284,7 @@ export function OverrideTimeModal({
                   className="text-xs font-medium text-zinc-700"
                 >
                   Catatan{' '}
-                  <span className="font-normal text-zinc-400">(Opsional)</span>
+                  <span className="font-normal text-zinc-600">(Opsional)</span>
                 </Label>
                 <Input
                   id="override-note"
@@ -292,7 +293,7 @@ export function OverrideTimeModal({
                   value={note}
                   onChange={(e) => onNoteChange(e.target.value)}
                   placeholder="Tambahkan alasan bila perlu..."
-                  className="h-10 rounded-xl border-zinc-200 bg-white px-3 text-sm text-zinc-900 placeholder:text-zinc-400 focus-visible:border-zinc-400"
+                  className="h-10 rounded-[10px] border-[#D4D7DC] bg-white px-3 text-base text-[#232425] placeholder:text-[#5F6368] focus-visible:border-[#2A58EF] lg:text-sm"
                 />
               </div>
 
@@ -320,7 +321,7 @@ export function OverrideTimeModal({
             <Button
               type="submit"
               disabled={submitting}
-              className="h-10 rounded-xl bg-[#18181B] px-4 text-xs font-semibold text-white shadow-xs hover:bg-zinc-800"
+              className="h-10 rounded-xl bg-primary px-4 text-xs font-semibold text-white shadow-xs hover:bg-zinc-800"
             >
               {submitting ? (
                 <>

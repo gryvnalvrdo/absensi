@@ -14,6 +14,7 @@ import {
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { SegmentedTabs } from '@/components/ui/segmented-tabs';
+import { useBeforeUnloadGuard } from '@/hooks/useUnsavedGuard';
 import type { ApiResponse, EmployeeAdmin } from '@/types/attendance';
 
 export type AccountCreationKind = 'employee' | 'admin';
@@ -48,6 +49,15 @@ function QuickAddAccountBody({
 
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const isDirty = Boolean(
+    empName.trim() ||
+      empPosition.trim() ||
+      adminName.trim() ||
+      adminIdentifier.trim() ||
+      adminPassword
+  );
+  useBeforeUnloadGuard(isDirty || submitting);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -161,7 +171,7 @@ function QuickAddAccountBody({
               onChange={(e) => setEmpPosition(e.target.value)}
               placeholder="Kosongkan agar diisi karyawan saat absen"
             />
-            <p className="text-[11px] text-zinc-500">
+            <p className="text-xs text-zinc-600">
               Karyawan baru bisa memilih namanya saat absen pertama lalu HP
               otomatis terhubung.
             </p>
@@ -208,7 +218,7 @@ function QuickAddAccountBody({
                 type={showPassword ? 'text' : 'password'}
                 value={adminPassword}
                 onChange={(e) => setAdminPassword(e.target.value)}
-                placeholder="Minimal 8 karakter"
+                placeholder="Min. 8 karakter, kombinasi huruf & angka"
                 autoComplete="new-password"
                 minLength={8}
                 maxLength={128}
@@ -223,7 +233,7 @@ function QuickAddAccountBody({
                     ? 'Sembunyikan kata sandi'
                     : 'Tampilkan kata sandi'
                 }
-                className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded p-1 text-zinc-400 hover:text-zinc-800"
+                className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded p-1 text-zinc-600 hover:text-zinc-900"
               >
                 {showPassword ? (
                   <EyeOff className="h-4 w-4" />
@@ -254,7 +264,7 @@ function QuickAddAccountBody({
         <Button
           type="submit"
           disabled={submitting}
-          className="bg-[#18181B] text-white hover:bg-zinc-800"
+          className="bg-primary text-white hover:bg-zinc-800"
         >
           {submitting ? (
             <>

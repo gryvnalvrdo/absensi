@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { Bell, BellOff, BellRing, Loader2, Share } from 'lucide-react';
+import { Bell, BellOff, BellRing, Loader2, Share, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 
 interface WebPushBannerProps {
@@ -9,6 +9,7 @@ interface WebPushBannerProps {
   employeeId?: string | null;
   employeeName?: string | null;
   deviceHash?: string | null;
+  syncTrigger?: number;
 }
 
 function urlBase64ToUint8Array(base64String: string): Uint8Array<ArrayBuffer> {
@@ -28,6 +29,7 @@ export function WebPushBanner({
   employeeId,
   employeeName,
   deviceHash,
+  syncTrigger = 0,
 }: WebPushBannerProps) {
   const [supported, setSupported] = useState(false);
   const [isIosSafariTip, setIsIosSafariTip] = useState(false);
@@ -35,6 +37,7 @@ export function WebPushBanner({
   const [subscribed, setSubscribed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [statusError, setStatusError] = useState<string | null>(null);
+  const [dismissedBlocked, setDismissedBlocked] = useState(false);
 
   const syncSubscriptionToServer = useCallback(
     async (
@@ -90,6 +93,9 @@ export function WebPushBanner({
 
       setSupported(true);
       setPermission(Notification.permission);
+      if (window.sessionStorage.getItem('absensi_push_blocked_dismissed') === '1') {
+        setDismissedBlocked(true);
+      }
 
       void navigator.serviceWorker.getRegistration('/sw.js').then(async (reg) => {
         if (!reg) return;
@@ -107,14 +113,14 @@ export function WebPushBanner({
     }, 0);
 
     return () => window.clearTimeout(timer);
-  }, [deviceHash, employeeId, employeeName, syncSubscriptionToServer]);
+  }, [deviceHash, employeeId, employeeName, syncSubscriptionToServer, syncTrigger]);
 
   if (!vapidPublicKey) return null;
 
   if (isIosSafariTip) {
     return (
-      <div className="flex items-center gap-2 rounded-xl border border-zinc-200/80 bg-white px-3.5 py-2.5 text-[11px] text-zinc-600">
-        <Share className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
+      <div className="flex items-center gap-2 rounded-xl border border-zinc-200/80 bg-white px-3.5 py-2.5 text-xs text-zinc-600">
+        <Share className="h-3.5 w-3.5 shrink-0 text-zinc-600" />
         <span>
           iPhone: ketuk <strong>Bagikan → Tambah ke Layar Utama</strong> untuk
           mengaktifkan pengingat absen.
@@ -123,7 +129,42 @@ export function WebPushBanner({
     );
   }
 
-  if (!supported || permission === 'denied') return null;
+  if (!supported) return null;
+
+  if (permission === 'denied') {
+    if (dismissedBlocked) return null;
+    return (
+      <div className="flex items-start gap-2.5 rounded-2xl border border-amber-200/90 bg-amber-50/80 px-3.5 py-2.5 text-xs text-amber-950">
+        <BellOff className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
+        <div className="min-w-0 flex-1 space-y-0.5">
+          <p className="font-semibold">Pengingat absen belum aktif</p>
+          <p className="leading-relaxed text-amber-900">
+            Izin notifikasi masih diblokir browser. Jika ingin pengingat jam
+            masuk dan pulang, buka setelan situs di bilah alamat lalu izinkan{' '}
+            <strong>Notifikasi</strong>.
+          </p>
+        </div>
+        <button
+          type="button"
+          aria-label="Tutup info pengingat diblokir"
+          onClick={() => {
+            setDismissedBlocked(true);
+            try {
+              window.sessionStorage.setItem(
+                'absensi_push_blocked_dismissed',
+                '1'
+              );
+            } catch {
+              // Abaikan error penyimpanan sesi
+            }
+          }}
+          className="flex min-h-9 min-w-9 shrink-0 items-center justify-center rounded-lg text-amber-800 hover:bg-amber-100 hover:text-amber-950"
+        >
+          <X className="h-4 w-4" />
+        </button>
+      </div>
+    );
+  }
 
   const handleEnable = async () => {
     setBusy(true);
@@ -132,7 +173,9 @@ export function WebPushBanner({
       const perm = await Notification.requestPermission();
       setPermission(perm);
       if (perm !== 'granted') {
-        setStatusError('Izin notifikasi belum diberikan.');
+        setStatusError(
+          'Izin notifikasi belum diizinkan. Aktifkan notifikasi browser agar pengingat berjalan.'
+        );
         return;
       }
 
@@ -155,7 +198,9 @@ export function WebPushBanner({
       );
       setSubscribed(true);
     } catch {
-      setStatusError('Gagal mengaktifkan pengingat di browser ini.');
+      setStatusError(
+        'Browser ini belum mengizinkan layanan notifikasi (mis. mode penyamaran/Incognito). Gunakan Chrome atau Safari biasa.'
+      );
     } finally {
       setBusy(false);
     }
@@ -195,7 +240,7 @@ export function WebPushBanner({
           type="button"
           disabled={busy}
           onClick={() => void handleDisable()}
-          className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 hover:text-emerald-950 hover:underline disabled:opacity-50"
+          className="inline-flex min-h-9 items-center gap-1 px-2 text-xs font-medium text-emerald-800 hover:text-emerald-950 hover:underline disabled:opacity-50"
         >
           {busy ? <Loader2 className="h-3 w-3 animate-spin" /> : <BellOff className="h-3 w-3" />}
           Matikan
@@ -214,8 +259,8 @@ export function WebPushBanner({
           <p className="text-xs font-semibold leading-snug text-zinc-900">
             Pengingat Absen Otomatis
           </p>
-          <p className="text-[11px] leading-snug text-zinc-500">
-            {statusError ?? 'Notifikasi jadwal masuk & pulang di HP ini'}
+          <p className="text-xs leading-snug text-zinc-600">
+            {statusError ?? 'Pengingat jadwal masuk & pulang di perangkat ini'}
           </p>
         </div>
       </div>
@@ -225,7 +270,7 @@ export function WebPushBanner({
         size="sm"
         disabled={busy}
         onClick={() => void handleEnable()}
-        className="min-h-9 shrink-0 rounded-lg bg-[#18181B] px-3 text-xs font-semibold text-white hover:bg-zinc-800"
+        className="min-h-10 shrink-0 rounded-lg bg-primary px-3 text-xs font-semibold text-primary-foreground hover:bg-zinc-800"
       >
         {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : 'Aktifkan'}
       </Button>

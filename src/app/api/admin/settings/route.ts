@@ -8,8 +8,12 @@ import {
 import { parseClockToSeconds } from '@/lib/attendance/policyConfig';
 import {
   loadAttendancePolicy,
+  loadAttendancePolicyWithVersion,
   saveAttendancePolicy,
 } from '@/lib/attendance/policyStore';
+import { ConfigVersionConflictError } from '@/lib/supabase/configDocumentStore';
+import { createAdminSupabaseClient } from '@/lib/supabase/admin';
+import { isMissingOfficeIdColumnError } from '@/lib/supabase/employeeOfficeColumn';
 import { loadPushSubscribers } from '@/lib/push/pushStore';
 import { getLocalDateTimeParts } from '@/lib/date/timeHelper';
 import { normalizeIndonesianTimezone } from '@/lib/date/timezoneHelper';
@@ -85,12 +89,12 @@ const updateSettingsSchema = z
     webPushEnabled: z.boolean(),
     morningReminderTime: clockFieldSchema,
     eveningReminderTime: clockFieldSchema,
-    enforceSingleDevicePerDay: z.boolean(),
     photoRetentionDays: z
       .number()
       .refine((v) => [0, 30, 60, 90, 180].includes(v), {
         message: 'Retensi foto harus 0, 30, 60, 90, atau 180 hari.',
       }),
+    expectedUpdatedAt: z.string().trim().max(64).optional(),
   })
   .superRefine((val, ctx) => {
     if (val.lockCheckInWindow) {
@@ -132,7 +136,7 @@ export async function GET(request: Request) {
     );
   }
 
-  const auth = await requireAdmin();
+  const auth = await requireAdmin({ strict: true });
   if (!auth.authorized) {
     return auth.response;
   }
@@ -166,15 +170,18 @@ export async function GET(request: Request) {
   }
 }
 
+const NO_STORE = { 'Cache-Control': 'private, no-store' };
+
 export async function PUT(request: Request) {
   if (!isSameOriginRequest(request)) {
     return apiError(
       'Permintaan tidak berasal dari domain aplikasi yang sah.',
-      403
+      403,
+      NO_STORE
     );
   }
 
-  const auth = await requireAdmin();
+  const auth = await requireAdmin({ strict: true });
   if (!auth.authorized) {
     return auth.response;
   }
@@ -183,21 +190,35 @@ export async function PUT(request: Request) {
   try {
     body = await request.json();
   } catch {
-    return apiError('Format permintaan tidak valid.', 400);
+    return apiError('Format permintaan tidak valid.', 400, NO_STORE);
   }
 
   const parsed = updateSettingsSchema.safeParse(body);
   if (!parsed.success) {
     return apiError(
       parsed.error.issues[0]?.message ?? 'Pengaturan tidak valid.',
-      400
+      400,
+      NO_STORE
     );
   }
 
   try {
-    const [current, calendarToday] = await Promise.all([
-      loadAttendancePolicy({ strictRead: true }), hrToday(),
-    ]);
+    const [{ policy: current, version: expectedVersion }, calendarToday] =
+      await Promise.all([
+        loadAttendancePolicyWithVersion({ strictRead: true }),
+        hrToday(),
+      ]);
+    if (
+      parsed.data.expectedUpdatedAt &&
+      current.updatedAt &&
+      parsed.data.expectedUpdatedAt !== current.updatedAt
+    ) {
+      return apiError(
+        'Pengaturan baru saja diubah di tab atau perangkat lain. Muat ulang data terbaru sebelum menyimpan.',
+        409,
+        NO_STORE
+      );
+    }
     if (parsed.data.holidays) {
       if (!keepsElapsedHolidays(current.holidays, parsed.data.holidays, calendarToday)) {
         return apiError('Hari libur sebelum hari ini tidak dapat ditambah, diubah, atau dihapus.', 409);
@@ -229,26 +250,51 @@ export async function PUT(request: Request) {
         );
       }
     }
-    const saved = await saveAttendancePolicy({
-      ...parsed.data,
-      holidays: parsed.data.holidays ?? current.holidays,
-      useNationalHolidays:
-        parsed.data.useNationalHolidays ?? current.useNationalHolidays,
-      includeCutiBersama:
-        parsed.data.includeCutiBersama ?? current.includeCutiBersama,
-      excludedNationalHolidayDates:
-        parsed.data.excludedNationalHolidayDates ??
-        current.excludedNationalHolidayDates,
-      geofenceExemptEmployeeIds: current.geofenceExemptEmployeeIds,
-      lastMorningPushDate: current.lastMorningPushDate,
-      lastEveningPushDate: current.lastEveningPushDate,
-      updatedAt: '',
-    });
+    const removedOfficeIds = current.officeLocations
+      .map((o) => o.id)
+      .filter((id) => !parsed.data.officeLocations.some((next) => next.id === id));
+
+    const saved = await saveAttendancePolicy(
+      {
+        ...parsed.data,
+        holidays: parsed.data.holidays ?? current.holidays,
+        useNationalHolidays:
+          parsed.data.useNationalHolidays ?? current.useNationalHolidays,
+        includeCutiBersama:
+          parsed.data.includeCutiBersama ?? current.includeCutiBersama,
+        excludedNationalHolidayDates:
+          parsed.data.excludedNationalHolidayDates ??
+          current.excludedNationalHolidayDates,
+        geofenceExemptEmployeeIds: current.geofenceExemptEmployeeIds,
+        lastMorningPushDate: current.lastMorningPushDate,
+        lastEveningPushDate: current.lastEveningPushDate,
+        updatedAt: '',
+      },
+      { expectedVersion }
+    );
+
+    if (removedOfficeIds.length > 0) {
+      try {
+        const adminClient = createAdminSupabaseClient();
+        const orphanCleanup = await adminClient
+          .from('employees')
+          .update({ office_id: null })
+          .in('office_id', removedOfficeIds);
+        if (orphanCleanup.error && !isMissingOfficeIdColumnError(orphanCleanup.error)) {
+          console.warn('[admin/settings] cleanup orphan office_id failed:', orphanCleanup.error);
+        }
+      } catch (cleanupErr) {
+        console.warn('[admin/settings] cleanup orphan office_id exception:', cleanupErr);
+      }
+    }
 
     after(() => broadcastAttendanceChange({ date: '', source: 'employee' }));
-    return apiOk({ policy: saved });
+    return apiOk({ policy: saved }, 200, NO_STORE);
   } catch (err) {
+    if (err instanceof ConfigVersionConflictError) {
+      return apiError(err.message, 409, NO_STORE);
+    }
     console.error('PUT /api/admin/settings error:', err);
-    return apiError('Gagal menyimpan pengaturan.', 500);
+    return apiError('Gagal menyimpan pengaturan.', 500, NO_STORE);
   }
 }

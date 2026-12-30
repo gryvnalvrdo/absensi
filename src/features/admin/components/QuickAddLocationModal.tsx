@@ -232,25 +232,25 @@ function QuickAddLocationForm({
           className="text-xs"
         />
         {resolvingUrl && (
-          <p className="inline-flex items-center gap-1 text-[11px] text-zinc-500">
+          <p className="inline-flex items-center gap-1 text-xs text-zinc-600">
             <Loader2 className="h-3 w-3 animate-spin" />
             Mengambil koordinat dari link pendek...
           </p>
         )}
         {coordsParsed && !resolvingUrl && (
-          <p className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700">
+          <p className="inline-flex items-center gap-1 text-xs font-medium text-emerald-700">
             <Check className="h-3 w-3" />
             Koordinat berhasil terbaca dari link.
           </p>
         )}
         {resolveHint && !resolvingUrl && (
-          <p className="text-[11px] text-amber-700">{resolveHint}</p>
+          <p className="text-xs text-amber-700">{resolveHint}</p>
         )}
       </div>
 
       <div className="grid grid-cols-3 gap-2.5">
         <div className="space-y-1">
-          <Label htmlFor="quick-loc-lat" className="text-[11px] text-zinc-600">
+          <Label htmlFor="quick-loc-lat" className="text-xs text-zinc-600">
             Latitude <span className="text-red-500">*</span>
           </Label>
           <Input
@@ -265,7 +265,7 @@ function QuickAddLocationForm({
           />
         </div>
         <div className="space-y-1">
-          <Label htmlFor="quick-loc-lng" className="text-[11px] text-zinc-600">
+          <Label htmlFor="quick-loc-lng" className="text-xs text-zinc-600">
             Longitude <span className="text-red-500">*</span>
           </Label>
           <Input
@@ -280,7 +280,7 @@ function QuickAddLocationForm({
           />
         </div>
         <div className="space-y-1">
-          <Label htmlFor="quick-loc-rad" className="text-[11px] text-zinc-600">
+          <Label htmlFor="quick-loc-rad" className="text-xs text-zinc-600">
             Radius (m)
           </Label>
           <Input
@@ -295,7 +295,7 @@ function QuickAddLocationForm({
           />
         </div>
       </div>
-      <p className="-mt-2 text-[11px] text-zinc-500">
+      <p className="-mt-2 text-xs text-zinc-600">
         Radius adalah jarak maksimal dari titik kantor agar karyawan boleh absen.
       </p>
 
@@ -317,7 +317,7 @@ function QuickAddLocationForm({
         <Button
           type="submit"
           disabled={submitting}
-          className="bg-[#18181B] text-white hover:bg-zinc-800"
+          className="bg-primary text-white hover:bg-zinc-800"
         >
           {submitting ? (
             <>

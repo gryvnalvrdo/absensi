@@ -1,13 +1,45 @@
 import type { NextConfig } from 'next';
 
 const isDev = process.env.NODE_ENV !== 'production';
+
+function resolveSupabaseCspSources(): { img: string; connect: string } {
+  const rawUrl = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
+  if (rawUrl) {
+    try {
+      const parsed = new URL(rawUrl);
+      if (parsed.protocol === 'https:') {
+        return {
+          img: `https://${parsed.host}`,
+          connect: `https://${parsed.host} wss://${parsed.host}`,
+        };
+      }
+      if (parsed.protocol === 'http:') {
+        return {
+          img: `http://${parsed.host}`,
+          connect: `http://${parsed.host} ws://${parsed.host}`,
+        };
+      }
+    } catch {
+      // Gunakan fallback host Supabase standar jika URL env tidak valid.
+    }
+  }
+  return {
+    img: 'https://*.supabase.co',
+    connect: 'https://*.supabase.co wss://*.supabase.co',
+  };
+}
+
+const supabaseCsp = resolveSupabaseCspSources();
+
+// Next.js 16 `cacheComponents: true` melayani shell statis/PPR tanpa nonce per-request,
+// sehingga CSP memakai header statis (tetap tanpa `'unsafe-eval'` pada build produksi).
 const cspValue = [
   "default-src 'self'",
   `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ''}`,
   "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data: blob: https://*.supabase.co",
+  `img-src 'self' data: blob: ${supabaseCsp.img}`,
   "font-src 'self' data:",
-  "connect-src 'self' https://*.supabase.co wss://*.supabase.co",
+  `connect-src 'self' ${supabaseCsp.connect}`,
   "media-src 'self' blob:",
   "worker-src 'self'",
   "manifest-src 'self'",

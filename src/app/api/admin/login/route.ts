@@ -7,7 +7,11 @@ import {
 import { getAdminUsernameDomain } from '@/lib/security/adminAccount';
 import { primeAdminRoleCache } from '@/lib/security/authGuard';
 import { isSameOriginRequest } from '@/lib/security/originCheck';
-import { checkRateLimit } from '@/lib/security/rateLimit';
+import {
+  clearRateLimitKey,
+  peekRateLimit,
+  recordRateLimitHit,
+} from '@/lib/security/rateLimit';
 import { createAdminSupabaseClient } from '@/lib/supabase/admin';
 import {
   isSupabaseAdminConfigured,
@@ -43,16 +47,14 @@ export async function POST(request: Request) {
   }
 
   const ip = getClientIp(request);
-  const rate = checkRateLimit(
-    `admin_login:${ip}`,
-    LOGIN_RATE_LIMIT_MAX,
-    LOGIN_RATE_LIMIT_WINDOW_MS
-  );
-  if (!rate.allowed) {
+  const ipKey = `admin_login_ip:${ip}`;
+  const ipLimit = 20;
+  const ipRate = peekRateLimit(ipKey, ipLimit, LOGIN_RATE_LIMIT_WINDOW_MS);
+  if (!ipRate.allowed) {
     return apiError(
-      'Terlalu banyak percobaan login gagal. Coba lagi dalam 15 menit.',
+      'Terlalu banyak percobaan login gagal dari jaringan Anda. Coba lagi dalam 15 menit.',
       429,
-      { ...NO_STORE, 'Retry-After': String(rate.retryAfterSeconds) }
+      { ...NO_STORE, 'Retry-After': String(ipRate.retryAfterSeconds) }
     );
   }
 
@@ -73,16 +75,17 @@ export async function POST(request: Request) {
   }
 
   const trimmed = parsed.data.identifier.trim().toLowerCase();
-  const idRate = checkRateLimit(
-    `admin_login_id:${trimmed}`,
+  const pairKey = `admin_login_pair:${ip}:${trimmed}`;
+  const pairRate = peekRateLimit(
+    pairKey,
     LOGIN_RATE_LIMIT_MAX,
     LOGIN_RATE_LIMIT_WINDOW_MS
   );
-  if (!idRate.allowed) {
+  if (!pairRate.allowed) {
     return apiError(
       'Terlalu banyak percobaan login gagal. Coba lagi dalam 15 menit.',
       429,
-      { ...NO_STORE, 'Retry-After': String(idRate.retryAfterSeconds) }
+      { ...NO_STORE, 'Retry-After': String(pairRate.retryAfterSeconds) }
     );
   }
 
@@ -108,6 +111,12 @@ export async function POST(request: Request) {
     }
 
     if (signInError || !data.user) {
+      recordRateLimitHit(ipKey, ipLimit, LOGIN_RATE_LIMIT_WINDOW_MS);
+      recordRateLimitHit(
+        pairKey,
+        LOGIN_RATE_LIMIT_MAX,
+        LOGIN_RATE_LIMIT_WINDOW_MS
+      );
       return apiError('Username / email atau kata sandi salah.', 401, NO_STORE);
     }
 
@@ -123,9 +132,16 @@ export async function POST(request: Request) {
       if (signOutErr) {
         await clearSupabaseAuthCookies();
       }
+      recordRateLimitHit(ipKey, ipLimit, LOGIN_RATE_LIMIT_WINDOW_MS);
+      recordRateLimitHit(
+        pairKey,
+        LOGIN_RATE_LIMIT_MAX,
+        LOGIN_RATE_LIMIT_WINDOW_MS
+      );
       return apiError('Username / email atau kata sandi salah.', 401, NO_STORE);
     }
 
+    clearRateLimitKey(pairKey);
     const adminName = (adminRecord.full_name as string) || 'Admin';
     primeAdminRoleCache(data.user.id, adminName);
 

@@ -16,7 +16,7 @@ export function Switch({ size = 'default', className, ...props }: SwitchProps) {
     <SwitchPrimitive.Root
       data-slot="switch"
       className={cn(
-        'inline-flex shrink-0 cursor-pointer items-center rounded-full border border-zinc-300/80 bg-zinc-200 p-0.5 transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring/50 data-checked:border-[#18181B] data-checked:bg-[#18181B] data-disabled:cursor-not-allowed data-disabled:opacity-50',
+        'inline-flex shrink-0 cursor-pointer items-center rounded-full border border-zinc-300/80 bg-zinc-200 p-0.5 transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring/50 data-checked:border-primary data-checked:bg-primary data-disabled:cursor-not-allowed data-disabled:opacity-50',
         size === 'sm' ? 'h-5 w-9' : 'h-6 w-10',
         className
       )}
@@ -72,17 +72,17 @@ export function SettingToggleRow({
       <div className="min-w-0">
         <p className="text-xs font-medium text-zinc-900">{label}</p>
         {description && (
-          <p className="mt-0.5 text-[11px] leading-snug text-zinc-500">
+          <p className="mt-0.5 text-xs leading-snug text-zinc-600">
             {description}
           </p>
         )}
       </div>
 
-      <div className="flex shrink-0 items-center gap-2.5">
+      <div className="flex min-h-6 shrink-0 items-center gap-2.5">
         <span
           className={cn(
-            'text-[11px] font-medium whitespace-nowrap tabular-nums',
-            activeVisual ? 'text-zinc-900' : 'text-zinc-400'
+            'text-xs font-medium whitespace-nowrap tabular-nums',
+            activeVisual ? 'text-zinc-900' : 'text-zinc-600'
           )}
         >
           {checked ? checkedLabel : uncheckedLabel}

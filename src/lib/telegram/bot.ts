@@ -2,6 +2,7 @@ import {
   getDailyCompletionStatus,
   isCheckOutOnlyLog,
 } from '@/lib/attendance/dailyState';
+import { fetchLatestEmployeeOffices } from '@/lib/attendance/employeeOfficeHistory';
 import { loadAttendancePolicy } from '@/lib/attendance/policyStore';
 import { formatLateMinutes, recordedLateness } from '@/lib/attendance/recordedLateness';
 import {
@@ -12,11 +13,10 @@ import {
   getLocalDateTimeParts,
 } from '@/lib/date/timeHelper';
 import { inferIndonesianTimezoneFromCoords } from '@/lib/date/timezoneHelper';
-import {
-  resolveOfficeForLog,
-  type ResolvedLogOffice,
-} from '@/lib/geo/geofence';
+import { resolveOfficeForLog } from '@/lib/geo/geofence';
 import { createAdminSupabaseClient } from '@/lib/supabase/admin';
+import { isMissingOfficeIdColumnError } from '@/lib/supabase/employeeOfficeColumn';
+import { fetchAllRows } from '@/lib/supabase/pagination';
 import {
   getApprovedRecipientChatIds,
   loadTelegramConfig,
@@ -201,63 +201,77 @@ export async function buildDailyTelegramSummary(
   const historyFromDate = shiftIsoDateString(dateStr, -60);
 
   const adminClient = createAdminSupabaseClient();
-  const [empRes, logRes, historyRes] = await Promise.all([
-    adminClient
-      .from('employees')
-      .select('id, full_name, position, is_active')
-      .order('full_name', { ascending: true }),
-    adminClient
-      .from('attendance_logs')
-      .select('*')
-      .eq('attendance_date', dateStr),
-    adminClient
-      .from('attendance_logs')
-      .select(
-        'employee_id, attendance_date, check_in_latitude, check_in_longitude, check_out_latitude, check_out_longitude'
-      )
-      .gte('attendance_date', historyFromDate)
-      .lte('attendance_date', dateStr)
-      .or('check_in_latitude.not.is.null,check_out_latitude.not.is.null')
-      .order('attendance_date', { ascending: false })
-      .limit(2000),
+  const fetchEmployeesForTelegram = async () => {
+    const primary = await fetchAllRows<
+      EmployeePublic & { is_active: boolean; office_id?: string | null }
+    >((from, to) =>
+      adminClient
+        .from('employees')
+        .select('id, full_name, position, office_id, is_active')
+        .order('full_name', { ascending: true })
+        .order('id', { ascending: true })
+        .range(from, to)
+    );
+    if (primary.error && isMissingOfficeIdColumnError(primary.error)) {
+      return fetchAllRows<
+        EmployeePublic & { is_active: boolean; office_id?: string | null }
+      >((from, to) =>
+        adminClient
+          .from('employees')
+          .select('id, full_name, position, is_active')
+          .order('full_name', { ascending: true })
+          .order('id', { ascending: true })
+          .range(from, to)
+      );
+    }
+    return primary;
+  };
+
+  const [empRes, logRes, historyOfficesRes] = await Promise.all([
+    fetchEmployeesForTelegram(),
+    fetchAllRows<AttendanceLog>((from, to) =>
+      adminClient
+        .from('attendance_logs')
+        .select('*')
+        .eq('attendance_date', dateStr)
+        .order('updated_at', { ascending: false })
+        .order('id', { ascending: true })
+        .range(from, to)
+    ),
+    fetchLatestEmployeeOffices(
+      adminClient,
+      historyFromDate,
+      dateStr,
+      policy.officeLocations
+    ),
   ]);
 
   if (empRes.error || logRes.error) {
     throw new Error('Gagal membaca data absensi untuk ringkasan Telegram.');
   }
 
-  const lastKnownOfficeByEmpId = new Map<string, ResolvedLogOffice>();
-  if (!historyRes.error && historyRes.data) {
-    for (const hRow of historyRes.data as Array<{
-      employee_id: string;
-      check_in_latitude: number | null;
-      check_in_longitude: number | null;
-      check_out_latitude: number | null;
-      check_out_longitude: number | null;
-    }>) {
-      if (lastKnownOfficeByEmpId.has(hRow.employee_id)) continue;
-      const resolved = resolveOfficeForLog(hRow, policy.officeLocations);
-      if (resolved) {
-        lastKnownOfficeByEmpId.set(hRow.employee_id, resolved);
-      }
-    }
-  }
+  const lastKnownOfficeByEmpId = historyOfficesRes.officesByEmpId;
 
-  const allEmployees = (empRes.data ?? []) as Array<
-    EmployeePublic & { is_active: boolean }
-  >;
+  const officeNameById = new Map(
+    policy.officeLocations.map((o) => [o.id, o.name])
+  );
+
+  const allEmployees = empRes.data;
   const activeEmployees = allEmployees.filter((e) => e.is_active);
   const empMap = new Map<string, EmployeePublic>();
   for (const e of allEmployees) {
+    const validOfficeId =
+      e.office_id && officeNameById.has(e.office_id) ? e.office_id : null;
     empMap.set(e.id, {
       id: e.id,
       full_name: e.full_name,
       position: e.position,
+      office_id: validOfficeId,
     });
   }
 
   const logByEmpId = new Map<string, AttendanceLog>();
-  for (const log of (logRes.data ?? []) as AttendanceLog[]) {
+  for (const log of logRes.data) {
     logByEmpId.set(log.employee_id, log);
   }
 
@@ -265,6 +279,7 @@ export async function buildDailyTelegramSummary(
     id: e.id,
     full_name: e.full_name,
     position: e.position,
+    office_id: e.office_id && officeNameById.has(e.office_id) ? e.office_id : null,
   }));
   const activeSet = new Set(targetEmployees.map((e) => e.id));
   for (const log of logByEmpId.values()) {
@@ -300,6 +315,12 @@ export async function buildDailyTelegramSummary(
     const { isLate, lateMinutes } = recordedLateness(log);
     const matchedOffice =
       resolveOfficeForLog(log, policy.officeLocations) ??
+      (employee.office_id && officeNameById.has(employee.office_id)
+        ? {
+            officeId: employee.office_id,
+            officeName: officeNameById.get(employee.office_id)!,
+          }
+        : null) ??
       lastKnownOfficeByEmpId.get(employee.id) ??
       null;
 

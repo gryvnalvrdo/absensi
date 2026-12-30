@@ -7,6 +7,7 @@ import { getTimezoneShortLabel } from '@/lib/date/timeHelper';
 import { dispatchRecipients, emptyReport } from '@/lib/notifications/delivery';
 import { notificationLedger } from '@/lib/notifications/ledger';
 import { filterPushTargets, loadPushSubscribers, preparePushReminder } from '@/lib/push/pushStore';
+import { extractBearerToken } from '@/lib/security/bearerToken';
 import { createAdminSupabaseClient } from '@/lib/supabase/admin';
 import { buildDailyTelegramSummary, isValidSecretToken, sendTelegramMessage } from '@/lib/telegram/bot';
 import { getApprovedRecipientChatIds, loadTelegramConfig } from '@/lib/telegram/configStore';
@@ -20,11 +21,14 @@ import {
 type Period = 'morning' | 'evening';
 type Report = ReturnType<typeof emptyReport>;
 
+const NO_STORE = { 'Cache-Control': 'private, no-store' };
+
 async function runSlot(due: boolean, run: () => Promise<Report>): Promise<Report> {
   if (!due) return emptyReport('not_due');
   try {
     return await run();
-  } catch {
+  } catch (err) {
+    console.error('[telegram/dispatch] slot error:', err);
     return emptyReport('error');
   }
 }
@@ -66,9 +70,9 @@ async function loadDailyAttendanceCount(date: string): Promise<number> {
 }
 
 async function handleDispatch(request: Request) {
-  const token = request.headers.get('authorization')?.match(/^Bearer\s+(.+)$/i)?.[1]?.trim();
+  const token = extractBearerToken(request);
   if (!isValidSecretToken(token, process.env.CRON_SECRET)) {
-    return apiError('Akses ditolak. Token jadwal tidak valid.', 401);
+    return apiError('Akses ditolak. Token jadwal tidak valid.', 401, NO_STORE);
   }
   const startedAt = performance.now();
   let metricOutcome:
@@ -168,10 +172,15 @@ async function handleDispatch(request: Request) {
         morningSent: telegramMorning.sent, eveningSent: telegramEvening.sent,
         pushMorningSent: pushMorning.sent, pushEveningSent: pushEvening.sent, deliveries,
       },
-    }, { status: degraded ? 503 : 200, headers: { 'Cache-Control': 'private, no-store' } });
-  } catch {
+    }, { status: degraded ? 503 : 200, headers: NO_STORE });
+  } catch (err) {
+    console.error('[telegram/dispatch] fatal error:', err);
     metricOutcome = 'error';
-    return apiError('Terjadi kesalahan saat menjalankan jadwal Telegram.', 500);
+    return apiError(
+      'Terjadi kesalahan saat menjalankan jadwal Telegram.',
+      500,
+      NO_STORE
+    );
   } finally {
     metric('telegram.dispatch', 1, { outcome: metricOutcome });
     metric('telegram.dispatch.duration_ms', performance.now() - startedAt);

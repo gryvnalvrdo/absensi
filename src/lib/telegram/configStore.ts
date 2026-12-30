@@ -1,6 +1,10 @@
 import 'server-only';
-import { isMissingConfigObject } from '@/lib/notifications/storageObject';
 import { createAdminSupabaseClient } from '@/lib/supabase/admin';
+import {
+  ConfigVersionConflictError,
+  readConfigDocument,
+  saveConfigDocument,
+} from '@/lib/supabase/configDocumentStore';
 import {
   DEFAULT_TELEGRAM_CONFIG,
   parseTimeToMinutes,
@@ -8,15 +12,21 @@ import {
   type TelegramRecipient,
 } from '@/lib/telegram/scheduleConfig';
 
-const CONFIG_BUCKET = 'app-config';
+const TELEGRAM_DOC_KEY = 'telegram-config';
 const CONFIG_PATH = 'telegram-config.json';
 const TELEGRAM_CACHE_TTL_MS = 30_000;
 
-let cachedTelegramConfig: {
+interface CachedTelegramState {
   value: TelegramBotConfig;
+  version: number | null;
   expiresAt: number;
-} | null = null;
-let inFlightTelegramConfig: Promise<TelegramBotConfig> | null = null;
+}
+
+let cachedTelegramConfig: CachedTelegramState | null = null;
+let inFlightTelegramConfig: Promise<{
+  config: TelegramBotConfig;
+  version: number | null;
+}> | null = null;
 
 export function invalidateTelegramConfigCache(): void {
   cachedTelegramConfig = null;
@@ -28,23 +38,6 @@ function parseEnvChatIds(): string[] {
     .split(/[\s,]+/)
     .map((id) => id.trim())
     .filter((id) => /^-?\d+$/.test(id));
-}
-
-async function ensureConfigBucket(
-  adminClient: ReturnType<typeof createAdminSupabaseClient>
-): Promise<void> {
-  const { error } = await adminClient.storage.createBucket(CONFIG_BUCKET, {
-    public: false,
-    fileSizeLimit: 65_536,
-    allowedMimeTypes: ['application/json'],
-  });
-  if (
-    error &&
-    !error.message.toLowerCase().includes('already exists') &&
-    !error.message.toLowerCase().includes('duplicate')
-  ) {
-    console.warn('[telegram-config] createBucket warning:', error.message);
-  }
 }
 
 function normalizeConfig(
@@ -112,7 +105,6 @@ function normalizeConfig(
       typeof raw?.eveningTitle === 'string' && raw.eveningTitle.trim()
         ? raw.eveningTitle.trim().slice(0, 80)
         : DEFAULT_TELEGRAM_CONFIG.eveningTitle,
-    includeYesterdayComparison: false,
     customFooterNote:
       typeof raw?.customFooterNote === 'string'
         ? raw.customFooterNote.trim().slice(0, 300)
@@ -131,36 +123,42 @@ function normalizeConfig(
   };
 }
 
-export async function loadTelegramConfig(options?: {
+export async function loadTelegramConfigWithVersion(options?: {
   bypassCache?: boolean;
-}): Promise<TelegramBotConfig> {
+}): Promise<{ config: TelegramBotConfig; version: number | null }> {
   const bypassCache = options?.bypassCache ?? false;
   if (
     !bypassCache &&
     cachedTelegramConfig &&
     cachedTelegramConfig.expiresAt > Date.now()
   ) {
-    return structuredClone(cachedTelegramConfig.value);
+    return {
+      config: structuredClone(cachedTelegramConfig.value),
+      version: cachedTelegramConfig.version,
+    };
   }
 
   if (!bypassCache && inFlightTelegramConfig) {
-    return structuredClone(await inFlightTelegramConfig);
+    const res = await inFlightTelegramConfig;
+    return {
+      config: structuredClone(res.config),
+      version: res.version,
+    };
   }
 
-  const run = async (): Promise<TelegramBotConfig> => {
+  const run = async (): Promise<{
+    config: TelegramBotConfig;
+    version: number | null;
+  }> => {
     const adminClient = createAdminSupabaseClient();
-    let parsed: Partial<TelegramBotConfig> | null = null;
+    const doc = await readConfigDocument<TelegramBotConfig>(adminClient, {
+      key: TELEGRAM_DOC_KEY,
+      legacyStoragePath: CONFIG_PATH,
+      strictRead: true,
+      logTag: 'telegram-config',
+    });
 
-    const { data, error } = await adminClient.storage.from(CONFIG_BUCKET).download(CONFIG_PATH);
-    if (!isMissingConfigObject(error, true)) {
-      if (error || !data) throw new Error('Gagal membaca konfigurasi Telegram.');
-      parsed = JSON.parse(await data.text());
-      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-        throw new Error('Konfigurasi Telegram tidak valid.');
-      }
-    }
-
-    const config = normalizeConfig(parsed);
+    const config = normalizeConfig(doc.data);
     const dismissedSet = new Set(config.dismissedEnvIds);
     const existingMap = new Map(config.recipients.map((r) => [r.chatId, r]));
     const nowIso = new Date().toISOString();
@@ -182,48 +180,60 @@ export async function loadTelegramConfig(options?: {
 
     cachedTelegramConfig = {
       value: config,
+      version: doc.version,
       expiresAt: Date.now() + TELEGRAM_CACHE_TTL_MS,
     };
-    return config;
+    return { config, version: doc.version };
   };
 
   if (bypassCache) {
-    return structuredClone(await run());
+    const res = await run();
+    return {
+      config: structuredClone(res.config),
+      version: res.version,
+    };
   }
 
   inFlightTelegramConfig = run().finally(() => {
     inFlightTelegramConfig = null;
   });
 
-  return structuredClone(await inFlightTelegramConfig);
+  const res = await inFlightTelegramConfig;
+  return {
+    config: structuredClone(res.config),
+    version: res.version,
+  };
+}
+
+export async function loadTelegramConfig(options?: {
+  bypassCache?: boolean;
+}): Promise<TelegramBotConfig> {
+  const { config } = await loadTelegramConfigWithVersion(options);
+  return config;
 }
 
 export async function saveTelegramConfig(
-  config: TelegramBotConfig
+  config: TelegramBotConfig,
+  options?: { expectedVersion?: number | null }
 ): Promise<TelegramBotConfig> {
   const adminClient = createAdminSupabaseClient();
-  await ensureConfigBucket(adminClient);
 
   const next: TelegramBotConfig = {
     ...config,
     updatedAt: new Date().toISOString(),
   };
 
-  const payloadBuffer = Buffer.from(JSON.stringify(next, null, 2), 'utf8');
-  const { error } = await adminClient.storage
-    .from(CONFIG_BUCKET)
-    .upload(CONFIG_PATH, payloadBuffer, {
-      upsert: true,
-      contentType: 'application/json',
-      cacheControl: '0',
-    });
-
-  if (error) {
-    throw new Error(`Gagal menyimpan konfigurasi Telegram: ${error.message}`);
-  }
+  const savedMeta = await saveConfigDocument(adminClient, {
+    key: TELEGRAM_DOC_KEY,
+    legacyStoragePath: CONFIG_PATH,
+    data: next,
+    expectedVersion: options?.expectedVersion ?? null,
+    logTag: 'telegram-config',
+  });
 
   cachedTelegramConfig = {
     value: structuredClone(next),
+    version: savedMeta.version,
     expiresAt: Date.now() + TELEGRAM_CACHE_TTL_MS,
   };
 
@@ -237,52 +247,66 @@ export async function recordIncomingTelegramChat(incoming: {
   chatType: TelegramRecipient['chatType'];
   text: string;
 }): Promise<{ config: TelegramBotConfig; recipient: TelegramRecipient }> {
-  const config = await loadTelegramConfig({ bypassCache: true });
   const nowIso = new Date().toISOString();
   const envIds = new Set(parseEnvChatIds());
-  const dismissedSet = new Set(config.dismissedEnvIds);
-
-  const existingIndex = config.recipients.findIndex(
-    (r) => r.chatId === incoming.chatId
-  );
-
-  let targetRecipient: TelegramRecipient;
   const cleanName = incoming.name.trim() || `Pengguna ${incoming.chatId}`;
   const cleanMsg = incoming.text.trim().slice(0, 120);
 
-  if (existingIndex >= 0) {
-    const prev = config.recipients[existingIndex]!;
-    const shouldKeepCustomName =
-      prev.name !== 'HR Terdaftar' && !prev.name.startsWith('Pengguna ');
-    targetRecipient = {
-      ...prev,
-      name: shouldKeepCustomName ? prev.name : cleanName,
-      username: incoming.username ?? prev.username,
-      chatType: incoming.chatType,
-      lastMessage: cleanMsg,
-      lastSeenAt: nowIso,
-    };
-    config.recipients[existingIndex] = targetRecipient;
-  } else {
-    const initialStatus =
-      envIds.has(incoming.chatId) && !dismissedSet.has(incoming.chatId)
-        ? 'approved'
-        : 'pending';
-    targetRecipient = {
-      chatId: incoming.chatId,
-      name: cleanName,
-      username: incoming.username,
-      chatType: incoming.chatType,
-      status: initialStatus,
-      lastMessage: cleanMsg,
-      lastSeenAt: nowIso,
-      addedAt: nowIso,
-    };
-    config.recipients.unshift(targetRecipient);
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const { config, version } = await loadTelegramConfigWithVersion({
+      bypassCache: true,
+    });
+    const dismissedSet = new Set(config.dismissedEnvIds);
+    const existingIndex = config.recipients.findIndex(
+      (r) => r.chatId === incoming.chatId
+    );
+
+    let targetRecipient: TelegramRecipient;
+    if (existingIndex >= 0) {
+      const prev = config.recipients[existingIndex]!;
+      const shouldKeepCustomName =
+        prev.name !== 'HR Terdaftar' && !prev.name.startsWith('Pengguna ');
+      targetRecipient = {
+        ...prev,
+        name: shouldKeepCustomName ? prev.name : cleanName,
+        username: incoming.username ?? prev.username,
+        chatType: incoming.chatType,
+        lastMessage: cleanMsg,
+        lastSeenAt: nowIso,
+      };
+      config.recipients[existingIndex] = targetRecipient;
+    } else {
+      const initialStatus =
+        envIds.has(incoming.chatId) && !dismissedSet.has(incoming.chatId)
+          ? 'approved'
+          : 'pending';
+      targetRecipient = {
+        chatId: incoming.chatId,
+        name: cleanName,
+        username: incoming.username,
+        chatType: incoming.chatType,
+        status: initialStatus,
+        lastMessage: cleanMsg,
+        lastSeenAt: nowIso,
+        addedAt: nowIso,
+      };
+      config.recipients.unshift(targetRecipient);
+    }
+
+    try {
+      const saved = await saveTelegramConfig(config, {
+        expectedVersion: version,
+      });
+      return { config: saved, recipient: targetRecipient };
+    } catch (err) {
+      if (err instanceof ConfigVersionConflictError && attempt === 0) {
+        continue;
+      }
+      throw err;
+    }
   }
 
-  const saved = await saveTelegramConfig(config);
-  return { config: saved, recipient: targetRecipient };
+  throw new ConfigVersionConflictError();
 }
 
 export function getApprovedRecipientChatIds(

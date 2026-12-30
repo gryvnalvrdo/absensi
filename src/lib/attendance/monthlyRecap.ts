@@ -37,7 +37,8 @@ export type MonthlyAttendanceLogRow = Pick<
 >;
 
 export type MonthlyEmployee = Pick<
-  EmployeeAdmin, 'id' | 'full_name' | 'position' | 'is_active' | 'required_start_date'
+  EmployeeAdmin,
+  'id' | 'full_name' | 'position' | 'office_id' | 'is_active' | 'required_start_date'
 >;
 
 export interface MonthlyEmployeeRow {
@@ -73,6 +74,16 @@ export interface MonthlyRecapSummary {
   totalAbsentDays: number | null;
 }
 
+export interface MonthlyDailyTrendPoint {
+  date: string;
+  dayNumber: number;
+  onTimeCount: number;
+  lateCount: number;
+  checkOutOnlyCount: number;
+  totalPresent: number;
+  isWorkingDay: boolean;
+}
+
 export interface MonthlyRecapResult {
   month: string;
   currentMonth: string;
@@ -82,6 +93,7 @@ export interface MonthlyRecapResult {
   selectedOffice: string;
   offices: AdminOfficeFilterOption[];
   summary: MonthlyRecapSummary;
+  dailyTrend: MonthlyDailyTrendPoint[];
   rows: MonthlyEmployeeRow[];
 }
 
@@ -146,8 +158,22 @@ export function computeMonthlyRecap(params: {
     logsByEmployee.set(log.employee_id, arr);
   }
 
-  // Petakan riwayat kantor dari GPS bulan berjalan -> mundur ke historyLogs
-  const officeByEmpId = new Map<string, ResolvedLogOffice>();
+  // Prioritaskan penempatan kantor tetap (office_id), lalu riwayat GPS bulan berjalan -> historyLogs
+  const officeByEmpId = new Map<
+    string,
+    Pick<ResolvedLogOffice, 'officeId' | 'officeName'>
+  >();
+  const officeById = new Map(officeLocations.map((o) => [o.id, o]));
+  for (const emp of employees) {
+    if (!emp.office_id) continue;
+    const assigned = officeById.get(emp.office_id);
+    if (assigned) {
+      officeByEmpId.set(emp.id, {
+        officeId: assigned.id,
+        officeName: assigned.name,
+      });
+    }
+  }
   const sortedMonthLogs = [...monthLogs].sort((a, b) =>
     b.attendance_date.localeCompare(a.attendance_date)
   );
@@ -334,6 +360,63 @@ export function computeMonthlyRecap(params: {
       ? Math.round(rates.reduce((s, rate) => s + rate, 0) / trackedEmployees)
       : null;
 
+  const scopedEmployeeIds = new Set(scopedRows.map((r) => r.employeeId));
+  const elapsedWorkingSet = new Set(elapsedDates);
+  const logsByDateAndEmp = new Map<
+    string,
+    Map<string, (typeof monthLogs)[number]>
+  >();
+  for (const log of monthLogs) {
+    if (!scopedEmployeeIds.has(log.employee_id)) continue;
+    if (log.attendance_date > todayStr) continue;
+    const perEmp =
+      logsByDateAndEmp.get(log.attendance_date) ??
+      new Map<string, (typeof monthLogs)[number]>();
+    perEmp.set(log.employee_id, log);
+    logsByDateAndEmp.set(log.attendance_date, perEmp);
+  }
+
+  const trendDateSet = new Set<string>(elapsedDates);
+  for (const [d, empLogs] of logsByDateAndEmp.entries()) {
+    for (const log of empLogs.values()) {
+      if (getDailyCompletionStatus(log) !== 'absent') {
+        trendDateSet.add(d);
+        break;
+      }
+    }
+  }
+
+  const sortedTrendDates = Array.from(trendDateSet).sort((a, b) =>
+    a.localeCompare(b)
+  );
+  const dailyTrend: MonthlyDailyTrendPoint[] = sortedTrendDates.map((d) => {
+    let onTimeCount = 0;
+    let lateCount = 0;
+    let checkOutOnlyCount = 0;
+    const perEmp = logsByDateAndEmp.get(d);
+    if (perEmp) {
+      for (const log of perEmp.values()) {
+        if (getDailyCompletionStatus(log) === 'absent') continue;
+        if (isCheckOutOnlyLog(log)) {
+          checkOutOnlyCount += 1;
+        } else if (log.status === 'late') {
+          lateCount += 1;
+        } else {
+          onTimeCount += 1;
+        }
+      }
+    }
+    return {
+      date: d,
+      dayNumber: Number.parseInt(d.slice(8, 10), 10) || 0,
+      onTimeCount,
+      lateCount,
+      checkOutOnlyCount,
+      totalPresent: onTimeCount + lateCount + checkOutOnlyCount,
+      isWorkingDay: elapsedWorkingSet.has(d),
+    };
+  });
+
   return {
     month,
     currentMonth: todayMonth,
@@ -353,6 +436,7 @@ export function computeMonthlyRecap(params: {
       totalMissingCheckOutDays,
       totalAbsentDays,
     },
+    dailyTrend,
     rows: scopedRows,
   };
 }

@@ -11,8 +11,6 @@ import {
 import type { AttendanceActionType } from '@/types/attendance';
 
 export const CHECK_IN_START_SECONDS = 8 * 3600 + 30 * 60; // 08:30:00
-export const CHECK_IN_END_SECONDS = 9 * 3600 + 59; // 09:00:59
-export const CHECK_IN_GRACE_END_SECONDS = 9 * 3600 + 149; // 09:02:29
 export const CHECK_OUT_START_SECONDS = 17 * 3600; // 17:00:00
 
 export interface ScheduleEvaluationResult {

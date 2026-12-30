@@ -2,11 +2,13 @@ import { createClient } from '@supabase/supabase-js';
 import { z } from 'zod';
 import { apiError, apiOk, getClientIp } from '@/lib/apiResponse';
 import { LOGIN_RATE_LIMIT_WINDOW_MS } from '@/lib/constants';
-import { requireAdmin } from '@/lib/security/authGuard';
+import { requireAdmin, invalidateAdminRoleCache } from '@/lib/security/authGuard';
 import { isSameOriginRequest } from '@/lib/security/originCheck';
+import { validateNewAdminPassword } from '@/lib/security/passwordPolicy';
 import { checkRateLimit } from '@/lib/security/rateLimit';
 import { createAdminSupabaseClient } from '@/lib/supabase/admin';
 import { getSupabaseAnonKey, getSupabaseUrl } from '@/lib/supabase/env';
+import { createServerSupabaseClient } from '@/lib/supabase/server';
 
 const NO_STORE = { 'Cache-Control': 'private, no-store' };
 
@@ -66,6 +68,10 @@ export async function POST(request: Request) {
   }
 
   const { currentPassword, newPassword } = parsed.data;
+  const passwordCheck = validateNewAdminPassword(newPassword);
+  if (!passwordCheck.valid) {
+    return apiError(passwordCheck.error, 400, NO_STORE);
+  }
   if (newPassword === currentPassword) {
     return apiError(
       'Kata sandi baru harus berbeda dari kata sandi saat ini.',
@@ -111,7 +117,19 @@ export async function POST(request: Request) {
       return apiError('Gagal memperbarui kata sandi.', 500, NO_STORE);
     }
 
-    return apiOk({ updated: true }, 200, NO_STORE);
+    invalidateAdminRoleCache(auth.session.user.id);
+    let otherSessionsRevoked = false;
+    try {
+      const serverClient = await createServerSupabaseClient();
+      const { error: revokeErr } = await serverClient.auth.signOut({
+        scope: 'others',
+      });
+      otherSessionsRevoked = !revokeErr;
+    } catch (revokeErr) {
+      console.warn('signOut scope others warning:', revokeErr);
+    }
+
+    return apiOk({ updated: true, otherSessionsRevoked }, 200, NO_STORE);
   } catch (err) {
     console.error('POST /api/admin/accounts/password error:', err);
     return apiError('Terjadi kesalahan saat mengganti kata sandi.', 500, NO_STORE);

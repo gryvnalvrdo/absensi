@@ -35,7 +35,6 @@ export interface AttendancePolicyConfig {
   eveningReminderTime: string;
   lastMorningPushDate: string | null;
   lastEveningPushDate: string | null;
-  enforceSingleDevicePerDay: boolean;
   photoRetentionDays: number;
   updatedAt: string;
 }
@@ -56,26 +55,49 @@ export type PublicGeofencePolicy = Pick<
   'enforceGeofence' | 'maxGpsAccuracyMeters' | 'officeLocations'
 >;
 
-export const DEFAULT_OFFICE_LOCATIONS: OfficeLocation[] = [
-  {
-    id: 'kantor-amurang',
-    name: 'Kantor Amurang',
-    latitude: 1.1843826,
-    longitude: 124.5738108,
-    radiusMeters: 50,
-    enabled: true,
-    mapsUrl: 'https://www.google.com/maps?q=1.1843826,124.5738108',
-  },
-  {
-    id: 'kantor-kotamobagu',
-    name: 'Kantor Kotamobagu',
-    latitude: 0.7404942,
-    longitude: 124.3141152,
-    radiusMeters: 50,
-    enabled: true,
-    mapsUrl: 'https://www.google.com/maps?q=0.7404942,124.3141152',
-  },
-];
+function resolveDefaultOfficeLocations(): OfficeLocation[] {
+  const fallback: OfficeLocation[] = [
+    {
+      id: 'kantor-amurang',
+      name: 'Kantor Amurang',
+      latitude: 1.1843826,
+      longitude: 124.5738108,
+      radiusMeters: 50,
+      enabled: true,
+      mapsUrl: 'https://www.google.com/maps?q=1.1843826,124.5738108',
+    },
+    {
+      id: 'kantor-kotamobagu',
+      name: 'Kantor Kotamobagu',
+      latitude: 0.7404942,
+      longitude: 124.3141152,
+      radiusMeters: 50,
+      enabled: true,
+      mapsUrl: 'https://www.google.com/maps?q=0.7404942,124.3141152',
+    },
+  ];
+
+  const rawEnv =
+    typeof process !== 'undefined'
+      ? process.env.DEFAULT_OFFICE_LOCATIONS_JSON?.trim()
+      : undefined;
+  if (!rawEnv) {
+    return fallback;
+  }
+
+  try {
+    const parsed = JSON.parse(rawEnv) as OfficeLocation[];
+    if (Array.isArray(parsed) && parsed.length > 0) {
+      return parsed;
+    }
+  } catch {
+    // Gunakan fallback bila JSON env tidak valid agar absensi tidak terblokir
+  }
+  return fallback;
+}
+
+export const DEFAULT_OFFICE_LOCATIONS: OfficeLocation[] =
+  resolveDefaultOfficeLocations();
 
 export const DEFAULT_ATTENDANCE_POLICY: AttendancePolicyConfig = {
   companyName: 'Absensi GMM',
@@ -99,7 +121,6 @@ export const DEFAULT_ATTENDANCE_POLICY: AttendancePolicyConfig = {
   eveningReminderTime: '17:00',
   lastMorningPushDate: null,
   lastEveningPushDate: null,
-  enforceSingleDevicePerDay: false,
   photoRetentionDays: 90,
   updatedAt: '',
 };
@@ -144,60 +165,4 @@ export function toPublicGeofencePolicy(
     maxGpsAccuracyMeters: policy.maxGpsAccuracyMeters,
     officeLocations: policy.officeLocations.filter((o) => o.enabled),
   };
-}
-
-export function findHolidayOnDate(
-  dateStr: string,
-  holidays: OfficeHoliday[]
-): OfficeHoliday | null {
-  const clean = dateStr.trim();
-  if (!clean) return null;
-  return holidays.find((h) => h.date === clean) ?? null;
-}
-
-export function countWorkingDaysInMonth(
-  year: number,
-  month1Based: number,
-  activeDays: 'all' | 'mon_fri' | 'mon_sat',
-  holidays: OfficeHoliday[],
-  upToDateStr?: string,
-  fromDateStr?: string
-): number {
-  if (
-    !Number.isFinite(year) ||
-    !Number.isFinite(month1Based) ||
-    month1Based < 1 ||
-    month1Based > 12
-  ) {
-    return 0;
-  }
-
-  const holidayDates = new Set(holidays.map((h) => h.date));
-  const daysInMonth = new Date(Date.UTC(year, month1Based, 0)).getUTCDate();
-  const monthPadded = String(month1Based).padStart(2, '0');
-  let count = 0;
-
-  for (let day = 1; day <= daysInMonth; day += 1) {
-    const dayPadded = String(day).padStart(2, '0');
-    const dateStr = `${year}-${monthPadded}-${dayPadded}`;
-    if (fromDateStr && dateStr < fromDateStr) {
-      continue;
-    }
-    if (upToDateStr && dateStr > upToDateStr) {
-      break;
-    }
-    if (holidayDates.has(dateStr)) {
-      continue;
-    }
-    const dow = new Date(Date.UTC(year, month1Based - 1, day)).getUTCDay(); // 0=Sun..6=Sat
-    if (activeDays === 'mon_sat' && dow === 0) {
-      continue;
-    }
-    if (activeDays === 'mon_fri' && (dow === 0 || dow === 6)) {
-      continue;
-    }
-    count += 1;
-  }
-
-  return count;
 }

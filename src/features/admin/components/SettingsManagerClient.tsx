@@ -5,54 +5,29 @@ import { useRouter } from 'next/navigation';
 import {
   AlertTriangle,
   Bell,
-  CalendarOff,
   Clock,
-  Crosshair,
-  ExternalLink,
-  KeyRound,
   Loader2,
   MapPin,
-  Plus,
   RefreshCw,
   Save,
-  Send,
   ShieldCheck,
-  Trash2,
-  UserPlus,
 } from 'lucide-react';
-import { LoadingSpinner } from '@/components/shared/LoadingSpinner';
-import { Badge } from '@/components/ui/badge';
+import { CardListSkeleton } from '@/components/ui/skeleton';
 import { Button } from '@/components/ui/button';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
 import { SegmentedTabs } from '@/components/ui/segmented-tabs';
-import { SettingToggleRow, Switch } from '@/components/ui/switch';
+import { useToast } from '@/components/ui/toast';
 import { QuickAddAccountModal } from '@/features/admin/components/QuickAddAccountModal';
-import {
-  getIndonesianNationalHolidaysForYear,
-  hasFullSkbCalendarForYear,
-} from '@/lib/attendance/nationalHolidays';
+import { SettingsAccountsTab } from '@/features/admin/components/settings/SettingsAccountsTab';
+import { SettingsDialogs } from '@/features/admin/components/settings/SettingsDialogs';
+import { SettingsGeneralTab } from '@/features/admin/components/settings/SettingsGeneralTab';
+import { SettingsLocationsTab } from '@/features/admin/components/settings/SettingsLocationsTab';
+import { SettingsNotificationsTab } from '@/features/admin/components/settings/SettingsNotificationsTab';
+import { getIndonesianNationalHolidaysForYear } from '@/lib/attendance/nationalHolidays';
 import type {
   AttendancePolicyConfig,
   OfficeHoliday,
   OfficeLocation,
 } from '@/lib/attendance/policyConfig';
-import { formatDateId } from '@/lib/date/timeHelper';
 import { parseGoogleMapsCoords } from '@/lib/geo/geofence';
 import type { ApiResponse } from '@/types/attendance';
 
@@ -83,7 +58,6 @@ function buildSettingsSnapshot(params: {
   webPushEnabled: boolean;
   morningReminderTime: string;
   eveningReminderTime: string;
-  enforceSingleDevicePerDay: boolean;
   photoRetentionDays: number;
 }): string {
   return JSON.stringify(params);
@@ -91,6 +65,7 @@ function buildSettingsSnapshot(params: {
 
 export function SettingsManagerClient() {
   const router = useRouter();
+  const toast = useToast();
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [testingPush, setTestingPush] = useState<'morning' | 'evening' | null>(
@@ -128,6 +103,7 @@ export function SettingsManagerClient() {
     'general' | 'locations' | 'notifications' | 'accounts'
   >('general');
   const [savedSnapshot, setSavedSnapshot] = useState('');
+  const [policyUpdatedAt, setPolicyUpdatedAt] = useState('');
   const [resolvingIdx, setResolvingIdx] = useState<number | null>(null);
   const [resolveHintById, setResolveHintById] = useState<Record<string, string>>(
     {}
@@ -141,9 +117,55 @@ export function SettingsManagerClient() {
   const [eveningReminderTime, setEveningReminderTime] = useState('17:00');
   const [subscriberCount, setSubscriberCount] = useState(0);
 
-  const [enforceSingleDevicePerDay, setEnforceSingleDevicePerDay] =
-    useState(true);
   const [photoRetentionDays, setPhotoRetentionDays] = useState(90);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const syncTabFromLocation = () => {
+      const params = new URLSearchParams(window.location.search);
+      const tabParam = params.get('tab');
+      if (
+        tabParam === 'general' ||
+        tabParam === 'locations' ||
+        tabParam === 'notifications' ||
+        tabParam === 'accounts'
+      ) {
+        setActiveTab(tabParam);
+      } else if (window.location.hash === '#hari-libur') {
+        setActiveTab('general');
+      }
+    };
+    const timer = window.setTimeout(syncTabFromLocation, 0);
+    window.addEventListener('popstate', syncTabFromLocation);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('popstate', syncTabFromLocation);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (loading || activeTab !== 'general') return;
+    if (typeof window === 'undefined' || window.location.hash !== '#hari-libur') {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      document.getElementById('hari-libur')?.scrollIntoView({ behavior: 'smooth' });
+    }, 50);
+    return () => window.clearTimeout(timer);
+  }, [loading, activeTab]);
+
+  const handleTabChange = (
+    nextTab: 'general' | 'locations' | 'notifications' | 'accounts'
+  ) => {
+    setActiveTab(nextTab);
+    if (typeof window === 'undefined') return;
+    const url = new URL(window.location.href);
+    url.searchParams.set('tab', nextTab);
+    if (nextTab !== 'general') {
+      url.hash = '';
+    }
+    window.history.pushState(null, '', `${url.pathname}${url.search}${url.hash}`);
+  };
 
   const [adminAccounts, setAdminAccounts] = useState<
     Array<{
@@ -189,8 +211,8 @@ export function SettingsManagerClient() {
     setWebPushEnabled(p.webPushEnabled);
     setMorningReminderTime(p.morningReminderTime);
     setEveningReminderTime(p.eveningReminderTime);
-    setEnforceSingleDevicePerDay(false);
     setPhotoRetentionDays(p.photoRetentionDays);
+    setPolicyUpdatedAt(p.updatedAt ?? '');
     setResolveHintById({});
     setSavedSnapshot(
       buildSettingsSnapshot({
@@ -212,7 +234,6 @@ export function SettingsManagerClient() {
         webPushEnabled: p.webPushEnabled,
         morningReminderTime: p.morningReminderTime,
         eveningReminderTime: p.eveningReminderTime,
-        enforceSingleDevicePerDay: false,
         photoRetentionDays: p.photoRetentionDays,
       })
     );
@@ -239,7 +260,6 @@ export function SettingsManagerClient() {
         webPushEnabled,
         morningReminderTime,
         eveningReminderTime,
-        enforceSingleDevicePerDay,
         photoRetentionDays,
       }),
     [
@@ -249,7 +269,6 @@ export function SettingsManagerClient() {
       companyName,
       enforceGeofence,
       enforceSchedule,
-      enforceSingleDevicePerDay,
       eveningReminderTime,
       excludedNationalHolidayDates,
       holidays,
@@ -441,22 +460,27 @@ export function SettingsManagerClient() {
           webPushEnabled,
           morningReminderTime,
           eveningReminderTime,
-          enforceSingleDevicePerDay,
           photoRetentionDays,
+          expectedUpdatedAt: policyUpdatedAt || undefined,
         }),
       });
       const json = (await res.json()) as ApiResponse<{
         policy: AttendancePolicyConfig;
       }>;
       if (!res.ok || !json.success || !json.data) {
-        setError(json.error ?? 'Gagal menyimpan pengaturan.');
+        const msg = json.error ?? 'Gagal menyimpan pengaturan.';
+        setError(msg);
+        toast.error(msg);
+        if (res.status === 409) {
+          void loadSettings();
+        }
         return false;
       }
       applyPolicy(json.data.policy);
-      setNotice('Pengaturan berhasil disimpan.');
+      toast.success('Pengaturan berhasil disimpan.');
       return true;
     } catch {
-      setError('Gagal terhubung ke server.');
+      toast.error('Gagal terhubung ke server.');
       return false;
     } finally {
       setSaving(false);
@@ -484,10 +508,10 @@ export function SettingsManagerClient() {
         totalSubscribers: number;
       }>;
       if (!res.ok || !json.success || !json.data) {
-        setError(json.error ?? 'Gagal mengirim tes notifikasi.');
+        toast.error(json.error ?? 'Gagal mengirim tes notifikasi.');
         return;
       }
-      setNotice(
+      toast.success(
         `Tes notifikasi ${type === 'morning' ? 'pagi' : 'pulang'} terkirim ke ${json.data.sent}/${json.data.totalSubscribers} perangkat.`
       );
     } catch {
@@ -627,7 +651,7 @@ export function SettingsManagerClient() {
           longitude: lng,
           mapsUrl: `https://www.google.com/maps?q=${lat},${lng}`,
         });
-        setNotice(
+        toast.success(
           `Koordinat ${officeLocations[idx]?.name ?? 'kantor'} diperbarui dari GPS. Klik Simpan Pengaturan untuk menyimpan.`
         );
         setLocatingIdx(null);
@@ -657,7 +681,7 @@ export function SettingsManagerClient() {
         setError(json.error ?? 'Gagal menghapus akun admin.');
         return;
       }
-      setNotice(`Akun Admin "${deleteAdminTarget.fullName}" berhasil dihapus.`);
+      toast.success(`Akun Admin "${deleteAdminTarget.fullName}" berhasil dihapus.`);
       setDeleteAdminTarget(null);
       await loadAdminAccounts();
     } catch {
@@ -749,7 +773,10 @@ export function SettingsManagerClient() {
           newPassword,
         }),
       });
-      const json = (await res.json()) as ApiResponse<{ updated: boolean }>;
+      const json = (await res.json()) as ApiResponse<{
+        updated: boolean;
+        otherSessionsRevoked?: boolean;
+      }>;
       if (!res.ok || !json.success) {
         setChangePwError(json.error ?? 'Gagal mengganti kata sandi.');
         return;
@@ -758,7 +785,10 @@ export function SettingsManagerClient() {
       setCurrentPassword('');
       setNewPassword('');
       setConfirmNewPassword('');
-      setNotice('Kata sandi akun Admin Anda berhasil diperbarui.');
+      const msg = json.data?.otherSessionsRevoked
+        ? 'Kata sandi diperbarui dan sesi di perangkat lain telah dicabut.'
+        : 'Kata sandi akun Admin Anda berhasil diperbarui.';
+      toast.success(msg);
     } catch {
       setChangePwError('Gagal terhubung ke server.');
     } finally {
@@ -773,30 +803,32 @@ export function SettingsManagerClient() {
           <h1 className="text-xl font-bold tracking-tight text-zinc-950 sm:text-2xl">
             Pengaturan
           </h1>
-          <p className="mt-0.5 text-xs text-zinc-500">
+          <p className="mt-0.5 text-xs text-zinc-600">
             Atur jam kerja, hari libur, lokasi kantor, pengingat, dan akun
             admin.
           </p>
         </div>
 
-        <Button
-          type="button"
-          disabled={loading || saving || loadFailed}
-          onClick={() => void saveSettings()}
-          className="h-9 w-full rounded-lg bg-[#18181B] px-4 text-xs font-semibold text-white hover:bg-zinc-800 sm:w-auto"
-        >
-          {saving ? (
-            <>
-              <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
-              Menyimpan...
-            </>
-          ) : (
-            <>
-              <Save className="mr-1.5 h-3.5 w-3.5" />
-              Simpan Pengaturan
-            </>
-          )}
-        </Button>
+        {activeTab !== 'accounts' && (
+          <Button
+            type="button"
+            disabled={loading || saving || loadFailed}
+            onClick={() => void saveSettings()}
+            className="h-9 w-full rounded-lg bg-primary px-4 text-xs font-semibold text-white hover:bg-zinc-800 sm:w-auto"
+          >
+            {saving ? (
+              <>
+                <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                Menyimpan...
+              </>
+            ) : (
+              <>
+                <Save className="mr-1.5 h-3.5 w-3.5" />
+                Simpan Pengaturan
+              </>
+            )}
+          </Button>
+        )}
       </div>
 
       {/* 4-Tab Chunked Navigation (Konsisten Segmented Tabs) */}
@@ -804,17 +836,22 @@ export function SettingsManagerClient() {
         ariaLabel="Kategori pengaturan"
         fullWidth
         value={activeTab}
-        onChange={setActiveTab}
+        onChange={handleTabChange}
         items={[
           { value: 'general', label: 'Umum & Jadwal', icon: Clock },
           { value: 'locations', label: 'Lokasi Kantor', icon: MapPin },
           {
             value: 'notifications',
-            label: 'Notifikasi & Keamanan',
-            shortLabel: 'Notifikasi',
+            label: 'Notifikasi & Penyimpanan',
+            shortLabel: 'Notif & Foto',
             icon: Bell,
           },
-          { value: 'accounts', label: 'Akun Admin', icon: ShieldCheck },
+          {
+            value: 'accounts',
+            label: 'Akun & Keamanan',
+            shortLabel: 'Akun & Sandi',
+            icon: ShieldCheck,
+          },
         ]}
       />
 
@@ -832,7 +869,7 @@ export function SettingsManagerClient() {
 
       {!loadFailed && pushUnavailable && (
         <div className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-950">
-          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
           <span>
             Status daftar perangkat Web Push belum terbaca karena cutover SQL di
             Supabase belum difinalisasi. Pengaturan jadwal dan lokasi kantor
@@ -841,10 +878,10 @@ export function SettingsManagerClient() {
         </div>
       )}
 
-      {isDirty && !loadFailed && (
+      {isDirty && !loadFailed && activeTab !== 'accounts' && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-950">
           <div className="flex items-center gap-2 font-medium">
-            <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" />
+            <AlertTriangle className="h-4 w-4 shrink-0 text-amber-700" />
             Ada perubahan pengaturan yang belum disimpan.
           </div>
           <Button
@@ -852,7 +889,7 @@ export function SettingsManagerClient() {
             size="sm"
             disabled={saving}
             onClick={() => void saveSettings()}
-            className="h-7 bg-[#18181B] px-3 text-[11px] font-semibold text-white hover:bg-zinc-800"
+            className="h-8 bg-primary px-3 text-xs font-semibold text-white hover:bg-zinc-800"
           >
             {saving ? 'Menyimpan...' : 'Simpan Sekarang'}
           </Button>
@@ -860,9 +897,7 @@ export function SettingsManagerClient() {
       )}
 
       {loading ? (
-        <div className="rounded-xl border border-zinc-200/90 bg-white p-12">
-          <LoadingSpinner label="Memuat pengaturan..." />
-        </div>
+        <CardListSkeleton cards={4} />
       ) : loadFailed ? (
         <div className="flex flex-col items-center justify-center gap-3 rounded-xl border border-zinc-200/90 bg-white p-10 text-center">
           <p className="max-w-md text-xs leading-relaxed text-zinc-600">
@@ -883,850 +918,91 @@ export function SettingsManagerClient() {
       ) : (
         <form onSubmit={(e) => void handleSubmit(e)} className="space-y-5">
           {activeTab === 'general' && (
-            <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-              {/* 1. Identitas & Jam Absensi */}
-              <div className="space-y-4 rounded-2xl border border-zinc-200/90 bg-white p-4 shadow-[0_1px_2px_rgba(16,24,40,0.04)] sm:p-5 lg:col-span-6">
-                <h2 className="border-b border-zinc-100 pb-3 text-sm font-semibold text-zinc-950">
-                  Identitas &amp; Jam Absensi
-                </h2>
-
-              <div className="space-y-1.5">
-                <Label
-                  htmlFor="company-name"
-                  className="text-xs font-medium text-zinc-600"
-                >
-                  Nama Perusahaan / Header Web
-                </Label>
-                <Input
-                  id="company-name"
-                  value={companyName}
-                  onChange={(e) => setCompanyName(e.target.value)}
-                  placeholder="Absensi GMM"
-                  className="h-9 border-zinc-200 bg-white text-base sm:text-xs"
-                  required
-                />
-              </div>
-
-              <SettingToggleRow
-                label="Terapkan aturan jam kerja & terlambat"
-                description="Menandai keterlambatan dan menerapkan batas jam pulang."
-                checked={enforceSchedule}
-                onCheckedChange={setEnforceSchedule}
-                checkedLabel="Aktif"
-                uncheckedLabel="Nonaktif"
-              />
-
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div className="space-y-1.5">
-                  <Label
-                    htmlFor="late-after"
-                    className="text-xs font-medium text-zinc-600"
-                  >
-                    Batas Tepat Waktu (Masuk)
-                  </Label>
-                  <Input
-                    id="late-after"
-                    type="time"
-                    disabled={!enforceSchedule}
-                    value={lateAfterTime}
-                    onChange={(e) => setLateAfterTime(e.target.value)}
-                    className="h-9 border-zinc-200 bg-white text-base sm:text-xs"
-                    required
-                  />
-                </div>
-
-                <div className="space-y-1.5">
-                  <Label
-                    htmlFor="checkout-start"
-                    className="text-xs font-medium text-zinc-600"
-                  >
-                    Jam Pulang Mulai
-                  </Label>
-                  <Input
-                    id="checkout-start"
-                    type="time"
-                    disabled={!enforceSchedule || !lockCheckOutBeforeStart}
-                    value={checkOutStartTime}
-                    onChange={(e) => setCheckOutStartTime(e.target.value)}
-                    className="h-9 border-zinc-200 bg-white text-base sm:text-xs"
-                    required
-                  />
-                </div>
-              </div>
-
-              <SettingToggleRow
-                label="Kunci absen pulang sebelum jamnya"
-                description="Karyawan hanya bisa absen pulang setelah jam pulang mulai (kecuali hari Sabtu: absen pulang selalu fleksibel)."
-                checked={lockCheckOutBeforeStart}
-                disabled={!enforceSchedule}
-                onCheckedChange={setLockCheckOutBeforeStart}
-                checkedLabel="Dikunci"
-                uncheckedLabel="Bebas"
-              />
-
-              <SettingToggleRow
-                label="Batasi rentang jam absen masuk"
-                description="Jika nonaktif, absen masuk tetap terbuka sepanjang hari."
-                checked={lockCheckInWindow}
-                disabled={!enforceSchedule}
-                onCheckedChange={setLockCheckInWindow}
-                checkedLabel="Dibatasi"
-                uncheckedLabel="Masuk Bebas"
-              />
-
-              {enforceSchedule && lockCheckInWindow && (
-                <div className="grid grid-cols-1 gap-3 rounded-xl border border-zinc-200/70 bg-zinc-50 p-3 sm:grid-cols-2">
-                  <div className="space-y-1.5">
-                    <Label
-                      htmlFor="checkin-start"
-                      className="text-xs font-medium text-zinc-600"
-                    >
-                      Masuk Buka
-                    </Label>
-                    <Input
-                      id="checkin-start"
-                      type="time"
-                      value={checkInStartTime}
-                      onChange={(e) => setCheckInStartTime(e.target.value)}
-                      className="h-9 border-zinc-200 bg-white text-base sm:text-xs"
-                      required
-                    />
-                  </div>
-                  <div className="space-y-1.5">
-                    <Label
-                      htmlFor="checkin-end"
-                      className="text-xs font-medium text-zinc-600"
-                    >
-                      Masuk Tutup
-                    </Label>
-                    <Input
-                      id="checkin-end"
-                      type="time"
-                      value={checkInEndTime}
-                      onChange={(e) => setCheckInEndTime(e.target.value)}
-                      className="h-9 border-zinc-200 bg-white text-base sm:text-xs"
-                      required
-                    />
-                  </div>
-                </div>
-              )}
-              </div>
-
-              {/* Hari Libur & Tanggal Merah */}
-              <div className="space-y-4 rounded-2xl border border-zinc-200/90 bg-white p-4 shadow-[0_1px_2px_rgba(16,24,40,0.04)] sm:p-5 lg:col-span-6">
-                <div className="border-b border-zinc-100 pb-3">
-                  <h2 className="flex items-center gap-2 text-sm font-semibold text-zinc-950">
-                    <CalendarOff className="h-4 w-4 text-zinc-500" />
-                    Hari Libur &amp; Tanggal Merah
-                  </h2>
-                  <p className="mt-1 text-[11px] text-zinc-500">
-                    Pada tanggal libur, karyawan tetap bisa absen masuk/pulang
-                    (misal lembur atau tugas lapangan), namun rekap otomatis
-                    Telegram, pengingat Web Push, dan hitungan tidak hadir
-                    bulanan otomatis libur. Kalender HR berlaku Senin–Jumat.
-                    Tanggal yang telah berlalu terkunci.
-                  </p>
-                </div>
-
-                <div className="space-y-2.5">
-                  <SettingToggleRow
-                    label="Aktifkan kalender Libur Nasional Indonesia otomatis"
-                    description="Mengikuti jadwal SKB 3 Menteri resmi (2026–2027) serta hari libur tetap & Paskah tahun lainnya."
-                    checked={useNationalHolidays}
-                    onCheckedChange={setUseNationalHolidays}
-                    checkedLabel="Aktif"
-                    uncheckedLabel="Nonaktif"
-                  />
-
-                  <SettingToggleRow
-                    label="Sertakan Cuti Bersama (SKB 3 Menteri)"
-                    description="Jika aktif, tanggal cuti bersama pemerintah ikut dihitung sebagai tanggal merah."
-                    checked={includeCutiBersama}
-                    disabled={!useNationalHolidays}
-                    onCheckedChange={setIncludeCutiBersama}
-                    checkedLabel="Aktif"
-                    uncheckedLabel="Nonaktif"
-                  />
-                </div>
-
-                {useNationalHolidays && (
-                  <div className="space-y-2 rounded-xl border border-zinc-200/80 bg-zinc-50/50 p-3">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-2">
-                        <span className="text-xs font-semibold text-zinc-900">
-                          Kalender Nasional {nationalCalendarYear}
-                        </span>
-                        <Badge
-                          variant="outline"
-                          className="border-zinc-200 bg-white text-[10px] font-medium text-zinc-600"
-                        >
-                          {hasFullSkbCalendarForYear(nationalCalendarYear)
-                            ? 'SKB 3 Menteri'
-                            : 'Libur Tetap & Paskah'}
-                        </Badge>
-                      </div>
-                      <div className="inline-flex items-center gap-1 rounded-lg border border-zinc-200 bg-white p-0.5">
-                        {[baseCalendarYear, baseCalendarYear + 1].map((yr) => (
-                          <button
-                            key={yr}
-                            type="button"
-                            onClick={() => setNationalCalendarYear(yr)}
-                            className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors ${
-                              nationalCalendarYear === yr
-                                ? 'bg-[#18181B] text-white'
-                                : 'text-zinc-600 hover:bg-zinc-100'
-                            }`}
-                          >
-                            {yr}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-
-                    <div className="max-h-56 divide-y divide-zinc-100 overflow-y-auto rounded-lg border border-zinc-200/80 bg-white">
-                      {nationalHolidaysForYear.map((h) => {
-                        const isCustomOverride = customHolidayDates.has(h.date);
-                        const isExcluded = excludedHolidayDateSet.has(h.date);
-                        const isPast = calendarToday
-                          ? h.date < calendarToday
-                          : false;
-
-                        return (
-                          <div
-                            key={`${h.date}-${h.kind}`}
-                            className="flex items-center justify-between gap-2 px-3 py-2 text-xs"
-                          >
-                            <div className="min-w-0 flex-1">
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                <span
-                                  className={`font-medium ${
-                                    isExcluded && !isCustomOverride
-                                      ? 'text-zinc-400 line-through'
-                                      : 'text-zinc-900'
-                                  }`}
-                                >
-                                  {h.name}
-                                </span>
-                                {isCustomOverride ? (
-                                  <Badge
-                                    variant="outline"
-                                    className="border-sky-200 bg-sky-50 text-[10px] font-medium text-sky-700"
-                                  >
-                                    Diatur Manual
-                                  </Badge>
-                                ) : isExcluded ? (
-                                  <Badge
-                                    variant="outline"
-                                    className="border-amber-200 bg-amber-50 text-[10px] font-medium text-amber-800"
-                                  >
-                                    Tetap Masuk
-                                  </Badge>
-                                ) : h.kind === 'cuti_bersama' ? (
-                                  <Badge
-                                    variant="outline"
-                                    className="border-zinc-200 bg-zinc-50 text-[10px] font-medium text-zinc-600"
-                                  >
-                                    Cuti Bersama
-                                  </Badge>
-                                ) : null}
-                              </div>
-                              <p className="text-[11px] text-zinc-500">
-                                {formatDateId(`${h.date}T12:00:00Z`, 'UTC')}
-                              </p>
-                            </div>
-                            <Button
-                              type="button"
-                              variant="outline"
-                              size="sm"
-                              disabled={isPast || isCustomOverride}
-                              onClick={() =>
-                                handleToggleNationalHolidayExclusion(h.date)
-                              }
-                              className="h-7 shrink-0 border-zinc-200 bg-white px-2.5 text-[11px] font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-40"
-                            >
-                              {isExcluded ? 'Liburkan' : 'Tetap Masuk'}
-                            </Button>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-
-                <div className="space-y-3 border-t border-zinc-100 pt-3">
-                  <p className="text-xs font-semibold text-zinc-900">
-                    Hari Libur Tambahan / Khusus Kantor
-                  </p>
-                  <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
-                    <div className="space-y-1">
-                      <Label
-                        htmlFor="holiday-date"
-                        className="text-[11px] font-medium text-zinc-600"
-                      >
-                        Tanggal
-                      </Label>
-                      <Input
-                        id="holiday-date"
-                        type="date"
-                        min={calendarToday}
-                        value={newHolidayDate}
-                        onChange={(e) => setNewHolidayDate(e.target.value)}
-                        className="h-9 border-zinc-200 bg-white text-base sm:text-xs"
-                      />
-                    </div>
-                    <div className="flex-1 space-y-1">
-                      <Label
-                        htmlFor="holiday-name"
-                        className="text-[11px] font-medium text-zinc-600"
-                      >
-                        Keterangan Libur
-                      </Label>
-                      <Input
-                        id="holiday-name"
-                        type="text"
-                        value={newHolidayName}
-                        onChange={(e) => setNewHolidayName(e.target.value)}
-                        placeholder="Contoh: Libur Daerah / Cuti Bersama Kantor"
-                        maxLength={80}
-                        className="h-9 border-zinc-200 bg-white text-base sm:text-xs"
-                      />
-                    </div>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      onClick={handleAddHoliday}
-                      className="h-9 shrink-0 border-zinc-200 text-xs font-semibold"
-                    >
-                      <Plus className="mr-1 h-3.5 w-3.5" />
-                      Tambah
-                    </Button>
-                  </div>
-
-                  {holidays.length === 0 ? (
-                    <p className="rounded-xl border border-dashed border-zinc-200 bg-zinc-50/50 py-4 text-center text-xs text-zinc-500">
-                      Belum ada hari libur khusus yang ditambahkan.
-                    </p>
-                  ) : (
-                    <div className="divide-y divide-zinc-100 rounded-xl border border-zinc-200/80">
-                      {holidays.map((h) => (
-                        <div
-                          key={h.date}
-                          className="flex items-center justify-between gap-3 px-3 py-2 text-xs"
-                        >
-                          <div className="min-w-0">
-                            <p className="font-semibold text-zinc-900">
-                              {h.name}
-                            </p>
-                            <p className="text-[11px] text-zinc-500">
-                              {formatDateId(`${h.date}T12:00:00Z`, 'UTC')}
-                            </p>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveHoliday(h.date)}
-                            disabled={h.date < calendarToday}
-                            aria-label={`Hapus libur ${h.name}`}
-                            className="rounded-md p-1.5 text-zinc-400 hover:bg-red-50 hover:text-red-600 disabled:opacity-30"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              </div>
-            </div>
+            <SettingsGeneralTab
+              companyName={companyName}
+              setCompanyName={setCompanyName}
+              enforceSchedule={enforceSchedule}
+              setEnforceSchedule={setEnforceSchedule}
+              lateAfterTime={lateAfterTime}
+              setLateAfterTime={setLateAfterTime}
+              checkOutStartTime={checkOutStartTime}
+              setCheckOutStartTime={setCheckOutStartTime}
+              lockCheckOutBeforeStart={lockCheckOutBeforeStart}
+              setLockCheckOutBeforeStart={setLockCheckOutBeforeStart}
+              lockCheckInWindow={lockCheckInWindow}
+              setLockCheckInWindow={setLockCheckInWindow}
+              checkInStartTime={checkInStartTime}
+              setCheckInStartTime={setCheckInStartTime}
+              checkInEndTime={checkInEndTime}
+              setCheckInEndTime={setCheckInEndTime}
+              useNationalHolidays={useNationalHolidays}
+              setUseNationalHolidays={setUseNationalHolidays}
+              includeCutiBersama={includeCutiBersama}
+              setIncludeCutiBersama={setIncludeCutiBersama}
+              nationalCalendarYear={nationalCalendarYear}
+              setNationalCalendarYear={setNationalCalendarYear}
+              baseCalendarYear={baseCalendarYear}
+              nationalHolidaysForYear={nationalHolidaysForYear}
+              customHolidayDates={customHolidayDates}
+              excludedHolidayDateSet={excludedHolidayDateSet}
+              calendarToday={calendarToday}
+              handleToggleNationalHolidayExclusion={
+                handleToggleNationalHolidayExclusion
+              }
+              newHolidayDate={newHolidayDate}
+              setNewHolidayDate={setNewHolidayDate}
+              newHolidayName={newHolidayName}
+              setNewHolidayName={setNewHolidayName}
+              handleAddHoliday={handleAddHoliday}
+              holidays={holidays}
+              handleRemoveHoliday={handleRemoveHoliday}
+            />
           )}
 
           {activeTab === 'notifications' && (
-            <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-              <div className="space-y-4 rounded-2xl border border-zinc-200/90 bg-white p-4 shadow-[0_1px_2px_rgba(16,24,40,0.04)] sm:p-5 lg:col-span-6">
-                <div className="flex items-center justify-between border-b border-zinc-100 pb-3">
-                  <h2 className="flex items-center gap-2 text-sm font-semibold text-zinc-950">
-                    <Bell className="h-4 w-4 text-zinc-500" />
-                    Pengingat Notifikasi Web
-                  </h2>
-                  <span className="rounded-full bg-zinc-100 px-2.5 py-0.5 text-[11px] font-medium text-zinc-700">
-                    {subscriberCount} perangkat aktif
-                  </span>
-                </div>
-                <p className="rounded-lg bg-zinc-50 px-3 py-2 text-[11px] leading-relaxed text-zinc-600">
-                  Mode Cerdas Aktif: Pengingat pagi hanya dikirim ke HP yang
-                  belum absen masuk, dan pengingat pulang hanya ke yang belum
-                  pulang (serta otomatis berhenti saat tanggal merah).
-                </p>
-
-                <SettingToggleRow
-                  label="Kirim pengingat pagi & pulang ke HP karyawan"
-                  checked={webPushEnabled}
-                  onCheckedChange={setWebPushEnabled}
-                  checkedLabel="Aktif"
-                  uncheckedLabel="Nonaktif"
-                />
-
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <div className="space-y-1.5">
-                    <Label
-                      htmlFor="push-morning"
-                      className="text-xs font-medium text-zinc-600"
-                    >
-                      Pengingat Masuk
-                    </Label>
-                    <Input
-                      id="push-morning"
-                      type="time"
-                      disabled={!webPushEnabled}
-                      value={morningReminderTime}
-                      onChange={(e) => setMorningReminderTime(e.target.value)}
-                      className="h-9 border-zinc-200 bg-white text-base sm:text-xs"
-                      required
-                    />
-                  </div>
-                  <div className="space-y-1.5">
-                    <Label
-                      htmlFor="push-evening"
-                      className="text-xs font-medium text-zinc-600"
-                    >
-                      Pengingat Pulang
-                    </Label>
-                    <Input
-                      id="push-evening"
-                      type="time"
-                      disabled={!webPushEnabled}
-                      value={eveningReminderTime}
-                      onChange={(e) => setEveningReminderTime(e.target.value)}
-                      className="h-9 border-zinc-200 bg-white text-base sm:text-xs"
-                      required
-                    />
-                  </div>
-                </div>
-
-                <div className="flex flex-wrap gap-2">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    disabled={testingPush !== null || subscriberCount === 0}
-                    onClick={() => void handleTestPush('morning')}
-                    className="h-8 text-xs"
-                  >
-                    {testingPush === 'morning' ? (
-                      <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <Send className="mr-1.5 h-3.5 w-3.5" />
-                    )}
-                    Tes Pagi
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    disabled={testingPush !== null || subscriberCount === 0}
-                    onClick={() => void handleTestPush('evening')}
-                    className="h-8 text-xs"
-                  >
-                    {testingPush === 'evening' ? (
-                      <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <Send className="mr-1.5 h-3.5 w-3.5" />
-                    )}
-                    Tes Pulang
-                  </Button>
-                </div>
-              </div>
-
-              <div className="space-y-4 rounded-2xl border border-zinc-200/90 bg-white p-4 shadow-[0_1px_2px_rgba(16,24,40,0.04)] sm:p-5 lg:col-span-6">
-                <h2 className="border-b border-zinc-100 pb-3 text-sm font-semibold text-zinc-950">
-                  Keamanan &amp; Penyimpanan
-                </h2>
-
-                <div className="space-y-1.5">
-                  <Label className="text-xs font-medium text-zinc-600">
-                    Retensi Foto Storage
-                  </Label>
-                  <Select
-                    value={String(photoRetentionDays)}
-                    onValueChange={(v) => {
-                      if (v !== null) {
-                        setPhotoRetentionDays(Number.parseInt(v, 10));
-                      }
-                    }}
-                  >
-                    <SelectTrigger className="h-9 w-full border-zinc-200 bg-white text-xs">
-                      <SelectValue>
-                        {photoRetentionDays === 0
-                          ? 'Nonaktif (Simpan Selamanya)'
-                          : `${photoRetentionDays} Hari`}
-                      </SelectValue>
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="30">30 Hari</SelectItem>
-                      <SelectItem value="60">60 Hari</SelectItem>
-                      <SelectItem value="90">90 Hari</SelectItem>
-                      <SelectItem value="180">180 Hari</SelectItem>
-                      <SelectItem value="0">
-                        Nonaktif (Simpan Selamanya)
-                      </SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
-              </div>
-            </div>
+            <SettingsNotificationsTab
+              subscriberCount={subscriberCount}
+              webPushEnabled={webPushEnabled}
+              setWebPushEnabled={setWebPushEnabled}
+              morningReminderTime={morningReminderTime}
+              setMorningReminderTime={setMorningReminderTime}
+              eveningReminderTime={eveningReminderTime}
+              setEveningReminderTime={setEveningReminderTime}
+              testingPush={testingPush}
+              handleTestPush={handleTestPush}
+              photoRetentionDays={photoRetentionDays}
+              setPhotoRetentionDays={setPhotoRetentionDays}
+            />
           )}
 
-          {/* 3. Lokasi Kantor (Geofencing) */}
           {activeTab === 'locations' && (
-            <div className="space-y-4 rounded-2xl border border-zinc-200/90 bg-white p-4 shadow-[0_1px_2px_rgba(16,24,40,0.04)] sm:p-5">
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-100 pb-3">
-              <div className="flex items-center gap-2">
-                <MapPin className="h-4 w-4 text-zinc-500" />
-                <h2 className="text-sm font-semibold text-zinc-950">
-                  Lokasi Kantor (Geofencing)
-                </h2>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <label className="inline-flex cursor-pointer items-center gap-2.5 rounded-lg border border-zinc-200 bg-zinc-50/70 px-3 py-1.5 transition-colors hover:border-zinc-300 hover:bg-zinc-100/70 select-none">
-                  <span
-                    className={`text-xs font-medium ${
-                      enforceGeofence ? 'text-zinc-900' : 'text-zinc-500'
-                    }`}
-                  >
-                    {enforceGeofence ? 'Geofence Aktif' : 'Bebas Lokasi'}
-                  </span>
-                  <Switch
-                    size="sm"
-                    checked={enforceGeofence}
-                    onCheckedChange={setEnforceGeofence}
-                  />
-                </label>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={addOffice}
-                  className="h-8 text-xs"
-                >
-                  <Plus className="mr-1 h-3.5 w-3.5" />
-                  Tambah Kantor
-                </Button>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-              {officeLocations.map((office, idx) => (
-                <div
-                  key={office.id}
-                  className="space-y-3 rounded-xl border border-zinc-200/80 bg-zinc-50/50 p-4"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <Input
-                      value={office.name}
-                      onChange={(e) =>
-                        updateOffice(idx, { name: e.target.value })
-                      }
-                      aria-label={`Nama kantor ${idx + 1}`}
-                      className="h-8 border-zinc-200 bg-white text-base font-semibold sm:text-xs"
-                      required
-                    />
-                    <div className="flex shrink-0 items-center gap-1.5">
-                      <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-zinc-200 bg-white px-2.5 py-1 transition-colors hover:border-zinc-300 select-none">
-                        <span
-                          className={`text-[11px] font-medium ${
-                            office.enabled ? 'text-zinc-900' : 'text-zinc-400'
-                          }`}
-                        >
-                          {office.enabled ? 'Aktif' : 'Nonaktif'}
-                        </span>
-                        <Switch
-                          size="sm"
-                          checked={office.enabled}
-                          onCheckedChange={(checked) =>
-                            updateOffice(idx, { enabled: checked })
-                          }
-                        />
-                      </label>
-                      {officeLocations.length > 1 && (
-                        <button
-                          type="button"
-                          onClick={() => removeOffice(idx)}
-                          aria-label={`Hapus ${office.name}`}
-                          className="rounded-md p-1.5 text-zinc-400 hover:bg-red-50 hover:text-red-600"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                    <div className="space-y-1">
-                      <Label className="text-[11px] text-zinc-500">
-                        Latitude
-                      </Label>
-                      <Input
-                        type="number"
-                        step="any"
-                        value={office.latitude}
-                        onChange={(e) => {
-                          const v = Number.parseFloat(e.target.value);
-                          if (Number.isFinite(v)) {
-                            updateOffice(idx, { latitude: v });
-                          }
-                        }}
-                        className="h-8 border-zinc-200 bg-white text-base tabular-nums sm:text-xs"
-                        required
-                      />
-                    </div>
-                    <div className="space-y-1">
-                      <Label className="text-[11px] text-zinc-500">
-                        Longitude
-                      </Label>
-                      <Input
-                        type="number"
-                        step="any"
-                        value={office.longitude}
-                        onChange={(e) => {
-                          const v = Number.parseFloat(e.target.value);
-                          if (Number.isFinite(v)) {
-                            updateOffice(idx, { longitude: v });
-                          }
-                        }}
-                        className="h-8 border-zinc-200 bg-white text-base tabular-nums sm:text-xs"
-                        required
-                      />
-                    </div>
-                    <div className="space-y-1">
-                      <Label className="text-[11px] text-zinc-500">
-                        Radius (m)
-                      </Label>
-                      <Input
-                        type="number"
-                        min={5}
-                        max={5000}
-                        value={office.radiusMeters}
-                        onChange={(e) => {
-                          const v = Number.parseInt(e.target.value, 10);
-                          if (Number.isFinite(v)) {
-                            updateOffice(idx, { radiusMeters: v });
-                          }
-                        }}
-                        className="h-8 border-zinc-200 bg-white text-base tabular-nums sm:text-xs"
-                        required
-                      />
-                    </div>
-                  </div>
-
-                  <div className="space-y-1">
-                    <div className="flex items-center justify-between gap-2">
-                      <Label className="text-[11px] text-zinc-500">
-                        Tempel Link Google Maps / Koordinat
-                      </Label>
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          disabled={locatingIdx === idx}
-                          onClick={() => handleFillOfficeWithGps(idx)}
-                          className="inline-flex items-center gap-1 text-[11px] font-medium text-zinc-600 hover:text-zinc-950 disabled:opacity-50"
-                        >
-                          {locatingIdx === idx ? (
-                            <Loader2 className="h-3 w-3 animate-spin" />
-                          ) : (
-                            <Crosshair className="h-3 w-3" />
-                          )}
-                          Pakai GPS Saya
-                        </button>
-                        <a
-                          href={`https://www.google.com/maps?q=${office.latitude},${office.longitude}`}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 text-[11px] font-medium text-zinc-500 hover:text-zinc-950"
-                        >
-                          Maps
-                          <ExternalLink className="h-2.5 w-2.5" />
-                        </a>
-                      </div>
-                    </div>
-                    <Input
-                      type="text"
-                      value={office.mapsUrl ?? ''}
-                      onChange={(e) =>
-                        handleOfficeMapsInputChange(
-                          idx,
-                          office.id,
-                          e.target.value
-                        )
-                      }
-                      placeholder="https://www.google.com/maps?q=... atau maps.app.goo.gl/..."
-                      className="h-8 border-zinc-200 bg-white text-base sm:text-[11px]"
-                    />
-                    {resolvingIdx === idx ? (
-                      <p className="inline-flex items-center gap-1 text-[10px] text-zinc-500">
-                        <Loader2 className="h-3 w-3 animate-spin" />
-                        Mengambil koordinat dari link Google Maps...
-                      </p>
-                    ) : resolveHintById[office.id] ? (
-                      <p className="text-[10px] font-medium text-emerald-700">
-                        {resolveHintById[office.id]}
-                      </p>
-                    ) : null}
-                  </div>
-                </div>
-              ))}
-            </div>
-
-            <div className="space-y-3 border-t border-zinc-100 pt-3">
-              <div className="grid grid-cols-1 gap-2 rounded-lg bg-zinc-50 px-3 py-2.5 text-[11px] leading-relaxed text-zinc-600 sm:grid-cols-2">
-                <p>
-                  <strong className="text-zinc-900">Radius (m):</strong> Jarak
-                  maksimal dari titik pin kantor tempat karyawan masih boleh
-                  absen.
-                </p>
-                <p>
-                  <strong className="text-zinc-900">
-                    Batas Akurasi GPS Maksimal:
-                  </strong>{' '}
-                  Batas toleransi meleset sinyal GPS HP (bukan jarak ke kantor).
-                  Jika sinyal lebih lemah dari angka ini, absen ditahan agar
-                  lokasi tetap akurat. Isi <code>0</code> untuk menonaktifkan.
-                </p>
-              </div>
-
-              <div className="flex flex-wrap items-center justify-between gap-4">
-                <div className="flex items-center gap-3">
-                  <Label
-                    htmlFor="max-gps-acc"
-                    className="text-xs font-medium text-zinc-600"
-                  >
-                    Batas Akurasi GPS Maksimal (meter)
-                  </Label>
-                  <Input
-                    id="max-gps-acc"
-                    type="number"
-                    min={0}
-                    max={5000}
-                    value={maxGpsAccuracyMeters}
-                    onChange={(e) => {
-                      const v = Number.parseInt(e.target.value, 10);
-                      if (Number.isFinite(v)) {
-                        setMaxGpsAccuracyMeters(v);
-                      }
-                    }}
-                    className="h-8 w-24 border-zinc-200 bg-white text-base tabular-nums sm:text-xs"
-                    required
-                  />
-                </div>
-
-                <Button
-                  type="submit"
-                  disabled={saving}
-                  className="h-9 bg-[#18181B] px-5 text-xs font-semibold text-white hover:bg-zinc-800"
-                >
-                  {saving ? (
-                    <>
-                      <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
-                      Menyimpan...
-                    </>
-                  ) : (
-                    <>
-                      <Save className="mr-1.5 h-3.5 w-3.5" />
-                      Simpan Pengaturan
-                    </>
-                  )}
-                </Button>
-              </div>
-            </div>
-          </div>
+            <SettingsLocationsTab
+              enforceGeofence={enforceGeofence}
+              setEnforceGeofence={setEnforceGeofence}
+              addOffice={addOffice}
+              officeLocations={officeLocations}
+              updateOffice={updateOffice}
+              removeOffice={removeOffice}
+              locatingIdx={locatingIdx}
+              handleFillOfficeWithGps={handleFillOfficeWithGps}
+              handleOfficeMapsInputChange={handleOfficeMapsInputChange}
+              resolvingIdx={resolvingIdx}
+              resolveHintById={resolveHintById}
+              maxGpsAccuracyMeters={maxGpsAccuracyMeters}
+              setMaxGpsAccuracyMeters={setMaxGpsAccuracyMeters}
+            />
           )}
 
-          {/* 4. Akun Pengelola (Admin) */}
           {activeTab === 'accounts' && (
-            <div className="space-y-4 rounded-2xl border border-zinc-200/90 bg-white p-4 shadow-[0_1px_2px_rgba(16,24,40,0.04)] sm:p-5">
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-100 pb-3">
-                <div className="flex items-center gap-2">
-                  <ShieldCheck className="h-4 w-4 text-zinc-500" />
-                  <h2 className="text-sm font-semibold text-zinc-950">
-                    Akun Admin
-                  </h2>
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => {
-                      setChangePwError(null);
-                      setChangePwOpen(true);
-                    }}
-                    className="h-8 text-xs"
-                  >
-                    <KeyRound className="mr-1.5 h-3.5 w-3.5" />
-                    Ubah Kata Sandi
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => setAddAdminOpen(true)}
-                    className="h-8 text-xs"
-                  >
-                    <UserPlus className="mr-1.5 h-3.5 w-3.5" />
-                    Tambah Admin
-                  </Button>
-                </div>
-              </div>
-
-            {adminAccounts.length === 0 ? (
-              <p className="text-xs text-zinc-500">
-                Belum ada data akun admin yang dimuat.
-              </p>
-            ) : (
-              <div className="divide-y divide-zinc-100 rounded-xl border border-zinc-200/80">
-                {adminAccounts.map((acc) => (
-                  <div
-                    key={acc.userId}
-                    className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5"
-                  >
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <p className="truncate text-xs font-semibold text-zinc-950">
-                          {acc.fullName}
-                        </p>
-                        {acc.isCurrentUser && (
-                          <Badge className="border-emerald-200 bg-emerald-50 text-[10px] text-emerald-800 hover:bg-emerald-50">
-                            Anda
-                          </Badge>
-                        )}
-                      </div>
-                      <p className="truncate text-[11px] text-zinc-500">
-                        {acc.username
-                          ? `username: ${acc.username} (${acc.email})`
-                          : acc.email}
-                      </p>
-                    </div>
-
-                    {!acc.isCurrentUser && adminAccounts.length > 1 && (
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        onClick={() =>
-                          setDeleteAdminTarget({
-                            userId: acc.userId,
-                            fullName: acc.fullName,
-                          })
-                        }
-                        className="h-8 border-zinc-200 text-xs text-red-600 hover:bg-red-50 hover:text-red-700"
-                      >
-                        <Trash2 className="mr-1 h-3.5 w-3.5" />
-                        Hapus
-                      </Button>
-                    )}
-                  </div>
-                ))}
-              </div>
-            )}
-            </div>
+            <SettingsAccountsTab
+              adminAccounts={adminAccounts}
+              onOpenChangePassword={() => {
+                setChangePwError(null);
+                setChangePwOpen(true);
+              }}
+              onOpenAddAdmin={() => setAddAdminOpen(true)}
+              onRequestDeleteAdmin={setDeleteAdminTarget}
+            />
           )}
         </form>
       )}
@@ -1736,219 +1012,65 @@ export function SettingsManagerClient() {
         onOpenChange={setAddAdminOpen}
         defaultTab="admin"
         onSaved={(message) => {
-          setNotice(message);
+          toast.success(message);
           void loadAdminAccounts();
         }}
       />
 
-      <Dialog
-        open={Boolean(deleteAdminTarget)}
-        onOpenChange={(open) => {
-          if (!open && !deletingAdmin) setDeleteAdminTarget(null);
+      <SettingsDialogs
+        deleteAdminTarget={deleteAdminTarget}
+        deletingAdmin={deletingAdmin}
+        onCancelDeleteAdmin={() => setDeleteAdminTarget(null)}
+        onConfirmDeleteAdmin={handleDeleteAdminAccount}
+        pendingNavHref={pendingNavHref}
+        saving={saving}
+        onCancelPendingNav={() => setPendingNavHref(null)}
+        onDiscardPendingNav={() => {
+          const href = pendingNavHref;
+          if (!href) return;
+          bypassNavGuardRef.current = true;
+          setPendingNavHref(null);
+          router.push(href);
         }}
-      >
-        <DialogContent className="border-zinc-200 bg-white sm:max-w-sm">
-          <DialogHeader>
-            <DialogTitle className="text-zinc-950">Hapus Akun Admin?</DialogTitle>
-            <DialogDescription className="text-zinc-500">
-              Akun <strong>{deleteAdminTarget?.fullName}</strong> tidak akan
-              bisa login ke dashboard admin lagi.
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <Button
-              type="button"
-              variant="outline"
-              disabled={deletingAdmin}
-              onClick={() => setDeleteAdminTarget(null)}
-            >
-              Batal
-            </Button>
-            <Button
-              type="button"
-              variant="destructive"
-              disabled={deletingAdmin}
-              onClick={() => void handleDeleteAdminAccount()}
-            >
-              {deletingAdmin ? (
-                <>
-                  <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
-                  Menghapus...
-                </>
-              ) : (
-                'Ya, Hapus'
-              )}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      <Dialog
-        open={Boolean(pendingNavHref)}
-        onOpenChange={(open) => {
-          if (!open && !saving) setPendingNavHref(null);
+        onSaveAndContinueNav={async () => {
+          const href = pendingNavHref;
+          if (!href) return;
+          const ok = await saveSettings();
+          if (ok) {
+            bypassNavGuardRef.current = true;
+            setPendingNavHref(null);
+            router.push(href);
+          }
         }}
-      >
-        <DialogContent className="border-zinc-200 bg-white sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle className="text-zinc-950">
-              Simpan Perubahan Pengaturan?
-            </DialogTitle>
-            <DialogDescription className="text-zinc-500">
-              Anda memiliki perubahan yang belum disimpan. Apakah Anda ingin
-              menyimpannya sebelum berpindah halaman?
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter className="gap-2 sm:gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              disabled={saving}
-              onClick={() => setPendingNavHref(null)}
-            >
-              Batal
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              disabled={saving}
-              onClick={() => {
-                const href = pendingNavHref;
-                if (!href) return;
-                bypassNavGuardRef.current = true;
-                setPendingNavHref(null);
-                router.push(href);
-              }}
-              className="border-red-200 text-red-700 hover:bg-red-50 hover:text-red-800"
-            >
-              Jangan Simpan
-            </Button>
-              <Button
-                type="button"
-                disabled={saving}
-                onClick={() => {
-                  void (async () => {
-                    const href = pendingNavHref;
-                    if (!href) return;
-                    const ok = await saveSettings();
-                    if (ok) {
-                      bypassNavGuardRef.current = true;
-                      setPendingNavHref(null);
-                      router.push(href);
-                    }
-                  })();
-                }}
-                className="bg-[#18181B] text-white hover:bg-zinc-800"
-              >
-                {saving ? (
-                  <>
-                    <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
-                    Menyimpan...
-                  </>
-                ) : (
-                  <>
-                    <Save className="mr-1.5 h-4 w-4" />
-                    Simpan &amp; Pindah
-                  </>
-                )}
-              </Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
+        changePwOpen={changePwOpen}
+        changingPassword={changingPassword}
+        onCloseChangePw={() => setChangePwOpen(false)}
+        currentPassword={currentPassword}
+        setCurrentPassword={setCurrentPassword}
+        newPassword={newPassword}
+        setNewPassword={setNewPassword}
+        confirmNewPassword={confirmNewPassword}
+        setConfirmNewPassword={setConfirmNewPassword}
+        changePwError={changePwError}
+        onSubmitChangePassword={handleChangeOwnPassword}
+      />
 
-        <Dialog
-          open={changePwOpen}
-          onOpenChange={(open) => {
-            if (!open && !changingPassword) setChangePwOpen(false);
-          }}
-        >
-          <DialogContent className="border-zinc-200 bg-white sm:max-w-sm">
-            <form onSubmit={(e) => void handleChangeOwnPassword(e)}>
-              <DialogHeader>
-                <DialogTitle className="text-zinc-950">
-                  Ubah Kata Sandi Admin
-                </DialogTitle>
-                <DialogDescription className="text-zinc-500">
-                  Perbarui kata sandi akun Admin yang sedang Anda gunakan.
-                </DialogDescription>
-              </DialogHeader>
-              <div className="my-4 space-y-3">
-                <div className="space-y-1.5">
-                  <Label htmlFor="pw-current" className="text-xs">
-                    Kata Sandi Saat Ini
-                  </Label>
-                  <Input
-                    id="pw-current"
-                    type="password"
-                    value={currentPassword}
-                    onChange={(e) => setCurrentPassword(e.target.value)}
-                    autoComplete="current-password"
-                    required
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="pw-new" className="text-xs">
-                    Kata Sandi Baru (min. 8 karakter)
-                  </Label>
-                  <Input
-                    id="pw-new"
-                    type="password"
-                    value={newPassword}
-                    onChange={(e) => setNewPassword(e.target.value)}
-                    autoComplete="new-password"
-                    minLength={8}
-                    maxLength={128}
-                    required
-                  />
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="pw-confirm" className="text-xs">
-                    Konfirmasi Kata Sandi Baru
-                  </Label>
-                  <Input
-                    id="pw-confirm"
-                    type="password"
-                    value={confirmNewPassword}
-                    onChange={(e) => setConfirmNewPassword(e.target.value)}
-                    autoComplete="new-password"
-                    minLength={8}
-                    maxLength={128}
-                    required
-                  />
-                </div>
-                {changePwError && (
-                  <p className="rounded-lg border border-red-200 bg-red-50 p-2.5 text-xs text-red-900">
-                    {changePwError}
-                  </p>
-                )}
-              </div>
-              <DialogFooter>
-                <Button
-                  type="button"
-                  variant="outline"
-                  disabled={changingPassword}
-                  onClick={() => setChangePwOpen(false)}
-                >
-                  Batal
-                </Button>
-                <Button
-                  type="submit"
-                  disabled={changingPassword}
-                  className="bg-[#18181B] text-white hover:bg-zinc-800"
-                >
-                  {changingPassword ? (
-                    <>
-                      <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
-                      Menyimpan...
-                    </>
-                  ) : (
-                    'Simpan Kata Sandi'
-                  )}
-                </Button>
-              </DialogFooter>
-            </form>
-          </DialogContent>
-        </Dialog>
-      </div>
-    );
-  }
+      {isDirty && !loadFailed && activeTab !== 'accounts' && (
+        <div className="sticky bottom-16 z-20 flex items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50/95 px-3.5 py-2.5 shadow-lg backdrop-blur sm:hidden">
+          <span className="text-xs font-medium text-amber-950">
+            Ada perubahan belum disimpan
+          </span>
+          <Button
+            type="button"
+            size="sm"
+            disabled={saving}
+            onClick={() => void saveSettings()}
+            className="h-9 bg-primary px-3.5 text-xs font-semibold text-white hover:bg-zinc-800"
+          >
+            {saving ? 'Menyimpan...' : 'Simpan'}
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}

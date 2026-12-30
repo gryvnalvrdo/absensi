@@ -31,11 +31,8 @@ import {
 } from '../src/lib/geo/formatCoords';
 import {
   buildStoredDeviceToken,
+  doesStoredTokenMatchCookie,
   doesStoredTokenMatchDevice,
-  extractBoundDeviceToken,
-  formatBoundDeviceToken,
-  isSameDeviceToken,
-  matchesBoundDevice,
   parseStoredDeviceToken,
 } from '../src/lib/security/deviceBinding';
 import { formatDeviceShortLabel } from '../src/lib/security/deviceToken';
@@ -45,13 +42,22 @@ import {
   filterPushTargets,
   isAllowedPushEndpoint,
 } from '../src/lib/security/pushEndpoint';
-import { checkRateLimit, resetRateLimitStore } from '../src/lib/security/rateLimit';
 import {
+  checkRateLimit,
+  clearRateLimitKey,
+  peekRateLimit,
+  recordRateLimitHit,
+  resetRateLimitStore,
+} from '../src/lib/security/rateLimit';
+import {
+  signEmployeeSessionToken,
   signLocationToken,
   signSessionProof,
+  verifyEmployeeSessionToken,
   verifyLocationToken,
   verifySessionProof,
 } from '../src/lib/security/signedProofs';
+import { isMissingOfficeIdColumnError } from '../src/lib/supabase/employeeOfficeColumn';
 import { detectVirtualCamera } from '../src/lib/security/virtualCamera';
 import {
   buildTelegramSummaryKeyboard,
@@ -361,7 +367,7 @@ test('generateAttendanceCsv handles check_out_only rows cleanly', () => {
   assert.ok(csv.includes('"Jakarta Pusat"'));
 });
 
-test('deviceBinding enforces same-device check-out and 1-device-1-person matching', () => {
+test('deviceBinding enforces cookie-only ownership and device token parsing', () => {
   const cookieA = 'cookie-uuid-1111-aaaa-bbbb';
   const cookieB = 'cookie-uuid-2222-cccc-dddd';
   const stored = buildStoredDeviceToken('clienthash123456', cookieA);
@@ -371,13 +377,10 @@ test('deviceBinding enforces same-device check-out and 1-device-1-person matchin
   assert.equal(parsed.clientToken, 'clienthash123456');
   assert.ok(parsed.cookieToken && parsed.cookieToken.length === 24);
 
-  // Same device (both client hash + cookie match) -> true
-  assert.equal(isSameDeviceToken(stored, 'clienthash123456', cookieA), true);
-
-  // Spoofed/different client hash OR different cookie -> false for check-out
-  assert.equal(isSameDeviceToken(stored, 'differenthash999', cookieA), false);
-  assert.equal(isSameDeviceToken(stored, 'clienthash123456', cookieB), false);
-  assert.equal(isSameDeviceToken(stored, 'clienthash123456', null), false);
+  // SEC-02: cookie-only ownership ignores client-supplied device hash
+  assert.equal(doesStoredTokenMatchCookie(stored, cookieA), true);
+  assert.equal(doesStoredTokenMatchCookie(stored, cookieB), false);
+  assert.equal(doesStoredTokenMatchCookie(stored, null), false);
 
   // Conflict matching (catches user clearing localStorage OR clearing cookies)
   assert.equal(
@@ -647,6 +650,7 @@ import { getClientIp } from '../src/lib/apiResponse';
 import {
   isAllowedPersonName,
   normalizePersonText,
+  validateAdminEmployeePositionInput,
 } from '../src/lib/attendance/personName';
 import { mapWithConcurrency } from '../src/lib/concurrency';
 import { fetchAllRows } from '../src/lib/supabase/pagination';
@@ -680,6 +684,27 @@ test('checkRateLimit keeps a long-window counter when a short-window key trigger
   resetRateLimitStore();
 });
 
+test('peekRateLimit, recordRateLimitHit, and clearRateLimitKey track failures without penalizing clean logins', () => {
+  resetRateLimitStore();
+  const t0 = 2_000_000;
+  const windowMs = 15 * 60_000;
+  const key = 'admin_login_pair:198.51.100.10:admin@example.com';
+
+  assert.equal(peekRateLimit(key, 5, windowMs, t0).remaining, 5);
+  for (let i = 0; i < 4; i += 1) {
+    assert.equal(recordRateLimitHit(key, 5, windowMs, t0 + i).allowed, true);
+  }
+  assert.equal(peekRateLimit(key, 5, windowMs, t0 + 10).remaining, 1);
+
+  assert.equal(recordRateLimitHit(key, 5, windowMs, t0 + 20).allowed, true);
+  assert.equal(peekRateLimit(key, 5, windowMs, t0 + 30).allowed, false);
+
+  clearRateLimitKey(key);
+  assert.equal(peekRateLimit(key, 5, windowMs, t0 + 40).allowed, true);
+  assert.equal(peekRateLimit(key, 5, windowMs, t0 + 40).remaining, 5);
+  resetRateLimitStore();
+});
+
 test('getClientIp prefers the platform x-real-ip and never the client-written first X-Forwarded-For item', () => {
   const withRealIp = new Request('https://absen.test/api', {
     headers: { 'x-real-ip': '203.0.113.7', 'x-forwarded-for': '1.1.1.1, 203.0.113.7' },
@@ -704,6 +729,21 @@ test('person names are canonicalized and restricted to Latin script', () => {
   assert.equal(isAllowedPersonName('Budi S\u0430ntoso'), false);
   assert.equal(isAllowedPersonName('Budi;=1+1'), false);
   assert.equal(isAllowedPersonName('B*'), false);
+  assert.equal(isAllowedPersonName('12345'), false);
+  assert.equal(isAllowedPersonName('---'), false);
+
+  assert.deepEqual(validateAdminEmployeePositionInput(''), { valid: true, value: '' });
+  assert.deepEqual(validateAdminEmployeePositionInput('-'), { valid: true, value: '-' });
+  assert.deepEqual(validateAdminEmployeePositionInput('Karyawan'), {
+    valid: true,
+    value: 'Karyawan',
+  });
+  assert.deepEqual(validateAdminEmployeePositionInput('  Admin   Gudang '), {
+    valid: true,
+    value: 'Admin Gudang',
+  });
+  assert.equal(validateAdminEmployeePositionInput('=CMD|calc').valid, false);
+  assert.equal(validateAdminEmployeePositionInput('12345').valid, false);
 });
 
 test('fetchAllRows reads every page even when the server caps rows below the page size', async () => {
@@ -752,10 +792,8 @@ import {
   generateMonthlyRecapCsv,
 } from '../src/lib/attendance/monthlyRecap';
 import {
-  countWorkingDaysInMonth,
   DEFAULT_ATTENDANCE_POLICY,
   DEFAULT_OFFICE_LOCATIONS,
-  findHolidayOnDate,
 } from '../src/lib/attendance/policyConfig';
 import {
   buildIsoTimestampInTimezone,
@@ -956,8 +994,7 @@ test('self-completion helpers detect unset positions, single-word names, and val
   assert.equal(formatEmployeePositionLabel('Kasir'), 'Kasir');
 });
 
-test('Telegram summary keyboard shows 2 contextual buttons and yesterday comparison is disabled', () => {
-  assert.equal(DEFAULT_TELEGRAM_CONFIG.includeYesterdayComparison, false);
+test('Telegram summary keyboard shows 2 contextual buttons', () => {
 
   assert.deepEqual(
     buildTelegramSummaryKeyboard('2026-12-08', 'morning').inline_keyboard,
@@ -1134,23 +1171,6 @@ test('isAllowedPushEndpoint allows only official Web Push HTTPS hosts', () => {
   assert.equal(isAllowedPushEndpoint('https://127.0.0.1/admin'), false);
   assert.equal(isAllowedPushEndpoint('https://localhost/test'), false);
   assert.equal(isAllowedPushEndpoint('https://fcm.googleapis.com:8443/send'), false);
-});
-
-test('permanent device binding helpers extract, format, and match bound tokens', () => {
-  const stored = buildStoredDeviceToken('abcdef1234567890', 'cookie-xyz-123456');
-  const bound = formatBoundDeviceToken(stored);
-  assert.ok(bound.startsWith('dev:'));
-  assert.equal(extractBoundDeviceToken(bound), stored);
-  assert.equal(extractBoundDeviceToken(null), null);
-  assert.equal(extractBoundDeviceToken('scrypt:abc'), null);
-
-  assert.equal(
-    matchesBoundDevice(bound, 'abcdef1234567890', 'cookie-xyz-123456'),
-    true
-  );
-  assert.equal(matchesBoundDevice(bound, 'abcdef1234567890', null), false);
-  assert.equal(matchesBoundDevice(bound, null, 'cookie-xyz-123456'), true);
-  assert.equal(matchesBoundDevice(bound, 'different-hash-9999', 'other-cookie'), false);
 });
 
 test('resolveAutomaticActionType chooses Masuk/Pulang automatically by status and clock', () => {
@@ -1344,42 +1364,6 @@ test('buildTelegramSummaryKeyboard adds branch filter buttons when officeOptions
   ]);
 });
 
-test('holiday lookup and working days counter respect weekdays, saturdays, holidays, and cutoff', () => {
-  const holidays = [
-    { date: '2026-12-25', name: 'Hari Natal' },
-    { date: '2026-12-26', name: 'Cuti Bersama' },
-  ];
-
-  assert.deepEqual(findHolidayOnDate('2026-12-25', holidays), {
-    date: '2026-12-25',
-    name: 'Hari Natal',
-  });
-  assert.equal(findHolidayOnDate('2026-12-24', holidays), null);
-
-  // Desember 2026: 31 hari (1 Des = Selasa).
-  // Senin-Jumat full bulan: 23 hari kerja - 1 holiday Jumat (25 Des) = 22 hari kerja
-  assert.equal(
-    countWorkingDaysInMonth(2026, 12, 'mon_fri', holidays),
-    22
-  );
-  // Senin-Sabtu full bulan: 27 hari - 2 holidays (Jum 25 & Sab 26) = 25 hari kerja
-  assert.equal(
-    countWorkingDaysInMonth(2026, 12, 'mon_sat', holidays),
-    25
-  );
-  // Semua hari s/d 2026-12-05 (5 hari) dengan 1 libur di 03 Des = 4 hari
-  assert.equal(
-    countWorkingDaysInMonth(
-      2026,
-      12,
-      'all',
-      [{ date: '2026-12-03', name: 'Libur' }],
-      '2026-12-05'
-    ),
-    4
-  );
-});
-
 test('filterPushTargets delivers smartly and excludes unbound subscribers on evening check-out reminders', () => {
   const subs = [
     { endpoint: 'sub-1', employeeId: 'emp-checked-in' },
@@ -1500,30 +1484,6 @@ test('computeMonthlyRecap aggregates counts, lateness, durations, office scoping
   assert.ok(csv.includes('"Kantor Amurang"'));
   assert.ok(csv.includes('"8 jam 30 menit"'));
   assert.ok(csv.includes('"Mulai Wajib Absen"'));
-});
-
-test('countWorkingDaysInMonth supports fromDateStr boundaries cleanly', () => {
-  const holidays = [{ date: '2026-12-04', name: 'Libur Kantor' }];
-  // 2026-12-01..05 (mon_fri): 1(Sel), 2(Rab), 3(Kam), 4(Libur), 5(Sab-skip)
-  assert.equal(
-    countWorkingDaysInMonth(2026, 12, 'mon_fri', holidays, '2026-12-05', '2026-12-01'),
-    3
-  );
-  // Mulai 2026-12-03 s/d 05 -> hanya 3 Des (4 libur, 5 sabtu) = 1 hari kerja
-  assert.equal(
-    countWorkingDaysInMonth(2026, 12, 'mon_fri', holidays, '2026-12-05', '2026-12-03'),
-    1
-  );
-  // fromDateStr di bulan sebelumnya tidak memotong bulan ini
-  assert.equal(
-    countWorkingDaysInMonth(2026, 12, 'mon_fri', holidays, '2026-12-05', '2026-11-15'),
-    3
-  );
-  // fromDateStr sesudah cutoff -> 0 hari kerja
-  assert.equal(
-    countWorkingDaysInMonth(2026, 12, 'mon_fri', holidays, '2026-12-05', '2026-12-06'),
-    0
-  );
 });
 
 test('HR start and required dates, not the first log, determine absences and denominator', () => {
@@ -2118,4 +2078,339 @@ test('Saturday allows flexible check-out before 17:00 while weekdays remain lock
     ).allowed,
     false
   );
+});
+
+test('employee session token verifies cookie binding, expiration, and tampering', () => {
+  const secret = 'test-secret-key-for-employee-session';
+  const now = Date.UTC(2026, 11, 30, 1, 0, 0);
+  const token = signEmployeeSessionToken(
+    {
+      employeeId: '10000000-0000-4000-8000-000000000001',
+      cookieHash: 'cookie-hash-abc123',
+      exp: now + 60_000,
+    },
+    secret
+  );
+
+  const valid = verifyEmployeeSessionToken(token, 'cookie-hash-abc123', secret, now);
+  assert.equal(valid?.employeeId, '10000000-0000-4000-8000-000000000001');
+
+  assert.equal(verifyEmployeeSessionToken(token, 'wrong-cookie-hash', secret, now), null);
+  assert.equal(
+    verifyEmployeeSessionToken(token, 'cookie-hash-abc123', secret, now + 60_000),
+    null
+  );
+  assert.equal(
+    verifyEmployeeSessionToken(`${token}tamper`, 'cookie-hash-abc123', secret, now),
+    null
+  );
+});
+
+test('computeMonthlyRecap prioritizes assigned employee office_id over historical GPS coordinates', () => {
+  const recap = computeMonthlyRecap({
+    month: '2026-12',
+    todayStr: '2026-12-30',
+    officeLocations: [
+      {
+        id: 'office-a',
+        name: 'Kantor A',
+        latitude: -1.23,
+        longitude: 124.56,
+        radiusMeters: 100,
+        enabled: true,
+      },
+      {
+        id: 'office-b',
+        name: 'Kantor B',
+        latitude: 0.74,
+        longitude: 124.31,
+        radiusMeters: 100,
+        enabled: true,
+      },
+    ],
+    holidays: [],
+    employees: [
+      {
+        id: 'emp-1',
+        full_name: 'Siti Assigned B',
+        position: 'Admin',
+        office_id: 'office-b',
+        is_active: true,
+        required_start_date: '2026-12-01',
+      },
+    ],
+    monthLogs: [],
+    historyLogs: [
+      {
+        employee_id: 'emp-1',
+        check_in_latitude: -1.23,
+        check_in_longitude: 124.56,
+        check_out_latitude: null,
+        check_out_longitude: null,
+      },
+    ],
+  });
+
+  assert.equal(recap.rows[0]?.officeId, 'office-b');
+  assert.equal(recap.rows[0]?.officeName, 'Kantor B');
+});
+
+test('isMissingOfficeIdColumnError identifies missing column codes without false positives', () => {
+  assert.equal(
+    isMissingOfficeIdColumnError({
+      code: '42703',
+      message: 'column employees.office_id does not exist',
+    }),
+    true
+  );
+  assert.equal(
+    isMissingOfficeIdColumnError({
+      code: 'PGRST204',
+      message: "Could not find the 'office_id' column of 'employees'",
+    }),
+    true
+  );
+  assert.equal(
+    isMissingOfficeIdColumnError({
+      code: '23505',
+      message: 'duplicate key value violates unique constraint',
+    }),
+    false
+  );
+});
+
+import { validateNewAdminPassword } from '../src/lib/security/passwordPolicy';
+import { extractBearerToken } from '../src/lib/security/bearerToken';
+import { escapeIlikePattern } from '../src/lib/supabase/postgrestUtils';
+import { paginateList, parseOptionalPagination } from '../src/lib/pagination';
+
+test('validateNewAdminPassword enforces letter+digit mix and rejects weak defaults', () => {
+  assert.equal(validateNewAdminPassword('1234567').valid, false);
+  assert.equal(validateNewAdminPassword('12345678').valid, false);
+  assert.equal(validateNewAdminPassword('abcdefgh').valid, false);
+  assert.equal(validateNewAdminPassword('admin123').valid, false);
+  assert.equal(validateNewAdminPassword('Password1').valid, false);
+  assert.equal(validateNewAdminPassword('AdminBaru2026').valid, true);
+  assert.equal(validateNewAdminPassword('GmmHr2026!').valid, true);
+});
+
+test('extractBearerToken and escapeIlikePattern handle standard edge cases', () => {
+  assert.equal(
+    extractBearerToken(
+      new Request('https://example.test', {
+        headers: { authorization: 'Bearer my-secret-token' },
+      })
+    ),
+    'my-secret-token'
+  );
+  assert.equal(
+    extractBearerToken(
+      new Request('https://example.test', {
+        headers: { authorization: 'bearer   lower_tok  ' },
+      })
+    ),
+    'lower_tok'
+  );
+  assert.equal(extractBearerToken(new Request('https://example.test')), undefined);
+  assert.equal(escapeIlikePattern('100%_a\\b'), '100\\%\\_a\\\\b');
+});
+
+test('parseOptionalPagination and paginateList preserve full list when disabled and slice cleanly when enabled', () => {
+  const sample = [1, 2, 3, 4, 5];
+  const disabled = parseOptionalPagination(new URLSearchParams());
+  assert.equal(disabled.enabled, false);
+  const resAll = paginateList(sample, disabled);
+  assert.deepEqual(resAll.items, [1, 2, 3, 4, 5]);
+  assert.equal(resAll.pagination.totalItems, 5);
+  assert.equal(resAll.pagination.totalPages, 1);
+
+  const page2 = parseOptionalPagination(new URLSearchParams('page=2&pageSize=2'));
+  const resPage2 = paginateList(sample, page2);
+  assert.deepEqual(resPage2.items, [3, 4]);
+  assert.equal(resPage2.pagination.page, 2);
+  assert.equal(resPage2.pagination.totalPages, 3);
+  assert.equal(resPage2.pagination.hasNextPage, true);
+  assert.equal(resPage2.pagination.hasPrevPage, true);
+
+  const clamped = parseOptionalPagination(new URLSearchParams('page=99&pageSize=2'));
+  const resClamped = paginateList(sample, clamped);
+  assert.deepEqual(resClamped.items, [5]);
+  assert.equal(resClamped.pagination.page, 3);
+});
+
+test('computeMonthlyRecap computes dailyTrend respecting officeFilter', () => {
+  const recap = computeMonthlyRecap({
+    month: '2026-12',
+    todayStr: '2026-12-03',
+    officeLocations: [
+      {
+        id: 'office-a',
+        name: 'Kantor A',
+        latitude: 1.18,
+        longitude: 124.57,
+        radiusMeters: 100,
+        enabled: true,
+      },
+      {
+        id: 'office-b',
+        name: 'Kantor B',
+        latitude: 0.74,
+        longitude: 124.31,
+        radiusMeters: 100,
+        enabled: true,
+      },
+    ],
+    holidays: [],
+    employees: [
+      {
+        id: 'emp-a',
+        full_name: 'Andi A',
+        position: 'Staf',
+        office_id: 'office-a',
+        is_active: true,
+        required_start_date: '2026-12-01',
+      },
+      {
+        id: 'emp-b',
+        full_name: 'Budi B',
+        position: 'Staf',
+        office_id: 'office-b',
+        is_active: true,
+        required_start_date: '2026-12-01',
+      },
+    ],
+    monthLogs: [
+      {
+        employee_id: 'emp-a',
+        attendance_date: '2026-12-01',
+        check_in_at: '2026-12-01T00:50:00Z',
+        check_in_photo_path: 'p1.jpg',
+        check_in_latitude: 1.18,
+        check_in_longitude: 124.57,
+        status: 'present',
+        check_in_late_minutes: 0,
+        check_out_at: null,
+        check_out_latitude: null,
+        check_out_longitude: null,
+        anomaly_note: null,
+      },
+      {
+        employee_id: 'emp-b',
+        attendance_date: '2026-12-01',
+        check_in_at: '2026-12-01T01:20:00Z',
+        check_in_photo_path: 'p2.jpg',
+        check_in_latitude: 0.74,
+        check_in_longitude: 124.31,
+        status: 'late',
+        check_in_late_minutes: 20,
+        check_out_at: null,
+        check_out_latitude: null,
+        check_out_longitude: null,
+        anomaly_note: null,
+      },
+    ],
+    officeFilter: 'office-a',
+  });
+
+  const dec1 = recap.dailyTrend.find((d) => d.date === '2026-12-01');
+  assert.ok(dec1);
+  assert.equal(dec1.onTimeCount, 1);
+  assert.equal(dec1.lateCount, 0);
+  assert.equal(dec1.totalPresent, 1);
+});
+
+test('computeAttendanceTimeOverride recalculates checkOutStatus on checkout edits (BUG-07)', () => {
+  const baseLog = {
+    attendance_date: '2026-12-08',
+    check_in_at: '2026-12-08T00:50:00Z',
+    check_in_photo_path: 'p.webp',
+    check_in_latitude: 1.18,
+    check_in_longitude: 124.57,
+    status: 'present' as const,
+    check_out_at: '2026-12-08T08:00:00Z',
+    check_out_status: 'early_leave' as const,
+    check_out_latitude: 1.18,
+    check_out_longitude: 124.57,
+    anomaly_note: null,
+  };
+
+  const toOnTimeOut = computeAttendanceTimeOverride({
+    existingLog: baseLog,
+    checkInTime: '08:50',
+    checkOutTime: '17:10',
+    lateAfterTime: '09:00',
+    checkOutStartTime: '17:00',
+    defaultTimezone: 'Asia/Makassar',
+    adminName: 'Admin HR',
+  });
+  assert.equal(toOnTimeOut.ok, true);
+  if (toOnTimeOut.ok) {
+    assert.equal(toOnTimeOut.checkOutStatus, 'manual_admin');
+  }
+
+  const toEarlyOut = computeAttendanceTimeOverride({
+    existingLog: { ...baseLog, check_out_status: 'on_time' },
+    checkInTime: '08:50',
+    checkOutTime: '16:30',
+    lateAfterTime: '09:00',
+    checkOutStartTime: '17:00',
+    defaultTimezone: 'Asia/Makassar',
+    adminName: 'Admin HR',
+  });
+  assert.equal(toEarlyOut.ok, true);
+  if (toEarlyOut.ok) {
+    assert.equal(toEarlyOut.checkOutStatus, 'early_leave');
+  }
+});
+
+test('isAllowedGoogleMapsUrl rejects userinfo credentials in URL (SEC-04)', () => {
+  assert.equal(
+    isAllowedGoogleMapsUrl('https://www.google.com/maps?q=1.18,124.57'),
+    true
+  );
+  assert.equal(
+    isAllowedGoogleMapsUrl('https://user:pass@www.google.com/maps/place/test'),
+    false
+  );
+  assert.equal(
+    isAllowedGoogleMapsUrl('https://token@maps.app.goo.gl/abc'),
+    false
+  );
+});
+
+test('ATTENDANCE_PROOF_SECRET signs proofs independently and preserves legacy fallback (SEC-05)', () => {
+  const prevDedicated = process.env.ATTENDANCE_PROOF_SECRET;
+  const prevService = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  try {
+    process.env.SUPABASE_SERVICE_ROLE_KEY = 'legacy-service-secret-1234567890';
+    delete process.env.ATTENDANCE_PROOF_SECRET;
+
+    const legacyToken = signEmployeeSessionToken({
+      employeeId: '11111111-1111-4111-8111-111111111111',
+      cookieHash: 'abcd1234efgh5678',
+      exp: Date.now() + 60_000,
+    });
+
+    process.env.ATTENDANCE_PROOF_SECRET = 'dedicated-proof-secret-9876543210';
+    const newToken = signEmployeeSessionToken({
+      employeeId: '22222222-2222-4222-8222-222222222222',
+      cookieHash: 'abcd1234efgh5678',
+      exp: Date.now() + 60_000,
+    });
+
+    // Both new and existing 90-day legacy employee session cookies verify during rotation
+    assert.equal(
+      verifyEmployeeSessionToken(newToken, 'abcd1234efgh5678')?.employeeId,
+      '22222222-2222-4222-8222-222222222222'
+    );
+    assert.equal(
+      verifyEmployeeSessionToken(legacyToken, 'abcd1234efgh5678')?.employeeId,
+      '11111111-1111-4111-8111-111111111111'
+    );
+  } finally {
+    if (prevDedicated === undefined) delete process.env.ATTENDANCE_PROOF_SECRET;
+    else process.env.ATTENDANCE_PROOF_SECRET = prevDedicated;
+    if (prevService === undefined) delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+    else process.env.SUPABASE_SERVICE_ROLE_KEY = prevService;
+  }
 });

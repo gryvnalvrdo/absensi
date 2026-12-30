@@ -28,7 +28,7 @@ export async function POST(request: Request) {
     );
   }
 
-  const auth = await requireAdmin();
+  const auth = await requireAdmin({ strict: true });
   if (!auth.authorized) {
     return auth.response;
   }
@@ -60,6 +60,15 @@ export async function POST(request: Request) {
   }
 
   const rawInput = parsed.data.url;
+  const looksLikeUrl = /^[a-z][a-z0-9+.-]*:\/\//i.test(rawInput) || rawInput.includes('://');
+  if (looksLikeUrl && !isAllowedGoogleMapsUrl(rawInput)) {
+    return apiError(
+      'Link harus berupa URL HTTPS Google Maps resmi (google.com/maps atau maps.app.goo.gl).',
+      400,
+      NO_STORE
+    );
+  }
+
   const directCoords = parseGoogleMapsCoords(rawInput);
   if (directCoords) {
     return apiOk(
@@ -73,7 +82,7 @@ export async function POST(request: Request) {
     );
   }
 
-  if (!isAllowedGoogleMapsUrl(rawInput)) {
+  if (!looksLikeUrl && !isAllowedGoogleMapsUrl(rawInput)) {
     return apiError(
       'Link harus berupa URL HTTPS Google Maps resmi (google.com/maps atau maps.app.goo.gl).',
       400,
@@ -97,6 +106,9 @@ export async function POST(request: Request) {
       }
 
       const nextUrl = new URL(locationHeader, currentUrl).toString();
+      if (!isAllowedGoogleMapsUrl(nextUrl)) {
+        break;
+      }
       const parsedFromRedirect = parseGoogleMapsCoords(nextUrl);
       if (parsedFromRedirect) {
         return apiOk(
@@ -110,9 +122,6 @@ export async function POST(request: Request) {
         );
       }
 
-      if (!isAllowedGoogleMapsUrl(nextUrl)) {
-        break;
-      }
       currentUrl = nextUrl;
     } catch {
       break;

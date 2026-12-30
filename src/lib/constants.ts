@@ -17,7 +17,6 @@ export const SUBMIT_RATE_LIMIT_MAX = 10;
 export const SESSION_RATE_LIMIT_MAX = 20;
 export const RATE_LIMIT_WINDOW_MS = 60_000;
 export const MAX_ACTIVE_SESSIONS_PER_EMPLOYEE = 3;
-export const AUTO_REGISTER_LIMIT_PER_24H = 100;
 
 export const COUNTDOWN_SECONDS = 2;
 export const STORAGE_BUCKET_NAME = 'attendance-photos';

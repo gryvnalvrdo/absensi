@@ -4,6 +4,10 @@ import { io } from 'next/cache';
 import { notFound } from 'next/navigation';
 import { LoadingSpinner } from '@/components/shared/LoadingSpinner';
 import { AdminNav } from '@/features/admin/components/AdminNav';
+import {
+  AdminNameProvider,
+  AdminTopBar,
+} from '@/features/admin/components/AdminTopBar';
 import { getAdminSessionOrNull } from '@/lib/security/authGuard';
 
 export const metadata: Metadata = {
@@ -25,14 +29,19 @@ async function AdminAuthGate({ children }: { children: ReactNode }) {
   }
 
   return (
-    <div className="flex min-h-dvh flex-col overflow-x-clip bg-[#F9FAFB] text-zinc-950 lg:flex-row">
-      <AdminNav adminName={session.adminName} />
-      <main className="min-w-0 flex-1 pb-24 lg:pb-10">
-        <div className="mx-auto max-w-6xl px-3.5 py-4 sm:px-6 sm:py-6 lg:px-8">
-          {children}
+    <AdminNameProvider adminName={session.adminName}>
+      <div className="flex min-h-dvh flex-col overflow-x-clip bg-[#FAFAFA] text-[#232425] lg:flex-row">
+        <AdminNav adminName={session.adminName} />
+        <div className="flex min-w-0 flex-1 flex-col">
+          <AdminTopBar adminName={session.adminName} />
+          <main className="min-w-0 flex-1 pb-24 md:pb-10">
+            <div className="mx-auto max-w-6xl px-3.5 py-4 sm:px-6 sm:py-5 lg:px-8">
+              {children}
+            </div>
+          </main>
         </div>
-      </main>
-    </div>
+      </div>
+    </AdminNameProvider>
   );
 }
 
@@ -44,7 +53,7 @@ export default function AdminProtectedLayout({
   return (
     <Suspense
       fallback={
-        <div className="flex min-h-screen items-center justify-center bg-[#F9FAFB]">
+        <div className="flex min-h-screen items-center justify-center bg-[#FAFAFA]">
           <LoadingSpinner label="Memeriksa sesi..." />
         </div>
       }

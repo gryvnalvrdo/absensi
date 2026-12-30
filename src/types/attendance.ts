@@ -8,8 +8,6 @@ export type AttendanceActionType = 'check_in' | 'check_out';
 export type AttendanceStatus =
   | 'present'
   | 'late'
-  | 'excused'
-  | 'sick'
   | 'manual_admin';
 
 export type CheckOutStatus = 'on_time' | 'early_leave' | 'manual_admin';
@@ -23,17 +21,18 @@ export interface EmployeePublic {
   id: string;
   full_name: string;
   position: string;
+  office_id?: string | null;
   geofence_exempt?: boolean;
   needs_position?: boolean;
   needs_full_name?: boolean;
-  bound_device?: boolean;
-  bound_to_other_device?: boolean;
+  session_verified?: boolean;
 }
 
 export interface EmployeeAdmin extends EmployeePublic {
   is_active: boolean;
   required_start_date: string | null;
-  has_bound_device?: boolean;
+  detected_office_id?: string | null;
+  detected_office_name?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -121,6 +120,7 @@ export interface AttendanceLog {
   check_out_user_agent: string | null;
   anomaly_note: string | null;
   admin_note: string | null;
+  is_check_out_only?: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -149,7 +149,7 @@ export interface DailyAttendanceRow {
   check_out_timezone: string | null;
   office_id?: string | null;
   office_name?: string | null;
-  office_source?: 'today_gps' | 'history_gps' | null;
+  office_source?: 'today_gps' | 'assigned' | 'history_gps' | null;
 }
 
 export interface AdminOfficeFilterOption {

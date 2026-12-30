@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { apiError, apiOk, getClientIp } from '@/lib/apiResponse';
 import {
   getDailyCompletionStatus,
@@ -19,8 +20,10 @@ import {
 } from '@/lib/date/timezoneHelper';
 import { resolveOfficeForLog } from '@/lib/geo/geofence';
 import {
-  findEmployeeBoundToDevice,
-  getDeviceCookieFromRequest,
+  attachDeviceCookie,
+  attachEmployeeSessionCookie,
+  clearEmployeeSessionCookie,
+  resolveVerifiedEmployeeForDevice,
 } from '@/lib/security/deviceBinding';
 import { isSameOriginRequest } from '@/lib/security/originCheck';
 import { checkRateLimit } from '@/lib/security/rateLimit';
@@ -65,29 +68,21 @@ export async function GET(request: Request) {
 
   try {
     const { searchParams } = new URL(request.url);
-    const cookieId = getDeviceCookieFromRequest(request);
-
-    if (!cookieId) {
-      return apiError(
-        'Perangkat belum terhubung dengan akun karyawan.',
-        403,
-        NO_STORE
-      );
-    }
-
     const adminClient = createAdminSupabaseClient();
-    const bound = await findEmployeeBoundToDevice(
+    const verified = await resolveVerifiedEmployeeForDevice(
       adminClient,
-      null,
-      cookieId
+      request
     );
-    if (!bound) {
+
+    if (!verified) {
       return apiError(
-        'Riwayat hanya tersedia setelah HP ini terhubung dengan akun Anda.',
+        'Riwayat pribadi otomatis aktif setelah Anda absen minimal sekali di browser ini.',
         403,
         NO_STORE
       );
     }
+
+    const bound = verified.employee;
 
     const [settings, policy] = await Promise.all([
       fetchAppSettings(),
@@ -95,10 +90,11 @@ export async function GET(request: Request) {
     ]);
     const defaultTimezone =
       normalizeIndonesianTimezone(settings.timezone) ?? 'Asia/Makassar';
-    const currentMonth = getLocalDateTimeParts(
+    const todayStr = getLocalDateTimeParts(
       new Date(),
       defaultTimezone
-    ).dateStr.slice(0, 7);
+    ).dateStr;
+    const currentMonth = todayStr.slice(0, 7);
     const oldestAllowedMonth = shiftMonthString(currentMonth, -6);
 
     const rawMonth = searchParams.get('month')?.trim();
@@ -196,13 +192,72 @@ export async function GET(request: Request) {
       };
     });
 
-    return apiOk(
+    const todayLogRaw =
+      month === currentMonth
+        ? ((logsRaw ?? []) as AttendanceLog[]).find(
+            (l) => l.attendance_date === todayStr
+          ) ?? null
+        : ((
+            await adminClient
+              .from('attendance_logs')
+              .select(
+                'id, employee_id, attendance_date, check_in_at, check_in_photo_path, check_in_latitude, check_in_longitude, status, check_in_late_minutes, check_out_at, check_out_latitude, check_out_longitude, anomaly_note'
+              )
+              .eq('employee_id', bound.id)
+              .eq('attendance_date', todayStr)
+              .maybeSingle()
+          ).data as AttendanceLog | null);
+
+    const todayCompletionStatus = getDailyCompletionStatus(todayLogRaw);
+    const todayCheckOutOnly = todayLogRaw
+      ? isCheckOutOnlyLog(todayLogRaw)
+      : false;
+    const todayInTz =
+      (todayLogRaw
+        ? inferIndonesianTimezoneFromCoords(
+            todayLogRaw.check_in_latitude,
+            todayLogRaw.check_in_longitude
+          )
+        : null) ?? defaultTimezone;
+    const todayOutTz =
+      (todayLogRaw
+        ? inferIndonesianTimezoneFromCoords(
+            todayLogRaw.check_out_latitude,
+            todayLogRaw.check_out_longitude
+          )
+        : null) ?? todayInTz;
+    const todayLateness = recordedLateness(todayLogRaw);
+
+    const todaySummary = {
+      date: todayStr,
+      completionStatus: todayCompletionStatus,
+      checkInTime:
+        todayLogRaw && !todayCheckOutOnly
+          ? formatTimeId(todayLogRaw.check_in_at, todayInTz)
+          : null,
+      checkOutTime: todayLogRaw?.check_out_at
+        ? formatTimeId(todayLogRaw.check_out_at, todayOutTz)
+        : null,
+      isLate: todayLateness.isLate,
+      lateMinutes: todayLateness.lateMinutes,
+      workDurationMinutes:
+        todayLogRaw && todayCompletionStatus === 'complete'
+          ? calculateWorkDurationMinutes(
+              todayLogRaw.check_in_at,
+              todayLogRaw.check_out_at
+            )
+          : null,
+      timezone: todayOutTz,
+    };
+
+    const res = apiOk(
       {
         employee: {
           id: bound.id,
           full_name: bound.full_name,
           position: bound.position,
         },
+        today: todaySummary,
         month,
         currentMonth,
         oldestAllowedMonth,
@@ -220,8 +275,26 @@ export async function GET(request: Request) {
       200,
       NO_STORE
     );
+    return verified.upgradedToken
+      ? attachEmployeeSessionCookie(res, verified.upgradedToken)
+      : res;
   } catch (err) {
     console.error('GET /api/attendance/my-history error:', err);
     return apiError('Terjadi kesalahan saat memuat riwayat absensi.', 500, NO_STORE);
   }
+}
+
+export async function DELETE(request: Request) {
+  if (!isSameOriginRequest(request)) {
+    return apiError(
+      'Permintaan tidak berasal dari domain aplikasi yang sah.',
+      403,
+      NO_STORE
+    );
+  }
+
+  return attachDeviceCookie(
+    clearEmployeeSessionCookie(apiOk({ cleared: true }, 200, NO_STORE)),
+    randomUUID()
+  );
 }

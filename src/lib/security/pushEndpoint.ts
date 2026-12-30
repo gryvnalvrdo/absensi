@@ -1,5 +1,3 @@
-export const MAX_PUSH_SUBSCRIBERS = 100;
-
 const ALLOWED_PUSH_EXACT_HOSTS = new Set([
   'fcm.googleapis.com',
   'android.googleapis.com',

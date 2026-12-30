@@ -21,10 +21,14 @@ export function isCheckOutOnlyLog(
     | 'check_in_latitude'
     | 'check_out_at'
     | 'anomaly_note'
+    | 'is_check_out_only'
   > | null
 ): boolean {
   if (!log || !log.check_out_at) {
     return false;
+  }
+  if (log.is_check_out_only === true) {
+    return true;
   }
   if (log.check_in_photo_path !== null || log.check_in_latitude !== null) {
     return false;
@@ -40,6 +44,7 @@ export function hasActualCheckIn(
     | 'check_in_latitude'
     | 'check_out_at'
     | 'anomaly_note'
+    | 'is_check_out_only'
   > | null
 ): boolean {
   if (!log) return false;
@@ -60,6 +65,7 @@ export function getDailyCompletionStatus(
     | 'check_in_latitude'
     | 'check_out_at'
     | 'anomaly_note'
+    | 'is_check_out_only'
   > | null
 ): DailyCompletionStatus {
   if (!log) {

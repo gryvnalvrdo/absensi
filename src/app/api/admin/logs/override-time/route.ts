@@ -1,9 +1,9 @@
 import { after } from 'next/server';
 import { z } from 'zod';
 import { apiError, apiOk } from '@/lib/apiResponse';
-import { invalidateFirstAttendanceCache } from '@/lib/attendance/monthlyRecapServer';
 import { computeAttendanceTimeOverride } from '@/lib/attendance/overrideTime';
 import { parseClockToSeconds } from '@/lib/attendance/policyConfig';
+import { loadAttendancePolicy } from '@/lib/attendance/policyStore';
 import { normalizeIndonesianTimezone } from '@/lib/date/timezoneHelper';
 import { broadcastAttendanceChange } from '@/lib/realtime/broadcast';
 import { requireAdmin } from '@/lib/security/authGuard';
@@ -35,6 +35,7 @@ const overrideTimeSchema = z.object({
     .max(200, 'Catatan maksimal 200 karakter.')
     .optional()
     .default(''),
+  expectedUpdatedAt: z.string().trim().max(64).optional(),
 });
 
 export async function POST(request: Request) {
@@ -69,8 +70,9 @@ export async function POST(request: Request) {
 
   try {
     const adminClient = createAdminSupabaseClient();
-    const [settings, logRes] = await Promise.all([
+    const [settings, policy, logRes] = await Promise.all([
       fetchAppSettings(),
+      loadAttendancePolicy(),
       adminClient
         .from('attendance_logs')
         .select('*')
@@ -86,6 +88,16 @@ export async function POST(request: Request) {
     }
 
     const existingLog = logRes.data as AttendanceLog;
+    if (
+      parsed.data.expectedUpdatedAt &&
+      existingLog.updated_at !== parsed.data.expectedUpdatedAt
+    ) {
+      return apiError(
+        'Catatan absensi ini sudah berubah di tab lain. Muat ulang halaman sebelum mengubah jam.',
+        409,
+        NO_STORE
+      );
+    }
     const defaultTimezone =
       normalizeIndonesianTimezone(settings.timezone) ?? 'Asia/Makassar';
     const trimmedNote = parsed.data.adminNote.trim();
@@ -95,6 +107,7 @@ export async function POST(request: Request) {
       checkInTime: parsed.data.checkInTime,
       checkOutTime: parsed.data.checkOutTime ?? null,
       lateAfterTime: existingLog.check_in_late_after,
+      checkOutStartTime: policy.checkOutStartTime,
       defaultTimezone,
       adminName: auth.session.adminName,
       customNote: trimmedNote || undefined,
@@ -112,10 +125,11 @@ export async function POST(request: Request) {
       p_actor: auth.session.user.id,
       p_reason: auditReason,
       p_log_id: existingLog.id,
-      p_version: existingLog.updated_at,
+      p_version: parsed.data.expectedUpdatedAt ?? existingLog.updated_at,
       p_values: {
         check_in_at: override.checkInAt,
         check_out_at: override.checkOutAt,
+        check_out_status: override.checkOutStatus,
         status: override.status,
         admin_note: override.adminNote,
         check_in_late_minutes: override.lateMinutes,
@@ -130,7 +144,6 @@ export async function POST(request: Request) {
       return apiError('Gagal memperbarui jam absensi.', 500, NO_STORE);
     }
 
-    invalidateFirstAttendanceCache();
     after(() =>
       broadcastAttendanceChange({
         date: existingLog.attendance_date,

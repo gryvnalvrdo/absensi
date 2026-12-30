@@ -1,5 +1,9 @@
 import { apiError, apiOk } from '@/lib/apiResponse';
-import { invalidateAdminRoleCache } from '@/lib/security/authGuard';
+import { ADMIN_PORTAL_PATH } from '@/lib/constants';
+import {
+  getAdminSessionOrNull,
+  invalidateAdminRoleCache,
+} from '@/lib/security/authGuard';
 import { isSameOriginRequest } from '@/lib/security/originCheck';
 import { isSupabaseConfigured } from '@/lib/supabase/env';
 import {
@@ -18,10 +22,12 @@ export async function POST(request: Request) {
   }
 
   if (!isSupabaseConfigured()) {
-    return apiOk({ signedOut: true }, 200, NO_STORE);
+    return apiOk({ signedOut: true, redirectTo: '/' }, 200, NO_STORE);
   }
 
   try {
+    const existingSession = await getAdminSessionOrNull();
+    const redirectTo = existingSession ? ADMIN_PORTAL_PATH : '/';
     const supabase = await createServerSupabaseClient();
     const { error } = await supabase.auth.signOut();
     invalidateAdminRoleCache();
@@ -37,7 +43,7 @@ export async function POST(request: Request) {
         NO_STORE
       );
     }
-    return apiOk({ signedOut: true }, 200, NO_STORE);
+    return apiOk({ signedOut: true, redirectTo }, 200, NO_STORE);
   } catch (err) {
     console.error('POST /api/admin/logout error:', err);
     invalidateAdminRoleCache();

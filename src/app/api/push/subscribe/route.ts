@@ -6,9 +6,8 @@ import {
   upsertPushSubscriber,
 } from '@/lib/push/pushStore';
 import {
-  findEmployeeBoundToDevice,
-  getDeviceCookieFromRequest,
-  normalizeClientDeviceHash,
+  attachEmployeeSessionCookie,
+  resolveVerifiedEmployeeForDevice,
 } from '@/lib/security/deviceBinding';
 import { isSameOriginRequest } from '@/lib/security/originCheck';
 import { isAllowedPushEndpoint } from '@/lib/security/pushEndpoint';
@@ -86,21 +85,20 @@ export async function POST(request: Request) {
   }
 
   try {
-    const cookieId = getDeviceCookieFromRequest(request);
-    const clientHash = normalizeClientDeviceHash(parsed.data.deviceHash);
     let verifiedEmployeeId: string | null = null;
     let verifiedEmployeeName: string | null = null;
+    let upgradedToken: string | null = null;
 
-    if ((clientHash || cookieId) && isSupabaseAdminConfigured()) {
+    if (isSupabaseAdminConfigured()) {
       const adminClient = createAdminSupabaseClient();
-      const bound = await findEmployeeBoundToDevice(
+      const verified = await resolveVerifiedEmployeeForDevice(
         adminClient,
-        clientHash,
-        cookieId
+        request
       );
-      if (bound) {
-        verifiedEmployeeId = bound.id;
-        verifiedEmployeeName = bound.full_name;
+      if (verified) {
+        verifiedEmployeeId = verified.employee.id;
+        verifiedEmployeeName = verified.employee.full_name;
+        upgradedToken = verified.upgradedToken;
       }
     }
 
@@ -110,7 +108,10 @@ export async function POST(request: Request) {
       employeeId: verifiedEmployeeId,
       employeeName: verifiedEmployeeName,
     });
-    return apiOk(res, 200, NO_STORE);
+    const response = apiOk(res, 200, NO_STORE);
+    return upgradedToken
+      ? attachEmployeeSessionCookie(response, upgradedToken)
+      : response;
   } catch (err) {
     console.error('POST /api/push/subscribe error:', err);
     return apiError('Gagal menyimpan pengingat notifikasi.', 500, NO_STORE);

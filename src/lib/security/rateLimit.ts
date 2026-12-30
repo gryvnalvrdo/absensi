@@ -38,6 +38,68 @@ function ensureCapacity(now: number): void {
   }
 }
 
+export interface RateLimitResult {
+  allowed: boolean;
+  remaining: number;
+  retryAfterSeconds: number;
+}
+
+/**
+ * Memeriksa status batas laju tanpa menambah hitungan percobaan.
+ */
+export function peekRateLimit(
+  rawKey: string,
+  maxRequests: number,
+  windowMs: number,
+  now = Date.now()
+): RateLimitResult {
+  pruneExpiredBuckets(now);
+
+  const key = rawKey.slice(0, 256);
+  const existing = buckets.get(key);
+  const recent = existing
+    ? existing.timestamps.filter((ts) => now - ts < windowMs)
+    : [];
+
+  if (recent.length >= maxRequests) {
+    const oldest = recent[0] ?? now;
+    const retryAfterSeconds = Math.max(
+      1,
+      Math.ceil((windowMs - (now - oldest)) / 1000)
+    );
+    return {
+      allowed: false,
+      remaining: 0,
+      retryAfterSeconds,
+    };
+  }
+
+  return {
+    allowed: true,
+    remaining: Math.max(0, maxRequests - recent.length),
+    retryAfterSeconds: 0,
+  };
+}
+
+/**
+ * Mencatat 1 kegagalan / hit baru ke dalam jendela batas laju.
+ */
+export function recordRateLimitHit(
+  rawKey: string,
+  maxRequests: number,
+  windowMs: number,
+  now = Date.now()
+): RateLimitResult {
+  return checkRateLimit(rawKey, maxRequests, windowMs, now);
+}
+
+/**
+ * Menghapus hitungan batas laju untuk key tertentu (mis. setelah login berhasil).
+ */
+export function clearRateLimitKey(rawKey: string): void {
+  buckets.delete(rawKey.slice(0, 256));
+}
+
 /**
  * Pembatas jumlah request berbasis sliding window per key (misalnya per IP).
  */
@@ -46,7 +108,7 @@ export function checkRateLimit(
   maxRequests: number,
   windowMs: number,
   now = Date.now()
-): { allowed: boolean; remaining: number; retryAfterSeconds: number } {
+): RateLimitResult {
   pruneExpiredBuckets(now);
 
   const key = rawKey.slice(0, 256);

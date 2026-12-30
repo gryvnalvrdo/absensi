@@ -6,6 +6,7 @@ import { mapWithConcurrency } from '@/lib/concurrency';
 import { getLocalDateTimeParts } from '@/lib/date/timeHelper';
 import { normalizeIndonesianTimezone } from '@/lib/date/timezoneHelper';
 import { findNearestOffice } from '@/lib/geo/geofence';
+import { formatDecimalToDms } from '@/lib/geo/formatCoords';
 import { reverseGeocodeLocation } from '@/lib/geo/reverseGeocode';
 import { requireAdmin } from '@/lib/security/authGuard';
 import { isSameOriginRequest } from '@/lib/security/originCheck';
@@ -15,7 +16,8 @@ import { fetchAppSettings } from '@/lib/supabase/settingsHelper';
 import { generateAttendanceCsv } from '@/features/admin/utils/csvExporter';
 import type { AttendanceLog, EmployeePublic } from '@/types/attendance';
 
-const GEOCODE_CONCURRENCY = 8;
+const GEOCODE_CONCURRENCY = 4;
+const MAX_UNIQUE_GEOCODE_CELLS_PER_EXPORT = 25;
 
 export async function GET(request: Request) {
   // Cookie admin ber-SameSite=Lax ikut terkirim pada navigasi lintas situs;
@@ -97,12 +99,28 @@ export async function GET(request: Request) {
       empMap.set(emp.id, emp);
     }
 
+    const resolvedCellPromises = new Map<string, Promise<string>>();
+    const resolveExportLocationName = (lat: number, lng: number): Promise<string> => {
+      if (request.signal.aborted) {
+        return Promise.resolve(formatDecimalToDms(lat, lng));
+      }
+      const cellKey = `${lat.toFixed(4)},${lng.toFixed(4)}`;
+      const existing = resolvedCellPromises.get(cellKey);
+      if (existing) {
+        return existing;
+      }
+      if (resolvedCellPromises.size >= MAX_UNIQUE_GEOCODE_CELLS_PER_EXPORT) {
+        return Promise.resolve(formatDecimalToDms(lat, lng));
+      }
+      const task = reverseGeocodeLocation(lat, lng);
+      resolvedCellPromises.set(cellKey, task);
+      return task;
+    };
+
     const rows = await mapWithConcurrency(
       logsResult.data,
       GEOCODE_CONCURRENCY,
       async (log) => {
-        // Unduhan yang sudah dibatalkan browser tidak perlu geocoding lagi.
-        const skipGeocode = request.signal.aborted;
         const checkInNearest =
           log.check_in_latitude !== null && log.check_in_longitude !== null
             ? findNearestOffice(
@@ -136,20 +154,16 @@ export async function GET(request: Request) {
         const [checkInLocationName, checkOutLocationName] = await Promise.all([
           checkInOfficeLabel
             ? Promise.resolve(checkInOfficeLabel)
-            : !skipGeocode &&
-                log.check_in_latitude !== null &&
-                log.check_in_longitude !== null
-              ? reverseGeocodeLocation(
+            : log.check_in_latitude !== null && log.check_in_longitude !== null
+              ? resolveExportLocationName(
                   log.check_in_latitude,
                   log.check_in_longitude
                 )
               : Promise.resolve(null),
           checkOutOfficeLabel
             ? Promise.resolve(checkOutOfficeLabel)
-            : !skipGeocode &&
-                log.check_out_latitude !== null &&
-                log.check_out_longitude !== null
-              ? reverseGeocodeLocation(
+            : log.check_out_latitude !== null && log.check_out_longitude !== null
+              ? resolveExportLocationName(
                   log.check_out_latitude,
                   log.check_out_longitude
                 )

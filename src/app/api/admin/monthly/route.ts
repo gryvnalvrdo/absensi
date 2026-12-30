@@ -1,5 +1,6 @@
 import { apiError, apiOk } from '@/lib/apiResponse';
 import { loadMonthlyRecapForAdmin } from '@/lib/attendance/monthlyRecapServer';
+import { paginateList, parseOptionalPagination } from '@/lib/pagination';
 import { requireAdmin } from '@/lib/security/authGuard';
 import { isSameOriginRequest } from '@/lib/security/originCheck';
 
@@ -26,9 +27,22 @@ export async function GET(request: Request) {
       officeFilter: searchParams.get('office'),
     });
 
+    const search = (searchParams.get('search') ?? '').trim().toLowerCase();
+    const filteredRows = search
+      ? result.rows.filter(
+          (r) =>
+            r.fullName.toLowerCase().includes(search) ||
+            r.position.toLowerCase().includes(search)
+        )
+      : result.rows;
+    const paginationParams = parseOptionalPagination(searchParams, 50, 200);
+    const paginated = paginateList(filteredRows, paginationParams);
+
     return apiOk(
       {
         ...result,
+        rows: paginated.items,
+        pagination: paginated.pagination,
         monthLabel,
       },
       200,

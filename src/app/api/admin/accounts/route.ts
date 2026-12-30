@@ -8,6 +8,7 @@ import {
 } from '@/lib/security/adminAccount';
 import { invalidateAdminRoleCache, requireAdmin } from '@/lib/security/authGuard';
 import { isSameOriginRequest } from '@/lib/security/originCheck';
+import { validateNewAdminPassword } from '@/lib/security/passwordPolicy';
 import { checkRateLimit } from '@/lib/security/rateLimit';
 import { createAdminSupabaseClient } from '@/lib/supabase/admin';
 
@@ -41,6 +42,32 @@ export interface AdminAccountSummary {
   isCurrentUser: boolean;
 }
 
+const ACCOUNT_USERS_PER_PAGE = 200;
+const ACCOUNT_USERS_MAX_PAGES = 20;
+
+async function listAllAuthUserEmails(
+  adminClient: ReturnType<typeof createAdminSupabaseClient>
+): Promise<{ emailMap: Map<string, string>; error: Error | null }> {
+  const emailMap = new Map<string, string>();
+  for (let page = 1; page <= ACCOUNT_USERS_MAX_PAGES; page += 1) {
+    const authRes = await adminClient.auth.admin.listUsers({
+      page,
+      perPage: ACCOUNT_USERS_PER_PAGE,
+    });
+    if (authRes.error) {
+      return { emailMap, error: new Error(authRes.error.message) };
+    }
+    const batch = authRes.data?.users ?? [];
+    for (const user of batch) {
+      emailMap.set(user.id, user.email ?? '');
+    }
+    if (batch.length < ACCOUNT_USERS_PER_PAGE) {
+      break;
+    }
+  }
+  return { emailMap, error: null };
+}
+
 export async function GET(request: Request) {
   if (!isSameOriginRequest(request)) {
     return apiError(
@@ -57,24 +84,23 @@ export async function GET(request: Request) {
 
   try {
     const adminClient = createAdminSupabaseClient();
-    const [{ data: adminRows, error: adminErr }, authRes] = await Promise.all([
-      adminClient
-        .from('admin_users')
-        .select('user_id, full_name, created_at')
-        .order('created_at', { ascending: true }),
-      adminClient.auth.admin.listUsers({ page: 1, perPage: 200 }),
-    ]);
+    const [{ data: adminRows, error: adminErr }, authUsersRes] =
+      await Promise.all([
+        adminClient
+          .from('admin_users')
+          .select('user_id, full_name, created_at')
+          .order('created_at', { ascending: true }),
+        listAllAuthUserEmails(adminClient),
+      ]);
 
-    if (adminErr || authRes.error) {
-      if (authRes.error) {
-        console.error('auth.admin.listUsers error:', authRes.error);
+    if (adminErr || authUsersRes.error) {
+      if (authUsersRes.error) {
+        console.error('auth.admin.listUsers error:', authUsersRes.error);
       }
       return apiError('Gagal memuat daftar akun admin.', 500, NO_STORE);
     }
 
-    const emailMap = new Map(
-      (authRes.data?.users ?? []).map((u) => [u.id, u.email ?? ''])
-    );
+    const emailMap = authUsersRes.emailMap;
     const domain = getAdminUsernameDomain();
 
     const accounts: AdminAccountSummary[] = (adminRows ?? []).map((row) => {
@@ -147,6 +173,11 @@ export async function POST(request: Request) {
   );
   if (!resolved.valid) {
     return apiError(resolved.error, 400, NO_STORE);
+  }
+
+  const passwordCheck = validateNewAdminPassword(parsed.data.password);
+  if (!passwordCheck.valid) {
+    return apiError(passwordCheck.error, 400, NO_STORE);
   }
 
   const adminClient = createAdminSupabaseClient();

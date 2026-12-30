@@ -6,11 +6,11 @@ import { deliverPush } from '@/lib/push/deliverPush';
 import { loadOrCreateVapid, type VapidKeys } from '@/lib/push/vapidStore';
 import { filterPushTargets, isAllowedPushEndpoint } from '@/lib/security/pushEndpoint';
 import { createAdminSupabaseClient } from '@/lib/supabase/admin';
+import { CONFIG_BUCKET, ensureConfigBucket } from '@/lib/supabase/configBucket';
 
 export { filterPushTargets };
 export type { VapidKeys };
 
-const CONFIG_BUCKET = 'app-config';
 const VAPID_KEYS_PATH = 'vapid-keys.json';
 const PUSH_SUBJECT = 'mailto:admin@absensi.local';
 
@@ -30,14 +30,13 @@ export async function getOrCreateVapidKeys(): Promise<VapidKeys> {
   if (publicKey && privateKey) return { publicKey, privateKey, subject: PUSH_SUBJECT };
   if (publicKey || privateKey) throw new Error('VAPID key pair incomplete');
 
-  const storage = createAdminSupabaseClient().storage;
+  const adminClient = createAdminSupabaseClient();
+  const storage = adminClient.storage;
   const bucket = storage.from(CONFIG_BUCKET);
   return loadOrCreateVapid(async () => {
     let result = await bucket.download(VAPID_KEYS_PATH);
     if (isMissingConfigObject(result.error, true) && !isMissingConfigObject(result.error)) {
-      await storage.createBucket(CONFIG_BUCKET, {
-        public: false, fileSizeLimit: 131_072, allowedMimeTypes: ['application/json'],
-      });
+      await ensureConfigBucket(adminClient, 'push-store');
       result = await bucket.download(VAPID_KEYS_PATH);
     }
     if (isMissingConfigObject(result.error)) {

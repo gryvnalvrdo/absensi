@@ -1,17 +1,7 @@
 'use client';
 
 import { Fragment, useCallback, useEffect, useState, type ReactNode } from 'react';
-import {
-  Check,
-  Clock,
-  Loader2,
-  Plus,
-  RefreshCw,
-  Save,
-  Send,
-  Trash2,
-} from 'lucide-react';
-import { LoadingSpinner } from '@/components/shared/LoadingSpinner';
+import { Loader2, Send } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -21,25 +11,11 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
 import { SegmentedTabs } from '@/components/ui/segmented-tabs';
-import { SettingToggleRow, Switch } from '@/components/ui/switch';
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table';
+import { CardListSkeleton } from '@/components/ui/skeleton';
+import { useToast } from '@/components/ui/toast';
+import { TelegramRecipientsPanel } from '@/features/admin/components/TelegramRecipientsPanel';
+import { TelegramSettingsForm } from '@/features/admin/components/TelegramSettingsForm';
 import { useRealtimeAttendance } from '@/features/admin/hooks/useRealtimeAttendance';
 import type {
   TelegramBotConfig,
@@ -142,33 +118,8 @@ function TelegramPreview({ html }: { html: string }) {
   );
 }
 
-function RecipientStatusBadge({ status }: { status: TelegramRecipientStatus }) {
-  switch (status) {
-    case 'approved':
-      return (
-        <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-xs font-medium text-emerald-700">
-          <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-          Aktif
-        </span>
-      );
-    case 'pending':
-      return (
-        <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-xs font-medium text-amber-800">
-          <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
-          Menunggu
-        </span>
-      );
-    case 'blocked':
-      return (
-        <span className="inline-flex items-center gap-1.5 rounded-full border border-zinc-200 bg-zinc-100 px-2.5 py-0.5 text-xs font-medium text-zinc-600">
-          <span className="h-1.5 w-1.5 rounded-full bg-zinc-400" />
-          Nonaktif
-        </span>
-      );
-  }
-}
-
 export function TelegramManagerClient() {
+  const toast = useToast();
   const [payload, setPayload] = useState<TelegramConfigPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -191,7 +142,15 @@ export function TelegramManagerClient() {
 
   const [savingConfig, setSavingConfig] = useState(false);
   const [sendingType, setSendingType] = useState<string | null>(null);
+  const [confirmSend, setConfirmSend] = useState<{
+    type: 'morning' | 'evening' | 'all';
+    chatId?: string;
+    recipientName?: string;
+  } | null>(null);
   const [previewTab, setPreviewTab] = useState<'morning' | 'all'>('morning');
+  const [mobileSection, setMobileSection] = useState<'settings' | 'preview'>(
+    'settings'
+  );
 
   // Add ID dialog
   const [addOpen, setAddOpen] = useState(false);
@@ -296,9 +255,9 @@ export function TelegramManagerClient() {
       }
       setPayload(json.data);
       syncFormState(json.data.config);
-      setNotice({ kind: 'success', text: 'Pengaturan jadwal & pesan disimpan.' });
+      toast.success('Pengaturan jadwal & pesan Telegram disimpan.');
     } catch {
-      setNotice({ kind: 'error', text: 'Gagal menghubungi server.' });
+      toast.error('Gagal menghubungi server.');
     } finally {
       setSavingConfig(false);
     }
@@ -323,20 +282,17 @@ export function TelegramManagerClient() {
         sentCount: number;
       }>;
       if (!res.ok || !json.success || !json.data) {
-        setNotice({
-          kind: 'error',
-          text: json.error ?? 'Gagal mengirim pesan Telegram.',
-        });
+        const msg = json.error ?? 'Gagal mengirim pesan Telegram.';
+        setNotice({ kind: 'error', text: msg });
+        toast.error(msg);
         return;
       }
-      setNotice({
-        kind: 'success',
-        text: `Terkirim ke ${json.data.sentCount} penerima Telegram.`,
-      });
+      toast.success(`Terkirim ke ${json.data.sentCount} penerima Telegram.`);
     } catch {
-      setNotice({ kind: 'error', text: 'Gagal menghubungi server.' });
+      toast.error('Gagal menghubungi server.');
     } finally {
       setSendingType(null);
+      setConfirmSend(null);
     }
   };
 
@@ -367,13 +323,11 @@ export function TelegramManagerClient() {
       setPayload((prev) =>
         prev ? { ...prev, config: json.data!.config } : prev
       );
-      setNotice({
-        kind: 'success',
-        text:
-          nextStatus === 'approved'
-            ? `${recipient.name} disetujui.`
-            : `${recipient.name} dinonaktifkan.`,
-      });
+      toast.success(
+        nextStatus === 'approved'
+          ? `${recipient.name} disetujui.`
+          : `${recipient.name} dinonaktifkan.`
+      );
     } catch {
       setNotice({ kind: 'error', text: 'Gagal menghubungi server.' });
     }
@@ -434,7 +388,7 @@ export function TelegramManagerClient() {
       setAddOpen(false);
       setNewChatId('');
       setNewChatName('');
-      setNotice({ kind: 'success', text: 'Penerima Telegram ditambahkan.' });
+      toast.success('Penerima Telegram ditambahkan.');
     } catch {
       setNotice({ kind: 'error', text: 'Gagal menghubungi server.' });
     } finally {
@@ -451,79 +405,7 @@ export function TelegramManagerClient() {
     return rank[a.status] - rank[b.status];
   });
   const pendingCount = recipients.filter((r) => r.status === 'pending').length;
-
-  const timezoneLabel =
-    timezone === 'Asia/Jakarta'
-      ? 'WIB (Jakarta)'
-      : timezone === 'Asia/Jayapura'
-        ? 'WIT (Jayapura)'
-        : 'WITA (Makassar)';
-  const activeDaysLabel =
-    activeDays === 'mon_sat'
-      ? 'Senin – Sabtu'
-      : activeDays === 'mon_fri'
-        ? 'Senin – Jumat'
-        : 'Setiap Hari';
-
-  const renderRecipientActions = (rec: TelegramRecipient) => (
-    <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
-      {rec.status === 'pending' && (
-        <Button
-          type="button"
-          size="sm"
-          onClick={() => void handleUpdateRecipientStatus(rec, 'approved')}
-          className="h-8 bg-[#18181B] px-2.5 text-xs text-white hover:bg-zinc-800"
-        >
-          <Check className="mr-1 h-3 w-3" />
-          Setujui
-        </Button>
-      )}
-      {rec.status === 'approved' && (
-        <>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={sendingType !== null}
-            onClick={() => void handleSendNow('all', rec.chatId)}
-            className="h-8 border-zinc-200 bg-white px-2.5 text-xs text-zinc-700 hover:bg-zinc-50"
-          >
-            Tes
-          </Button>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => void handleUpdateRecipientStatus(rec, 'blocked')}
-            className="h-8 border-zinc-200 bg-white px-2.5 text-xs text-zinc-600 hover:bg-zinc-50"
-          >
-            Nonaktifkan
-          </Button>
-        </>
-      )}
-      {rec.status === 'blocked' && (
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          onClick={() => void handleUpdateRecipientStatus(rec, 'approved')}
-          className="h-8 border-zinc-200 bg-white px-2.5 text-xs text-zinc-800 hover:bg-zinc-50"
-        >
-          Aktifkan
-        </Button>
-      )}
-      <Button
-        type="button"
-        variant="outline"
-        size="sm"
-        onClick={() => void handleDeleteRecipient(rec)}
-        aria-label={`Hapus ${rec.name}`}
-        className="h-8 border-zinc-200 bg-white px-2 text-red-600 hover:bg-red-50 hover:text-red-700"
-      >
-        <Trash2 className="h-3.5 w-3.5" />
-      </Button>
-    </div>
-  );
+  const approvedCount = recipients.filter((r) => r.status === 'approved').length;
 
   return (
     <div className="space-y-5">
@@ -534,10 +416,10 @@ export function TelegramManagerClient() {
             Bot Telegram
           </h1>
           <span
-            className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-medium ${
+            className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium ${
               connectionState === 'live'
                 ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
-                : 'border-zinc-200 bg-white text-zinc-500'
+                : 'border-zinc-200 bg-white text-zinc-600'
             }`}
           >
             <span
@@ -556,8 +438,8 @@ export function TelegramManagerClient() {
             type="button"
             variant="outline"
             disabled={sendingType !== null || loading}
-            onClick={() => void handleSendNow('morning')}
-            className="h-9 border-zinc-200 bg-white px-3.5 text-xs font-semibold text-zinc-800 hover:bg-zinc-50"
+            onClick={() => setConfirmSend({ type: 'morning' })}
+            className="min-h-11 rounded-full border-[#D4D7DC] bg-white px-4 text-xs font-semibold text-[#232425] hover:bg-[#F3F4F6] lg:min-h-9"
           >
             {sendingType === 'morning' ? (
               <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
@@ -569,15 +451,15 @@ export function TelegramManagerClient() {
           <Button
             type="button"
             disabled={sendingType !== null || loading}
-            onClick={() => void handleSendNow('evening')}
-            className="h-9 rounded-lg bg-[#18181B] px-3.5 text-xs font-semibold text-white hover:bg-zinc-800"
+            onClick={() => setConfirmSend({ type: 'evening' })}
+            className="min-h-11 rounded-full bg-[#232425] px-4 text-xs font-semibold text-[#FAFAFA] hover:bg-black lg:min-h-9"
           >
             {sendingType === 'evening' ? (
               <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
             ) : (
               <Send className="mr-1.5 h-3.5 w-3.5" />
             )}
-            Kirim Ringkas
+            Kirim Sore
           </Button>
         </div>
       </div>
@@ -608,365 +490,84 @@ export function TelegramManagerClient() {
       )}
 
       {loading && !payload ? (
-        <div className="rounded-xl border border-zinc-200/90 bg-white p-12">
-          <LoadingSpinner label="Memuat data..." />
-        </div>
+        <CardListSkeleton cards={4} />
       ) : payload ? (
         <>
-          {/* Penerima & Chat ID Masuk */}
-          <div className="overflow-hidden rounded-xl border border-zinc-200/90 bg-white">
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-200/80 px-4 py-3.5">
-              <div className="flex items-center gap-2">
-                <h2 className="text-sm font-semibold text-zinc-950">
-                  Penerima &amp; Chat Masuk ({recipients.length})
-                </h2>
-                {pendingCount > 0 && (
-                  <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
-                    {pendingCount} Menunggu
-                  </span>
-                )}
-              </div>
-
-              <div className="flex items-center gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="icon"
-                  onClick={() =>
-                    void fetchConfig({ silent: true, syncForm: false })
-                  }
-                  aria-label="Muat ulang"
-                  className="h-8 w-8 border-zinc-200 bg-white text-zinc-500 hover:bg-zinc-50"
-                >
-                  <RefreshCw className="h-3.5 w-3.5" />
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  onClick={() => setAddOpen(true)}
-                  className="h-8 bg-[#18181B] px-3 text-xs font-semibold text-white hover:bg-zinc-800"
-                >
-                  <Plus className="mr-1 h-3.5 w-3.5" />
-                  Tambah ID
-                </Button>
-              </div>
-            </div>
-
-            {/* Mobile Cards */}
-            <div className="divide-y divide-zinc-100 md:hidden">
-              {recipients.length === 0 ? (
-                <div className="px-4 py-8 text-center text-sm text-zinc-400">
-                  Belum ada Chat ID masuk. Minta rekan chat ke bot Telegram absensi GMM.
-                </div>
-              ) : (
-                recipients.map((rec) => (
-                  <div
-                    key={rec.chatId}
-                    className={`space-y-3 p-4 ${
-                      rec.status === 'pending' ? 'bg-amber-50/30' : ''
-                    }`}
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate font-semibold text-zinc-950">
-                          {rec.name}
-                        </p>
-                        <p className="truncate text-xs text-zinc-500">
-                          {rec.username ? `@${rec.username}` : rec.chatType}
-                          {rec.lastMessage ? ` • "${rec.lastMessage}"` : ''}
-                        </p>
-                        <p className="mt-1 text-xs tabular-nums text-zinc-600">
-                          ID: {rec.chatId}
-                        </p>
-                      </div>
-                      <div className="shrink-0">
-                        <RecipientStatusBadge status={rec.status} />
-                      </div>
-                    </div>
-                    <div className="flex justify-end">
-                      {renderRecipientActions(rec)}
-                    </div>
-                  </div>
-                ))
-              )}
-            </div>
-
-            {/* Desktop Table */}
-            <div className="hidden md:block">
-              <Table>
-                <TableHeader>
-                  <TableRow className="border-b border-zinc-200/80 bg-white hover:bg-white">
-                    <TableHead className="text-[11px] font-semibold tracking-wider text-zinc-400 uppercase">
-                      Akun / Grup
-                    </TableHead>
-                    <TableHead className="text-[11px] font-semibold tracking-wider text-zinc-400 uppercase">
-                      Chat ID
-                    </TableHead>
-                    <TableHead className="text-[11px] font-semibold tracking-wider text-zinc-400 uppercase">
-                      Status
-                    </TableHead>
-                    <TableHead className="text-right text-[11px] font-semibold tracking-wider text-zinc-400 uppercase">
-                      Aksi
-                    </TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {recipients.length === 0 ? (
-                    <TableRow>
-                      <TableCell
-                        colSpan={4}
-                        className="py-8 text-center text-sm text-zinc-400"
-                      >
-                        Belum ada Chat ID masuk. Minta rekan chat ke bot Telegram absensi GMM.
-                      </TableCell>
-                    </TableRow>
-                  ) : (
-                    recipients.map((rec) => (
-                      <TableRow
-                        key={rec.chatId}
-                        className={`border-b border-zinc-100 hover:bg-zinc-50/70 ${
-                          rec.status === 'pending' ? 'bg-amber-50/30' : ''
-                        }`}
-                      >
-                        <TableCell>
-                          <div>
-                            <p className="font-semibold text-zinc-950">
-                              {rec.name}
-                            </p>
-                            <p className="text-xs text-zinc-500">
-                              {rec.username ? `@${rec.username}` : rec.chatType}
-                              {rec.lastMessage ? ` • "${rec.lastMessage}"` : ''}
-                            </p>
-                          </div>
-                        </TableCell>
-                        <TableCell className="text-xs tabular-nums text-zinc-700">
-                          {rec.chatId}
-                        </TableCell>
-                        <TableCell>
-                          <RecipientStatusBadge status={rec.status} />
-                        </TableCell>
-                        <TableCell className="text-right">
-                          {renderRecipientActions(rec)}
-                        </TableCell>
-                      </TableRow>
-                    ))
-                  )}
-                </TableBody>
-              </Table>
-            </div>
-          </div>
+          <TelegramRecipientsPanel
+            recipients={recipients}
+            pendingCount={pendingCount}
+            sendingType={sendingType}
+            onRefresh={() => void fetchConfig({ silent: true, syncForm: false })}
+            onOpenAdd={() => setAddOpen(true)}
+            onSendTest={(chatId) => {
+              const rec = recipients.find((r) => r.chatId === chatId);
+              setConfirmSend({
+                type: 'all',
+                chatId,
+                recipientName: rec?.name,
+              });
+            }}
+            onUpdateStatus={(rec, nextStatus) =>
+              void handleUpdateRecipientStatus(rec, nextStatus)
+            }
+            onDelete={(rec) => void handleDeleteRecipient(rec)}
+            addOpen={addOpen}
+            onAddOpenChange={setAddOpen}
+            newChatId={newChatId}
+            onNewChatIdChange={setNewChatId}
+            newChatName={newChatName}
+            onNewChatNameChange={setNewChatName}
+            addingRecipient={addingRecipient}
+            onSubmitAdd={handleAddRecipient}
+          />
 
           {/* Jadwal & Format Pesan + Pratinjau */}
+          <div className="lg:hidden">
+            <SegmentedTabs<'settings' | 'preview'>
+              ariaLabel="Tampilan bot Telegram"
+              fullWidth
+              size="sm"
+              value={mobileSection}
+              onChange={setMobileSection}
+              items={[
+                { value: 'settings', label: 'Pengaturan' },
+                { value: 'preview', label: 'Pratinjau Pesan' },
+              ]}
+            />
+          </div>
+
           <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-            <form
-              onSubmit={(e) => void handleSaveSettings(e)}
-              className="space-y-4 rounded-xl border border-zinc-200/90 bg-white p-4 sm:p-5 lg:col-span-6"
+            <TelegramSettingsForm
+              visible={mobileSection === 'settings'}
+              timezone={timezone}
+              setTimezone={setTimezone}
+              activeDays={activeDays}
+              setActiveDays={setActiveDays}
+              morningEnabled={morningEnabled}
+              setMorningEnabled={setMorningEnabled}
+              morningTime={morningTime}
+              setMorningTime={setMorningTime}
+              eveningEnabled={eveningEnabled}
+              setEveningEnabled={setEveningEnabled}
+              eveningTime={eveningTime}
+              setEveningTime={setEveningTime}
+              skipIfNoAttendance={skipIfNoAttendance}
+              setSkipIfNoAttendance={setSkipIfNoAttendance}
+              morningTitle={morningTitle}
+              setMorningTitle={setMorningTitle}
+              eveningTitle={eveningTitle}
+              setEveningTitle={setEveningTitle}
+              footerNote={footerNote}
+              setFooterNote={setFooterNote}
+              savingConfig={savingConfig}
+              onSubmit={handleSaveSettings}
+            />
+
+            <div
+              className={`space-y-3 rounded-xl border border-zinc-200/90 bg-white p-4 sm:p-5 lg:col-span-6 ${
+                mobileSection === 'preview' ? 'block' : 'hidden lg:block'
+              }`}
             >
-              <div className="flex items-center justify-between border-b border-zinc-100 pb-3">
-                <h2 className="flex items-center gap-2 text-sm font-semibold text-zinc-950">
-                  <Clock className="h-4 w-4 text-zinc-500" />
-                  Jadwal &amp; Format Pesan
-                </h2>
-              </div>
-
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div className="space-y-1.5">
-                  <Label className="text-xs font-medium text-zinc-600">
-                    Zona Waktu
-                  </Label>
-                  <Select
-                    value={timezone}
-                    onValueChange={(v) => {
-                      if (v) setTimezone(v as TelegramTimezone);
-                    }}
-                  >
-                    <SelectTrigger className="h-9 w-full border-zinc-200 bg-white text-xs">
-                      <SelectValue>{timezoneLabel}</SelectValue>
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="Asia/Jakarta">WIB (Jakarta)</SelectItem>
-                      <SelectItem value="Asia/Makassar">
-                        WITA (Makassar)
-                      </SelectItem>
-                      <SelectItem value="Asia/Jayapura">WIT (Jayapura)</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
-
-                <div className="space-y-1.5">
-                  <Label className="text-xs font-medium text-zinc-600">
-                    Hari Aktif
-                  </Label>
-                  <Select
-                    value={activeDays}
-                    onValueChange={(v) => {
-                      if (v) setActiveDays(v as TelegramScheduleDays);
-                    }}
-                  >
-                    <SelectTrigger className="h-9 w-full border-zinc-200 bg-white text-xs">
-                      <SelectValue>{activeDaysLabel}</SelectValue>
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="all">Setiap Hari</SelectItem>
-                      <SelectItem value="mon_sat">Senin – Sabtu</SelectItem>
-                      <SelectItem value="mon_fri">Senin – Jumat</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div className="space-y-2 rounded-xl border border-zinc-200/80 p-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <Label
-                      htmlFor="morning-time"
-                      className="text-xs font-semibold text-zinc-900"
-                    >
-                      Rekap Pagi
-                    </Label>
-                    <label className="inline-flex cursor-pointer items-center gap-2 select-none">
-                      <span
-                        className={`text-[11px] font-medium ${
-                          morningEnabled ? 'text-zinc-900' : 'text-zinc-400'
-                        }`}
-                      >
-                        {morningEnabled ? 'Aktif' : 'Nonaktif'}
-                      </span>
-                      <Switch
-                        size="sm"
-                        checked={morningEnabled}
-                        onCheckedChange={setMorningEnabled}
-                      />
-                    </label>
-                  </div>
-                  <Input
-                    id="morning-time"
-                    type="time"
-                    value={morningTime}
-                    disabled={!morningEnabled}
-                    onChange={(e) => setMorningTime(e.target.value)}
-                    className="h-9 border-zinc-200 bg-white text-base sm:text-xs"
-                  />
-                </div>
-
-                <div className="space-y-2 rounded-xl border border-zinc-200/80 p-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <Label
-                      htmlFor="evening-time"
-                      className="text-xs font-semibold text-zinc-900"
-                    >
-                      Rekap Harian
-                    </Label>
-                    <label className="inline-flex cursor-pointer items-center gap-2 select-none">
-                      <span
-                        className={`text-[11px] font-medium ${
-                          eveningEnabled ? 'text-zinc-900' : 'text-zinc-400'
-                        }`}
-                      >
-                        {eveningEnabled ? 'Aktif' : 'Nonaktif'}
-                      </span>
-                      <Switch
-                        size="sm"
-                        checked={eveningEnabled}
-                        onCheckedChange={setEveningEnabled}
-                      />
-                    </label>
-                  </div>
-                  <Input
-                    id="evening-time"
-                    type="time"
-                    value={eveningTime}
-                    disabled={!eveningEnabled}
-                    onChange={(e) => setEveningTime(e.target.value)}
-                    className="h-9 border-zinc-200 bg-white text-base sm:text-xs"
-                  />
-                </div>
-              </div>
-
-              <SettingToggleRow
-                label="Lewati kirim otomatis jika belum ada yang absen"
-                description="Jika 0 karyawan absen pada hari itu (misal libur mendadak), rekap otomatis tidak dikirim ke Telegram. Perintah /rekap & kirim manual tetap berfungsi."
-                checked={skipIfNoAttendance}
-                onCheckedChange={setSkipIfNoAttendance}
-                checkedLabel="Aktif"
-                uncheckedLabel="Nonaktif"
-              />
-
-              <p className="rounded-lg bg-zinc-50 px-3 py-2 text-[11px] leading-relaxed text-zinc-600">
-                Catatan: Rekap otomatis &amp; Web Push juga otomatis berhenti saat
-                Tanggal Merah (diatur di Pengaturan → Umum &amp; Jadwal) dan di
-                luar Hari Aktif, sementara karyawan tetap dapat absen di
-                aplikasi.
-              </p>
-
-              <div className="space-y-1.5">
-                <Label
-                  htmlFor="morning-title"
-                  className="text-xs font-medium text-zinc-600"
-                >
-                  Judul Rekap Pagi
-                </Label>
-                <Input
-                  id="morning-title"
-                  value={morningTitle}
-                  onChange={(e) => setMorningTitle(e.target.value)}
-                  className="h-9 border-zinc-200 bg-white text-base sm:text-xs"
-                  required
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <Label
-                  htmlFor="evening-title"
-                  className="text-xs font-medium text-zinc-600"
-                >
-                  Judul Rekap Harian
-                </Label>
-                <Input
-                  id="evening-title"
-                  value={eveningTitle}
-                  onChange={(e) => setEveningTitle(e.target.value)}
-                  className="h-9 border-zinc-200 bg-white text-base sm:text-xs"
-                  required
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <Label
-                  htmlFor="footer-note"
-                  className="text-xs font-medium text-zinc-600"
-                >
-                  Catatan Tambahan (Opsional)
-                </Label>
-                <Input
-                  id="footer-note"
-                  value={footerNote}
-                  onChange={(e) => setFooterNote(e.target.value)}
-                  placeholder="Contoh: Mohon pastikan absen pulang pukul 17:00"
-                  className="h-9 border-zinc-200 bg-white text-base sm:text-xs"
-                />
-              </div>
-
-              <Button
-                type="submit"
-                disabled={savingConfig}
-                className="h-9 w-full bg-[#18181B] text-xs font-semibold text-white hover:bg-zinc-800"
-              >
-                {savingConfig ? (
-                  <>
-                    <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
-                    Menyimpan...
-                  </>
-                ) : (
-                  <>
-                    <Save className="mr-1.5 h-3.5 w-3.5" />
-                    Simpan Pengaturan
-                  </>
-                )}
-              </Button>
-            </form>
-
-            <div className="space-y-3 rounded-xl border border-zinc-200/90 bg-white p-4 sm:p-5 lg:col-span-6">
               <div className="flex items-center justify-between border-b border-zinc-100 pb-3">
                 <h2 className="text-sm font-semibold text-zinc-950">
                   Pratinjau Pesan
@@ -979,7 +580,7 @@ export function TelegramManagerClient() {
                   onChange={setPreviewTab}
                   items={[
                     { value: 'morning', label: 'Pagi' },
-                    { value: 'all', label: 'Harian' },
+                    { value: 'all', label: 'Sore' },
                   ]}
                 />
               </div>
@@ -996,54 +597,57 @@ export function TelegramManagerClient() {
         </>
       ) : null}
 
-      <Dialog open={addOpen} onOpenChange={setAddOpen}>
-        <DialogContent className="border-zinc-200 bg-white sm:max-w-sm">
+      {/* Dialog Konfirmasi Kirim Telegram (UX-03) */}
+      <Dialog
+        open={Boolean(confirmSend)}
+        onOpenChange={(open) => {
+          if (!open && sendingType === null) setConfirmSend(null);
+        }}
+      >
+        <DialogContent className="rounded-2xl border-black/[0.08] bg-white sm:max-w-sm">
           <DialogHeader>
-            <DialogTitle className="text-zinc-950">
-              Tambah Penerima Telegram
+            <DialogTitle className="text-[#232425]">
+              Kirim Rekap Telegram Sekarang?
             </DialogTitle>
-            <DialogDescription className="text-zinc-500">
-              Masukkan Chat ID atau tunggu mereka chat bot untuk muncul otomatis.
+            <DialogDescription className="text-[#5F6368]">
+              {confirmSend?.chatId
+                ? `Pesan uji coba rekap lengkap akan dikirim ke ${confirmSend.recipientName ?? confirmSend.chatId}.`
+                : `${
+                    confirmSend?.type === 'morning'
+                      ? 'Rekap Absen Masuk Pagi'
+                      : 'Rekap Absensi Harian (Sore)'
+                  } akan dikirim ke ${approvedCount} penerima aktif yang telah disetujui.`}
             </DialogDescription>
           </DialogHeader>
-          <form onSubmit={(e) => void handleAddRecipient(e)} className="space-y-3">
-            <div className="space-y-1.5">
-              <Label htmlFor="add-chat-id">Chat ID</Label>
-              <Input
-                id="add-chat-id"
-                value={newChatId}
-                onChange={(e) => setNewChatId(e.target.value)}
-                placeholder="6262437932"
-                required
-              />
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="add-chat-name">Nama Penerima / Grup</Label>
-              <Input
-                id="add-chat-name"
-                value={newChatName}
-                onChange={(e) => setNewChatName(e.target.value)}
-                placeholder="HRD Pusat"
-                required
-              />
-            </div>
-            <DialogFooter>
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => setAddOpen(false)}
-              >
-                Batal
-              </Button>
-              <Button
-                type="submit"
-                disabled={addingRecipient}
-                className="bg-[#18181B] text-white hover:bg-zinc-800"
-              >
-                {addingRecipient ? 'Menyimpan...' : 'Simpan'}
-              </Button>
-            </DialogFooter>
-          </form>
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={sendingType !== null}
+              onClick={() => setConfirmSend(null)}
+            >
+              Batal
+            </Button>
+            <Button
+              type="button"
+              disabled={sendingType !== null}
+              onClick={() => {
+                if (confirmSend) {
+                  void handleSendNow(confirmSend.type, confirmSend.chatId);
+                }
+              }}
+              className="bg-[#232425] text-[#FAFAFA] hover:bg-black"
+            >
+              {sendingType !== null ? (
+                <>
+                  <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
+                  Mengirim...
+                </>
+              ) : (
+                'Ya, Kirim Sekarang'
+              )}
+            </Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
     </div>

@@ -5,6 +5,7 @@ import {
   isAllowedPersonName,
   normalizePersonText,
 } from '@/lib/attendance/personName';
+import { escapeIlikePattern } from '@/lib/supabase/postgrestUtils';
 
 export {
   isAllowedPersonName,
@@ -12,6 +13,7 @@ export {
   needsEmployeeFullNameInput,
   normalizePersonText,
   PERSON_NAME_RULE_MESSAGE,
+  validateAdminEmployeePositionInput,
   validateCompleteFullNameInput,
   validateEmployeePositionInput,
 } from '@/lib/attendance/personName';
@@ -21,12 +23,6 @@ export interface MatchedEmployeeRow {
   full_name: string;
   position: string;
   is_active: boolean;
-}
-
-// Nama yang lolos isAllowedPersonName tidak memuat \ % _ * (wildcard
-// LIKE/PostgREST); escape ini hanya lapisan tambahan.
-function escapeIlikePattern(value: string): string {
-  return value.replace(/[\\%_]/g, (ch) => `\\${ch}`);
 }
 
 /**
